@@ -17,7 +17,7 @@ client.services.alloy.package.overrideAttrs (old: {
   '';
   buildPhase = ''
     go test -p "$NIX_BUILD_CORES" -race -count=1 -timeout=180s \
-      github.com/grafana/alloy/internal/component/common/loki/client/internal/marker \
+      github.com/grafana/alloy/internal/component/common/loki/client/internal/savepoint \
       github.com/grafana/alloy/internal/component/common/loki/wal \
       github.com/grafana/alloy/internal/component/common/loki/client
   '';

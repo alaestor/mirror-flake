@@ -112,7 +112,7 @@ in
           # Temporary fix for marked-but-still-writable WAL segments. Keep this
           # local until upstream fixes it; see docs/research/alloy-wal-completion.md.
           package = lib.mkDefault (
-            assert lib.assertMsg (pkgs.grafana-alloy.version == "1.21.3")
+            assert lib.assertMsg (pkgs.grafana-alloy.version == "1.22.0")
               "Revalidate the telemetry WAL patch and regressions before updating Alloy.";
             pkgs.grafana-alloy.overrideAttrs (old: {
               # nixpkgs uses an explicit patchPhase without the normal patches hook.

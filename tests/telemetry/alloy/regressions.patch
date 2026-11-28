@@ -1,5 +1,5 @@
---- a/internal/component/common/loki/client/internal/marker/tracker_test.go
-+++ b/internal/component/common/loki/client/internal/marker/tracker_test.go
+--- a/internal/component/common/loki/client/internal/savepoint/tracker_test.go
++++ b/internal/component/common/loki/client/internal/savepoint/tracker_test.go
 @@ -37,6 +37,8 @@
  		st.UpdateReceivedData(11, 10)
  		st.UpdateSentData(11, 5)
@@ -8,7 +8,7 @@
 +		st.UpdateSentData(12, 1)
  
  		require.Eventually(t, func() bool {
- 			return st.LastMarkedSegment() == 11
+ 			return st.LastStoredSegment() == 11
 @@ -71,30 +73,30 @@
  }
  
@@ -137,7 +137,7 @@
  	},
  
 -	"start reading from last segment": func(t *testing.T, res *watcherTestResources) {
-+	"start reading from oldest retained segment without marker": func(t *testing.T, res *watcherTestResources) {
++	"start reading from oldest retained segment without savepoint": func(t *testing.T, res *watcherTestResources) {
  		linesAfter := []string{
  			"holis2",
  			"holus2",
@@ -171,8 +171,8 @@
  		writeTo.AssertContainsLines(t, segment2Lines...)
  	})
  
--	t.Run("do not replay at all if invalid marker", func(t *testing.T) {
-+	t.Run("replay retained segments if no marker exists", func(t *testing.T) {
+-	t.Run("do not replay at all if invalid savepoint", func(t *testing.T) {
++	t.Run("replay retained segments if no savepoint exists", func(t *testing.T) {
  		reg := prometheus.NewRegistry()
  		logger := autil.TestAlloyLogger(t).Slog()
  		dir := t.TempDir()
@@ -189,3 +189,13 @@
  	})
  }
  
+--- a/internal/component/common/loki/client/internal/savepoint/tracker_test.go
++++ b/internal/component/common/loki/client/internal/savepoint/tracker_test.go
+@@ -85,6 +85,8 @@
+ 		a.UpdateReceivedData(11, 1)
+ 		a.UpdateSentData(11, 1)
++		a.UpdateReceivedData(12, 1)
++		a.UpdateSentData(12, 1)
+ 
+ 		require.Eventually(t, func() bool {
+ 			return a.LastStoredSegment() == 11

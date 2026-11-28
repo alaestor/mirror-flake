@@ -1,5 +1,5 @@
---- a/internal/component/common/loki/client/internal/marker/tracker.go
-+++ b/internal/component/common/loki/client/internal/marker/tracker.go
+--- a/internal/component/common/loki/client/internal/savepoint/tracker.go
++++ b/internal/component/common/loki/client/internal/savepoint/tracker.go
 @@ -195,7 +195,13 @@
  	})
  
@@ -28,8 +28,8 @@
  	}
  
 -	currentSegment := lastSegment
-+	// Without a usable checkpoint, retained older segments may still be unsent.
++	// Without a usable savepoint, retained older segments may still be unsent.
 +	currentSegment := firstSegment
  
- 	// if the marker contains a valid segment number stored, and we correctly find the segment that follows that one,
+ 	// if the savepoint contains a valid segment number stored, and we correctly find the segment that follows that one,
  	// start tailing from there.

@@ -6,7 +6,10 @@ The local fix touching **two production Go files** built successfully against
 Alloy v1.21.3 and passed the original overlapping-outage VM reproducer. The
 unpatched control recovered none of the 12 queued entries; the patched run
 recovered all 12, with source journals removed in both tests. It also passed the
-simultaneous server/client shutdown case. Production remains unchanged.
+simultaneous server/client shutdown case. Alloy v1.22.0 has since passed the
+rebased race-enabled Go suite and integrated three-VM telemetry runtime check,
+including overlapping outages and abrupt crash replay. No live activation was
+performed as part of the rebase.
 
 The patch changes no WAL or checkpoint format, writer, HTTP sender,
 configuration schema, or Prometheus dependency. This validates the proposed fix
@@ -22,7 +25,7 @@ closed segment.
 
 ## Code examined
 
-The deployed baseline is Alloy v1.21.3. The relevant code is its
+The original validation baseline was Alloy v1.21.3. The relevant code was its
 [tracker](https://github.com/grafana/alloy/blob/v1.21.3/internal/component/common/loki/client/internal/marker/tracker.go),
 [watcher](https://github.com/grafana/alloy/blob/v1.21.3/internal/component/common/loki/wal/watcher.go),
 and [endpoint adapter](https://github.com/grafana/alloy/blob/v1.21.3/internal/component/common/loki/client/consumer_wal.go).
@@ -35,12 +38,17 @@ flushes the old segment before creating a successor and switches the write head
 under its write mutex. Opening existing WAL storage creates a new segment with
 index `last + 1`; it does not append to the previous process's final segment.
 
+Alloy v1.22.0 retains the unsafe completion rule and newest-segment startup
+fallback. The downstream patch now targets `client/internal/savepoint/` and is
+guarded to v1.22.0; the focused Go regressions were rebased with it. Its
+tracker now runs the completion scan on a one-second ticker, so checkpoint
+progress no longer depends on another data event after a segment ages out.
+
 Upstream was also checked at commit
 [`c3e1ae85`](https://github.com/grafana/alloy/tree/c3e1ae85298ba073c112115a692f8f458a5bcb56).
 Its tracker moved from `client/internal/marker/` to `client/internal/savepoint/`
 and checkpoint APIs changed, but the completion algorithm and newest-segment
-startup fallback remain materially unchanged. A patch pinned to v1.21.3 would
-already need a path/API rebase onto this newer source, not an algorithm redesign.
+startup fallback remained materially unchanged.
 
 ## Smallest conservative design
 
@@ -71,14 +79,14 @@ under the corrected invariant.
 
 The patch applies cleanly to the pinned source and adds roughly ten
 production lines, mostly comments. The telemetry feature applies it as a
-temporary bugfix, guarded against an Alloy version change. Upgrade handling still needs validation before
-production activation.
+temporary bugfix, guarded against an Alloy version change. Existing unsafe
+savepoints still require a conservative replay plan before production activation.
 
 | File below `internal/component/common/loki/` | Change or coverage |
 | --- | --- |
-| `client/internal/marker/tracker.go` | Retain and exclude the newest tracked segment from completion. Newer upstream uses `savepoint/tracker.go`. |
+| `client/internal/savepoint/tracker.go` | Retain and exclude the newest tracked segment from completion. |
 | `wal/watcher.go` | Start at the earliest retained segment without a usable checkpoint. |
-| `client/internal/marker/tracker_test.go` | Update completion expectations and cover open-segment reuse, expiry, and acknowledgment ordering. |
+| `client/internal/savepoint/tracker_test.go` | Update completion expectations and cover open-segment reuse, expiry, and acknowledgment ordering. |
 | `wal/watcher_test.go` | Replace the existing expectation that an invalid marker skips old segments; test missing/stale markers and an empty new head. |
 | `client/consumer_wal_test.go` | Existing tests run unchanged; the VM test covers warm-up, outage, restart, and replay through the real chain. A dedicated new consumer regression remains future work. |
 
@@ -113,11 +121,9 @@ implementation. The model and sketch are disposable files under
   their reader observes a later segment. Restarts can replay already delivered
   entries from that segment. Default segments are 128 MiB; this is not a strict
   total replay bound when older segments also have pending entries. Loki's
-  deduplication must not be treated as exactly-once transport. The existing
-  tracker checks its timer only when a data event wakes it. Observing a newer
-  segment therefore need not immediately checkpoint an eligible older one;
-  another event may be needed. The prototype leaves that scheduling behavior
-  unchanged.
+  deduplication must not be treated as exactly-once transport. In v1.22.0, the
+  tracker scans on a one-second ticker, but still does not mark its newest
+  observed segment.
 - Old checkpoints may already mark an unsafe segment. The new invariant cannot
   repair that retrospectively. Plan a backed-up, one-time conservative replay of
   the last marked segment or retained WAL. Do not discard the WAL. Seamless,
