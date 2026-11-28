@@ -149,6 +149,9 @@
                 has_settings=1
                 filtered_passthrough+=( "$arg" )
                 ;;
+              --dangerously-skip-permissions)
+                skip_permissions=1
+                ;;
               *)
                 filtered_passthrough+=( "$arg" )
                 ;;
@@ -160,7 +163,12 @@
           [[ "$has_settings" == 1 ]] || agy_args+=( --settings ${lib.escapeShellArg sessionSettings} )
           [[ -z "$effort" ]] || agy_args+=( --effort "$effort" )
           [[ -z "$mode" ]] || agy_args+=( --mode "$mode" )
-          [[ "$skip_permissions" == 0 ]] || agy_args+=( --dangerously-skip-permissions )
+          if [[ "$skip_permissions" != 0 ]]; then
+            export AG_SKIP_PERMISSIONS=1
+            agy_args+=( --dangerously-skip-permissions )
+          else
+            unset AG_SKIP_PERMISSIONS
+          fi
           exec ${lib.getExe cli} "''${agy_args[@]}" "''${filtered_passthrough[@]}"
         '';
         sandbox = native: agents.mkVmSandbox pkgs {

@@ -1,6 +1,8 @@
 """Compact status line for Antigravity CLI."""
 
 import json
+import os
+import re
 import sys
 
 
@@ -30,15 +32,66 @@ def usage_color(used_pct):
     return "32" if used_pct < 50 else "33" if used_pct < 80 else "31"
 
 
-def short_bucket(name):
-    lower = name.lower()
-    if "week" in lower or "7d" in lower:
-        return "7d"
-    if "5h" in lower or "five" in lower:
-        return "5h"
-    if "day" in lower or "daily" in lower or "24h" in lower:
-        return "1d"
-    return name.removeprefix("gemini-")
+WINDOW_ORDER = {"5h": 0, "1d": 1, "7d": 2}
+
+
+def parse_bucket(name):
+    tokens = [t for t in re.split(r"[-_]+", name.lower()) if t]
+    window = None
+    pool_tokens = []
+    for tok in tokens:
+        if window is None and tok in ("week", "weekly", "7d"):
+            window = "7d"
+        elif window is None and tok in ("5h", "five", "5hr", "5hour"):
+            window = "5h"
+        elif window is None and tok in ("day", "daily", "24h", "1d"):
+            window = "1d"
+        else:
+            pool_tokens.append(tok)
+    if window is None:
+        return "", name
+    return "-".join(pool_tokens), window
+
+
+def bucket_matches_model(pool, model_text):
+    if "gemini" in model_text:
+        if pool == "gemini":
+            return True
+        return pool.startswith("gemini-") and pool.removeprefix("gemini-") in model_text
+    return pool == "3p" or (bool(pool) and pool in model_text)
+
+
+def select_quota_buckets(quota, model_text):
+    entries = []
+    for bucket, info in quota.items():
+        if not isinstance(info, dict) or info.get("disabled"):
+            continue
+        pool, window = parse_bucket(bucket)
+        entries.append((bucket, info, pool, window))
+
+    if model_text:
+        matched = [e for e in entries if bucket_matches_model(e[2], model_text)]
+        if matched:
+            entries = matched
+    else:
+        gemini = [e for e in entries if e[2] == "gemini"]
+        if gemini:
+            entries = gemini
+
+    entries.sort(key=lambda e: (WINDOW_ORDER.get(e[3], 3), e[0]))
+    return entries
+
+
+def render_mode(payload):
+    mode = payload.get("cycle_mode") or ""
+    skip = os.environ.get("AG_SKIP_PERMISSIONS") == "1"
+    if skip:
+        if mode and mode != "auto":
+            return f"\033[2m{mode}\033[0m \033[33m(bypass)\033[0m"
+        return "\033[33mbypass\033[0m"
+    if mode:
+        return f"\033[2m{mode}\033[0m"
+    return ""
 
 
 def render_context(payload):
@@ -78,22 +131,30 @@ def render_context(payload):
 def render_quota(payload):
     quota = payload.get("quota")
     if not isinstance(quota, dict):
-        return ""
+        return []
+    model_info = payload.get("model") or {}
+    model_text = " ".join(
+        str(model_info.get(k) or "") for k in ("id", "display_name")
+    ).lower()
+
+    entries = select_quota_buckets(quota, model_text)
+    window_counts = {}
+    for _, _, _, window in entries:
+        window_counts[window] = window_counts.get(window, 0) + 1
+
     items = []
-    for bucket, info in quota.items():
-        if not isinstance(info, dict) or info.get("disabled"):
-            continue
-        label = short_bucket(bucket)
+    for _, info, pool, window in entries:
+        label = f"{pool} {window}" if pool and window_counts[window] > 1 else window
         rem_frac = info.get("remaining_fraction")
         reset = fmt_duration(info.get("reset_in_seconds"))
         suffix = f" \033[2m{reset}\033[0m" if reset else ""
         if isinstance(rem_frac, (int, float)):
             used_pct = max(0.0, min(100.0, (1.0 - rem_frac) * 100.0))
             color = usage_color(used_pct)
-            items.append(f"\033[2m{label}\033[0m \033[{color}m{used_pct:.0f}%\033[0m{suffix}")
+            items.append(f"\033[2m{label}:\033[0m \033[{color}m{used_pct:.0f}%\033[0m{suffix}")
         elif info.get("remaining_amount") is not None:
-            items.append(f"\033[2m{label}\033[0m {info['remaining_amount']}{suffix}")
-    return " ".join(items)
+            items.append(f"\033[2m{label}:\033[0m {info['remaining_amount']}{suffix}")
+    return items
 
 
 def main():
@@ -113,17 +174,15 @@ def main():
     if agent_name:
         parts.append(f"\033[2m[{agent_name}]\033[0m")
 
-    mode = payload.get("cycle_mode") or ""
+    mode = render_mode(payload)
     if mode:
-        parts.append(f"\033[2m{mode}\033[0m")
+        parts.append(mode)
 
     ctx = render_context(payload)
     if ctx:
         parts.append(ctx)
 
-    quota = render_quota(payload)
-    if quota:
-        parts.append(quota)
+    parts.extend(render_quota(payload))
 
     if parts:
         print(" \033[2m·\033[0m ".join(parts), end="")
