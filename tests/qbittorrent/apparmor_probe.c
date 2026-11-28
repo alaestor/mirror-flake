@@ -11,6 +11,9 @@ int main(void) {
     if (aa_change_profile("serve-qbittorrent") != 0) {
         perror("enter profile"); return 1;
     }
+    fd = open("/srv/shared-workspace/foreign-owned", O_RDWR);
+    if (fd < 0) { perror("open workspace file owned by another user"); return 1; }
+    close(fd);
     fd = open("/srv/qbittorrent-forbidden", O_RDONLY);
     if (fd >= 0 || errno != EACCES) {
         fprintf(stderr, "expected AppArmor read denial, got fd=%d errno=%d\n", fd, errno);

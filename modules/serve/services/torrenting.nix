@@ -1,6 +1,7 @@
 /**
   qBittorrent confined to a WireGuard VPN namespace.
-  Writes are limited to its profile, downloads, and private temporary storage.
+  Writes are limited to its profile, downloads, any explicitly configured
+  workspace paths, and private temporary storage.
 
   This is a private host service, not a public domain composition.
 */
@@ -49,6 +50,16 @@
           '';
           description = "Default qBittorrent download path.";
         };
+        workspacePaths = lib.mkOption {
+          type = lib.types.listOf lib.types.path;
+          default = [ ];
+          description = ''
+            Additional workspace paths made writable in systemd and AppArmor.
+            AppArmor does not require qBittorrent to own files at these paths,
+            so they can be used with shared storage that maps ownership.
+            Filesystem permissions still apply.
+          '';
+        };
         webuiPort = lib.mkOption {
           type = lib.types.port;
           default = 58080;
@@ -78,6 +89,10 @@
               owner ${config.services.qbittorrent.profileDir}/ rw,
               owner ${cfg.downloadPath}/** rwk,
               owner ${cfg.downloadPath}/ rw,
+              ${lib.concatMapStringsSep "\n" (path: ''
+                "${path}/**" rwk,
+                "${path}/" rw,
+              '') cfg.workspacePaths}
               owner /tmp/** rwk,
               owner /var/tmp/** rwk,
               /etc/hosts r,
@@ -140,7 +155,7 @@
           ReadWritePaths = [
             config.services.qbittorrent.profileDir
             cfg.downloadPath
-          ];
+          ] ++ cfg.workspacePaths;
           ReadOnlyPaths = [ "/run" ];
         };
         # Stop before nas-detach lazily detaches network filesystems.
@@ -152,7 +167,7 @@
           # `downloadPath` usually lives on a network share. Without this,
           # nothing stops qBittorrent before that share is unmounted, and the
           # unmount fails against its open files.
-          unitConfig.RequiresMountsFor = [ cfg.downloadPath ];
+          unitConfig.RequiresMountsFor = [ cfg.downloadPath ] ++ cfg.workspacePaths;
         };
       };
     };

@@ -110,7 +110,11 @@ let
   torrentingCustomPaths = harness.evaluate [
     nixos.serve-torrenting
     {
-      serve.torrenting = { enable = true; downloadPath = "/srv/fixture-downloads"; };
+      serve.torrenting = {
+        enable = true;
+        downloadPath = "/srv/fixture-downloads";
+        workspacePaths = [ "/srv/fixture-workspace" ];
+      };
       services.qbittorrent.profileDir = "/srv/fixture-qbittorrent";
     }
   ];
@@ -403,9 +407,12 @@ let
       message = "Jellyfin must follow custom application paths and retain explicitly allowed acceleration devices";
     }
     {
-      assertion = torrentingCustomPaths.systemd.services.qbittorrent.serviceConfig.ReadWritePaths
-        == [ "/srv/fixture-qbittorrent" "/srv/fixture-downloads" ];
-      message = "qBittorrent must follow custom profile and download paths";
+      assertion =
+        let unit = torrentingCustomPaths.systemd.services.qbittorrent;
+        in unit.serviceConfig.ReadWritePaths == [
+          "/srv/fixture-qbittorrent" "/srv/fixture-downloads" "/srv/fixture-workspace"
+        ] && lib.elem "/srv/fixture-workspace" unit.unitConfig.RequiresMountsFor;
+      message = "qBittorrent must follow custom profile, download, and workspace paths";
     }
     {
       assertion = jellyfinWithIdentity.services.jellyfin.user == "jellyfin"

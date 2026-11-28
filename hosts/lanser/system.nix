@@ -132,6 +132,8 @@ in
     static-site-bokunopi.enable = true;
     torrenting = {
       enable = true;
+      # Carry on seeding torrents at their original paths across Pocket.
+      workspacePaths = [ config.nas.pocket.mountpoint ];
       webuiPort = ports.qbittorrent-web;
       torrentingPort = ports.qbittorrent-peers;
       wireguardConfigFile = config.age.secrets.lanser-torrenting-wireguard-config.path;
@@ -170,13 +172,9 @@ in
       };
     };
     qbittorrent = lib.mkIf config.serve.torrenting.enable {
-      # Pocket is the torrent workspace, including inboxes and integrated data
-      # still being seeded. Preserve per-torrent paths across that share.
-      unitConfig.RequiresMountsFor = [ config.nas.pocket.mountpoint ];
       serviceConfig = {
         TemporaryFileSystem = [ "/mnt:ro" ];
-        BindPaths = [ config.nas.pocket.mountpoint ];
-        ReadWritePaths = [ config.nas.pocket.mountpoint ];
+        BindPaths = config.serve.torrenting.workspacePaths;
       };
     };
   };

@@ -12,12 +12,15 @@ pkgs.testers.runNixOSTest {
     serve.torrenting = {
       enable = true;
       downloadPath = "/srv/downloads";
+      workspacePaths = [ "/srv/shared-workspace" ];
     };
     # Exercise the workload without depending on an external VPN endpoint.
     systemd.services.qbittorrent.wantedBy = lib.mkForce [ ];
     environment.systemPackages = [ pkgs.apparmor-utils probe ];
     systemd.tmpfiles.rules = [
       "d /srv/downloads 0770 qbittorrent qbittorrent -"
+      "d /srv/shared-workspace 0755 root root -"
+      "f /srv/shared-workspace/foreign-owned 0660 root qbittorrent - fixture"
       "f /srv/qbittorrent-forbidden 0666 root root - secret"
     ];
   };

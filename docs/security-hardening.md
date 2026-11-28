@@ -364,8 +364,11 @@ alone does not confine an already unconfined process. Do not rely on the global
 ### qBittorrent AppArmor policy
 
 The torrenting feature enables AppArmor and assigns qBittorrent a profile that
-permits writes only beneath its configured profile and download directories and
-temporary storage. The VPN namespace remains the network boundary; AppArmor
+permits writes only beneath its profile, configured download directory,
+explicit workspace paths, and temporary storage. Use the same workspace paths
+for host namespace bind mounts. On shared storage, these paths allow access
+regardless of file ownership as reported to AppArmor; filesystem permissions
+still apply. The VPN namespace remains the network boundary; AppArmor
 does not replace it. The unit refuses to start without active AppArmor or its
 loaded profile. Test a normal download, seeding, Web UI access, and VPN recovery
 after activation. Check the process label and kernel audit log. Restart an
