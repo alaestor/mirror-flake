@@ -81,10 +81,11 @@
         hi|high) effort="high" ;;
         xhi|xhigh) effort="xhigh" ;;
         max) effort="max" ;;
-        edits|accept-edits) mode="accept-edits" ;;
-        auto) mode="auto" ;;
-        plan) mode="plan" ;;
-        bypass|yolo) skip_permissions=1 ;;
+        user|manual) skip_permissions=0; mode="" ;;
+        edits|accept-edits) skip_permissions=0; mode="accept-edits" ;;
+        auto) skip_permissions=0; mode="auto" ;;
+        plan) skip_permissions=0; mode="plan" ;;
+        bypass|yolo) skip_permissions=1; mode="" ;;
         default) agent_name="" ;;
       '';
       wrappers = agents.mkHarnessWrappers pkgs {
@@ -107,14 +108,15 @@
           agent_name=${lib.escapeShellArg defaultAgentName}
           effort=""
           mode=""
-          skip_permissions=0
+          skip_permissions=1
           passthrough=()
           ${agents.mkSelectorLoop {
             caseArms = selectorArms;
             helpFlag = "--ag-help";
             helpLines = [
-              "usage: ag [lo|med|hi|xhi|max] [edits|auto|plan] [bypass] [default] [--] [agy arguments...]"
-              "defaults to --agent ${defaultAgentName}; pass default or --agent default for stock agy"
+              "usage: ag [lo|med|hi|xhi|max] [user|edits|auto|plan|bypass] [default] [--] [agy arguments...]"
+              "defaults to --agent ${defaultAgentName} and --dangerously-skip-permissions"
+              "pass user/edits/auto/plan to re-enable prompts, or default/--agent default for stock agy"
               "use agy --model <name> for account-specific models"
             ];
           }}
