@@ -33,6 +33,7 @@ def usage_color(used_pct):
 
 
 WINDOW_ORDER = {"5h": 0, "1d": 1, "7d": 2}
+WINDOW_LABELS = {"5h": "h", "1d": "d", "7d": "w"}
 
 
 def parse_bucket(name):
@@ -80,6 +81,14 @@ def select_quota_buckets(quota, model_text):
 
     entries.sort(key=lambda e: (WINDOW_ORDER.get(e[3], 3), e[0]))
     return entries
+
+
+def render_model(payload):
+    model = (payload.get("model") or {}).get("display_name") or ""
+    if not model:
+        return ""
+    model = re.sub(r"^Gemini\s+\d+(?:\.\d+)*\s+", "", model)
+    return f"\033[2m{model}\033[0m"
 
 
 def render_mode(payload):
@@ -144,15 +153,19 @@ def render_quota(payload):
 
     items = []
     for _, info, pool, window in entries:
-        label = f"{pool} {window}" if pool and window_counts[window] > 1 else window
+        short = WINDOW_LABELS.get(window, window)
+        label = f"{pool} {short}" if pool and window_counts[window] > 1 else short
         rem_frac = info.get("remaining_fraction")
         reset = fmt_duration(info.get("reset_in_seconds"))
-        suffix = f" \033[2m{reset}\033[0m" if reset else ""
         if isinstance(rem_frac, (int, float)):
-            used_pct = max(0.0, min(100.0, (1.0 - rem_frac) * 100.0))
-            color = usage_color(used_pct)
-            items.append(f"\033[2m{label}:\033[0m \033[{color}m{used_pct:.0f}%\033[0m{suffix}")
+            rem_pct = max(0.0, min(100.0, rem_frac * 100.0))
+            color = usage_color(100.0 - rem_pct)
+            reset_part = f"\033[2m{reset}\033[0m" if reset else ""
+            items.append(
+                f"\033[2m{label}\033[0m\033[{color}m{rem_pct:.0f}%\033[0m{reset_part}"
+            )
         elif info.get("remaining_amount") is not None:
+            suffix = f" \033[2m{reset}\033[0m" if reset else ""
             items.append(f"\033[2m{label}:\033[0m {info['remaining_amount']}{suffix}")
     return items
 
@@ -166,23 +179,19 @@ def main():
         return
 
     parts = []
-    model = (payload.get("model") or {}).get("display_name") or ""
-    if model:
-        parts.append(f"\033[2m{model}\033[0m")
-
-    agent_name = (payload.get("agent") or {}).get("name") or ""
-    if agent_name:
-        parts.append(f"\033[2m[{agent_name}]\033[0m")
-
-    mode = render_mode(payload)
-    if mode:
-        parts.append(mode)
-
     ctx = render_context(payload)
     if ctx:
         parts.append(ctx)
 
     parts.extend(render_quota(payload))
+
+    mode = render_mode(payload)
+    if mode:
+        parts.append(mode)
+
+    model = render_model(payload)
+    if model:
+        parts.append(model)
 
     if parts:
         print(" \033[2m·\033[0m ".join(parts), end="")
