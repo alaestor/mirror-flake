@@ -48,7 +48,6 @@
       tailscale = 41641;
       forgejo-ssh-public = 38502;
       grafana = 3030;
-      wireguard-firewall = 51820; # Firewall only; no listener configured here.
 
       # Local backends.
       alloy-http = 12345;

@@ -1,4 +1,4 @@
-{ lan, ports }:
+{ lan }:
 {
   networking = {
     useDHCP = false;
@@ -20,9 +20,6 @@
       address = lan.gateway;
       interface = "enp4s0";
     };
-    firewall = {
-      allowedUDPPorts = [ ports.wireguard-firewall ];
-      checkReversePath = false;
-    };
+    firewall.checkReversePath = false;
   };
 }
