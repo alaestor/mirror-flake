@@ -347,6 +347,25 @@ AppArmor and the loaded profile; the unit fails closed if either is absent.
 After activation, restart Tuwunel, verify a client endpoint and its process
 label, and inspect the audit log for denied normal operations.
 
+## APC desktop applications
+
+Desktop profiles are loaded by NixOS but attach to the evaluated Nix-store
+wrapper executable. This covers ordinary desktop and shell launches without
+maintaining separate Home Manager entry points. Rebuild the system and the
+standalone Home Manager environment together so their wrapper paths match.
+These profiles cannot take effect on a running kernel without AppArmor; a
+kernel that lacks it requires an operator-approved reboot. Do not interpret a
+successful evaluation as live confinement.
+
+The mpv profile permits read-only access to local home files and configured
+NAS roots. Explicit denials cover common credential stores, but this is not a
+complete inventory of sensitive files under the home directory. Persistent
+writes are limited to mpv's shader cache and screenshot directory. Its
+video-clip script is removed; network playback is unsupported. The VM proves
+filesystem confinement and automatic profile attachment, but its AppArmor
+kernel did not deny an IPv4 connect despite the profile's network rules. Do
+not rely on this profile as a network boundary until separately verified.
+
 ## Kernel choices
 
 Keep the kernel's default heap zero-on-allocation. Do not enable page poisoning

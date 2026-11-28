@@ -317,7 +317,6 @@ let
           d cycle deinterlace
           e cycle edition
           f cycle fullscreen
-          h script-binding videoclip-menu-open
           j script-message cycle-commands "set screenshot-format jxl;show-text \"screenshot-format: jxl (visually lossless)\"" "set screenshot-format jpg;show-text \"screenshot-format: jpg\"" "set screenshot-format png;show-text \"screenshot-format: png (lossless)\""
           l script-message cycle-commands ${audioCycle}
           m cycle mute
@@ -347,7 +346,6 @@ let
         pkgs.mpvScripts.sponsorblock
         pkgs.mpvScripts.quality-menu
         pkgs.mpvScripts.quack
-        pkgs.mpvScripts.videoclip
         alpkgs.mpv-cycleCommands
         copyPasteTime.mpv-clipboard
         copyPasteTime.mpv-copyPasteTime
