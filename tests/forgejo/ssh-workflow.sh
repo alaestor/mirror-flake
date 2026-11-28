@@ -17,9 +17,17 @@ git clone "$remote" /tmp/forgejo-ssh-roundtrip
 cd /tmp/forgejo-ssh-roundtrip
 git config user.name Fixture
 git config user.email fixture@example.test
+repo=/srv/forgejo-data/state/repositories/fixture/workflow.git
+sed -i '2i cat /proc/self/attr/current > /srv/forgejo-data/state/ssh-hook-label' \
+  "$repo/hooks/pre-receive"
 printf 'ssh push\n' >> README.md
 git add README.md
 git commit -m 'Exercise Forgejo SSH push'
 git push "$remote" HEAD:main
 test "$(git -c safe.directory=/srv/forgejo-data/state/repositories/fixture/workflow.git \
   -C /srv/forgejo-data/state/repositories/fixture/workflow.git rev-parse refs/heads/main)" = "$(git rev-parse HEAD)"
+label=$(cat /srv/forgejo-data/state/ssh-hook-label)
+test "$label" = 'serve-forgejo-ssh (enforce)' || {
+  printf 'unexpected SSH hook label: %s\n' "$label" >&2
+  exit 1
+}

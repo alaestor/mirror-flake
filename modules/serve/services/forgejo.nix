@@ -106,6 +106,46 @@
               signal (send, receive) peer=serve-forgejo,
             }
           '';
+          policies.serve-forgejo-ssh.profile = ''
+            profile serve-forgejo-ssh ${lib.getExe forgejo.package} flags=(attach_disconnected) {
+              ${lib.getExe forgejo.package} rix,
+              ${forgejo.package}/bin/.forgejo-wrapped rix,
+              ${lib.getExe pkgs.bash} rix,
+              ${lib.getExe pkgs.bashNonInteractive} rix,
+              ${pkgs.git}/bin/git rix,
+              ${pkgs.git}/libexec/git-core/* rix,
+              ${pkgs.coreutils}/bin/* rix,
+              ${pkgs.coreutils-full}/bin/coreutils rix,
+              ${pkgs.findutils}/bin/* rix,
+              ${pkgs.gnugrep}/bin/* rix,
+              ${pkgs.gnused}/bin/* rix,
+              ${pkgs.gnupg}/bin/* rix,
+              ${builtins.storeDir}/** r,
+              ${builtins.storeDir}/**/lib/** mr,
+              ${builtins.storeDir}/**/lib64/** mr,
+              ${forgejo.stateDir}/repositories/**/hooks/** rix,
+              ${forgejo.stateDir}/repositories/** l,
+              ${cfg.dataRoot}/ rw,
+              ${cfg.dataRoot}/** rwk,
+              /etc/hosts r,
+              /etc/resolv.conf r,
+              /etc/nsswitch.conf r,
+              /etc/ssl/** r,
+              /etc/localtime r,
+              /etc/machine-id r,
+              /proc/** r,
+              /sys/** r,
+              owner /tmp/** rwk,
+              /dev/null rw,
+              /dev/tty rw,
+              /dev/urandom r,
+              network inet,
+              network inet6,
+              network unix,
+              signal (receive) peer=unconfined,
+              signal (send, receive) peer=serve-forgejo-ssh,
+            }
+          '';
         };
 
         serviceHardening.units.forgejo.exceptions.MemoryDenyWriteExecute = "Forgejo uses PCRE2 JIT.";

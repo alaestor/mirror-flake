@@ -21,6 +21,7 @@ pkgs.testers.runNixOSTest {
       settings.PasswordAuthentication = false;
       extraConfig = ''
         Match User forgejo
+          AuthorizedKeysFile none
           AuthorizedKeysCommand /etc/ssh/authorized_keys_command_forgejo
           AuthorizedKeysCommandUser root
         Match all
@@ -31,6 +32,7 @@ pkgs.testers.runNixOSTest {
       mode = "0755";
       text = ''
         #!/bin/sh
+        ${pkgs.gnugrep}/bin/grep -Fxq 'serve-forgejo-ssh (enforce)' /sys/kernel/security/apparmor/profiles || exit 1
         exec ${pkgs.coreutils}/bin/cat /srv/forgejo-data/state/.ssh/authorized_keys
       '';
     };
@@ -62,10 +64,14 @@ pkgs.testers.runNixOSTest {
         unexpected = [
             line for line in audit.splitlines()
             if 'apparmor="DENIED"' in line
-            and 'profile="serve-forgejo"' in line
+            and ('profile="serve-forgejo"' in line or 'profile="serve-forgejo-ssh"' in line)
             and '/srv/forgejo-forbidden' not in line
         ]
         assert not unexpected, "Unexpected Forgejo AppArmor denials: " + "\n".join(unexpected)
+
+    with subtest("missing SSH profile rejects existing keys"):
+        machine.succeed("apparmor_parser -R /etc/apparmor.d/serve-forgejo-ssh")
+        machine.fail("ssh -i /tmp/forgejo-ssh-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes forgejo@127.0.0.1 'git-upload-pack fixture/workflow.git'")
 
     with subtest("missing AppArmor profile prevents startup"):
         machine.succeed("systemctl stop forgejo; apparmor_parser -R /etc/apparmor.d/serve-forgejo")

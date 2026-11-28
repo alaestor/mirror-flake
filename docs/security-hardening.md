@@ -260,15 +260,22 @@ NAS mount and shutdown ordering remain separate policy. NAS ownership may be
 mapped to a different local user, so the data-root rule is path-limited rather
 than AppArmor `owner`-limited. Unix permissions still apply.
 
-Git-over-SSH enters through the host's `sshd` and a forced command, not the
-`forgejo.service` process. The daemon profile does not confine that SSH path.
-Do not interpret a labeled web process as proof that SSH clone and push are
-confined. Run `nix build .#checks.x86_64-linux.forgejo-apparmor --no-link` for
-the local-state VM fixture. It clones and pushes over HTTP and SSH, checks
-generated hooks and an LFS upload/download, and rejects unexpected AppArmor
-denials. It does not reproduce the NAS mount, public proxy, or production SSH
-port forwarding. After an approved rollout, repeat the workflows against a new
-private repository on the live NAS-backed service and inspect its audit log.
+Git-over-SSH enters through the host's `sshd`, not `forgejo.service`. A second
+profile attaches to the Forgejo executable when `sshd` runs an existing
+authorized-key forced command; no key rewrite is needed. The service's explicit
+profile still labels its web process. Lanser's root-owned authorized-key helper
+only returns keys when the SSH profile is loaded in enforce mode, and sshd does
+not fall back to a key file for that account. Missing confinement therefore
+rejects Git-over-SSH authentication rather than running it unconfined.
+
+Run `nix build .#checks.x86_64-linux.forgejo-apparmor --no-link` for the
+local-state VM fixture. It clones and pushes over HTTP and SSH, checks the SSH
+hook's label, generated hooks and an LFS upload/download, and rejects unexpected
+AppArmor denials. It also removes the SSH profile to check fail-closed
+authentication. The fixture does not reproduce the NAS mount, public proxy, or
+production SSH port forwarding. After an approved rollout, repeat the workflows
+against a new private repository on the live NAS-backed service and inspect its
+audit log before relying on SSH for normal pushes.
 
 ### Media services
 

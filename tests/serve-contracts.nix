@@ -211,6 +211,7 @@ let
         (config: {
           assertion = config.systemd.services.forgejo.serviceConfig.AppArmorProfile == "serve-forgejo"
             && config.security.apparmor.policies.serve-forgejo.state == "enforce"
+            && config.security.apparmor.policies.serve-forgejo-ssh.state == "enforce"
             && config.systemd.services.forgejo.unitConfig.AssertSecurity == "apparmor"
             && builtins.elem "apparmor.service" config.systemd.services.forgejo.requires;
           message = "Forgejo must fail closed when its AppArmor profile is unavailable";

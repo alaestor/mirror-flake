@@ -187,6 +187,7 @@ in
     mode = "0755";
     text = ''
       #!/bin/sh
+      ${pkgs.gnugrep}/bin/grep -Fxq 'serve-forgejo-ssh (enforce)' /sys/kernel/security/apparmor/profiles || exit 1
       exec ${pkgs.coreutils}/bin/cat ${config.services.forgejo.stateDir}/.ssh/authorized_keys
     '';
   };
@@ -203,6 +204,7 @@ in
 
     openssh.extraConfig = lib.mkAfter ''
       Match User forgejo
+        AuthorizedKeysFile none
         AuthorizedKeysCommand /etc/ssh/authorized_keys_command_forgejo
         AuthorizedKeysCommandUser root
       Match all
