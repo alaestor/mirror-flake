@@ -9,7 +9,7 @@ without evaluating a host.
 
 ## fleet
 
-Typed, public, non-secret state shared by multiple repository consumers.
+Typed, public, non-secret shared facts and fixed port assignments.
 
 Fleet records are declarative flake outputs. They describe shared facts, not
 evaluated hosts, credentials, storage paths, or machine topology.
@@ -37,6 +37,15 @@ does not configure a DHCP server or host interfaces. It deliberately excludes
 `192.168.2.200`): that is a dedicated point-to-point subnet between two
 specific machines, not a fact about the LAN, and stays local to `lanser`'s
 own fragment.
+
+## logging
+
+Maximum history shared by local journals and the central log collector.
+
+## ports
+
+Fixed port assignments for concrete deployments. Local and remote ports
+live together; this table never opens a firewall or enables a service.
 
 ## tailnet
 

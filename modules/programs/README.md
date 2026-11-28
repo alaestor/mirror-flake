@@ -16,8 +16,11 @@ GnuPG, configured for smartcard/agent use.
 
 ## librewolf
 
-LibreWolf, declaratively configured with hardened defaults, a stylus
-extension, and pinned bookmarks/search engines from `data/`.
+LibreWolf with managed browser policy, bookmarks, search engines, and uBlock
+Origin rules. Add lasting uBlock exceptions to the rule file under `data/`.
+The browser retains cookies and site storage on exit so logins can persist.
+It also keeps browsing and download history so session restore can reopen
+tabs. DRM stays enabled for protected playback.
 
 ## mpv
 

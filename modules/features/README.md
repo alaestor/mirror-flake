@@ -103,8 +103,8 @@ Enables CUPS, a PDF printer, and the configured Brother HL-L2320D printer.
 
 Baseline kernel and service hardening for network-facing server hosts.
 
-Routing and address-family policy belong to the host. AppArmor is available
-for service-owned profiles; enabling it does not confine every workload.
+Routing and address-family policy belong to the host. Services with tested
+AppArmor profiles enable the mechanism themselves; the baseline does not.
 See docs/security-hardening.md for the policy and validation requirements.
 
 ## ssh-client
@@ -238,6 +238,24 @@ terminal programs and Nushell configuration, but omits Ghostty.
 Bash and Nushell functions adapt the external ncd helper so it can change
 the current shell's directory to the cached local flake root.
 `nwhere` prints that cached flake reference without fetching or changing it.
+`hbuild` uses the same cached target and --flake override as `hswitch`.
+`nup` updates the cached flake, automatically repairing and verifying the
+Caddy plugin source hash for local checkouts containing its source manifest.
+`nup-refresh-caddy` performs only that repair from the current flake root.
+`pw` generates Diceware passphrases in any shell, defaulting to 4 to 7 words
+joined by underscores and a random number of fully uppercased words.
+--words, --caps, and --sep override those defaults. Random choices use the
+operating system's random source, including word positions to uppercase.
+`lsblkrm` lists removable block devices as a table, or preserves lsblk's
+JSON structure with --json for structured consumers. A thin Nushell adapter
+returns device records so its existing pipelines and table display work.
+`ngc` previews profile pruning and requires confirmation before store GC.
+It retains generations newer than `--older-than 14d`, the newest
+`--keep-last 5` per profile, and the selected generation. NixOS runs it
+through sudo; Droid runs it without elevation. It inspects standard system,
+per-user, and XDG profile directories, including the caller's XDG_STATE_HOME.
+`--clean-roots` also unregisters aged build-result and direnv roots, leaving
+project symlinks and manual roots alone. Store GC itself is not age-limited.
 
 ## steam-gaming
 

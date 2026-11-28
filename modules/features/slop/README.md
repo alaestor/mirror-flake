@@ -1,3 +1,10 @@
+## antigravity-cli
+
+Antigravity CLI, with explicit native and agent-VM-backed entry points.
+
+`ag` runs in the shared guest; `ag-native` is the explicit host bypass.
+The vendor's `agy` binary remains an implementation detail of the wrappers.
+
 ## claude-code
 
 Claude Code, wrapped so its environment/state paths agree with the

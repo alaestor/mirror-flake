@@ -5,8 +5,8 @@ server, with a curated favorites list of local models.
 
 ## ai-coding
 
-Bundles the Claude Code, Codex, and DeepSeek Harness agent modules for a
-user environment.
+Bundles the Claude Code, Codex, Antigravity CLI, and DeepSeek Harness
+modules for a user environment.
 
 ## coding
 

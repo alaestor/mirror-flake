@@ -198,40 +198,44 @@ the human at the machine anyway.
 
 ## Lifecycle
 
-The VM starts on demand and stops once nothing needs it. `agent-vm-session`
-(`environment.systemPackages`) is the one entry point: `agent-vm-session --
-<command>` starts the guest if it is not already up, waits for its sshd,
-and runs `<command>` over ssh in a `systemd-run --scope` of its own. A
-leading `--forward <ssh -L spec>` (repeatable) additionally carries a port
-the guest serves back out to the host for that session's lifetime — see
-that script's doc comment (next to `mkSessionScript` above) for why a scope
-needs no explicit release step, what `agent-vm-linger-hold.service` is for,
-and the two traps in microvm.nix's generated unit (`Restart = "always"`,
-`StopWhenUnneeded`'s lack of a grace period) that shaped it. Harness
-wrappers call this entry point to enter the guest.
+`agent-vm-session -- <command>` registers a user-manager scope before
+startup, starts the fixed installed VM service, waits for its sshd, and
+executes the command over SSH. Scope lifetime follows its processes, so
+cleanup needs no explicit release from a trap. Slow startup and sessions
+longer than the idle interval retain their reference.
+
+A supervised user service counts only this VM's active scopes. Once the
+last disappears, it waits `lifecycle.lingerSeconds` before shutdown.
+Acquisition, idle decisions and recovery share one user-owned flock.
+No caller-defined root transient units or dependencies are authorized.
+The system VM is bound to the fixed host user's manager, so manager exit
+tears it down even if the controller has failed. This requires an explicit
+matching host UID and does not enable login linger.
+
+`--forward <ssh -L spec>` carries a guest endpoint to host loopback for
+the session. Harness wrappers choose the capability and call this entry
+point; the mechanism only transports the forwarding specification.
 
 `--reverse-forward <ssh -R spec>` carries a host endpoint into guest
 loopback for the session. Its consumer chooses the ports and capability;
 the isolation mechanism treats it as an opaque forwarding specification.
 
-`agent-vm-stop` (`mkStopScript`, next to `mkSessionScript`) is the manual
-counterpart: drops the linger-hold reference immediately rather than
-waiting out `lifecycle.lingerSeconds`, for a human who knows they are done
-for a while and would rather not leave the guest idling. It is a pure
-early-release, not a kill — an active session's own referrer keeps the
-guest up regardless, exactly as if the automatic linger had simply expired
-sooner.
+`agent-vm-stop` stops immediately if there are no sessions. Otherwise it
+requests shutdown after the final scope exits, without the idle delay.
+A new acquisition cancels that early-stop request.
 
-`agent-vm-restart` (`mkRestartScript`) is recovery rather than a third
-lifecycle verb — there is deliberately no `agent-vm-start`, since a session
-boots the guest itself. It takes the guest down and bounces the virtiofsd
-supervisord, the one wedged state a session cannot recover from on its own.
-`StopWhenUnneeded` on `microvm-virtiofsd@<name>` is what stops that state
-from arising in the first place; both carry the full reasoning.
+`agent-vm-restart` is explicitly disruptive recovery. It stops the guest
+and virtiofsd supervisord and leaves them down. The next session starts
+fresh daemons. `StopWhenUnneeded` on the shares also cleans up after an
+unexpected guest exit. The VM itself must not use that setting because
+its references live in a different manager.
 
 The `security.polkit.extraConfig` rule is what lets `hostUser` — an
 unprivileged account — start and stop these specific units at all;
 `systemctl start/stop` on a system unit is refused by default otherwise.
+It grants only the exact VM start/stop and exact shares stop operations.
+Even the owner cannot replace those installed units with transient ones
+or supply auxiliary services and root execution properties.
 
 ## Why the microvm.nix host module, this early
 
@@ -251,6 +255,10 @@ has `microvm.vsock.cid` set, so QEMU opens `/dev/vhost-vsock`; without the
 module loaded the node does not exist, and without the rule only root may
 open it, which breaks the unprivileged `agent-vm-run` path for no benefit
 (the `kvm` group already gates who may run VMs at all).
+
+## vm-lifecycle
+
+User-manager scopes and serialized idle shutdown for the fixed shared VM.
 
 ## vm-run
 
@@ -291,7 +299,7 @@ This deliberately does not install a systemd unit or a persistent state
 directory. VM lifecycle management belongs to microvm.nix's own host
 module (`microvm.vms.<name>`, which generates a `microvm@<name>.service`
 that already depends on its virtiofsd units and carries the
-reference-counted linger policy — see `vm-host.nix`) rather than to this
+user-scope idle policy — see `vm-host.nix`) rather than to this
 wrapper, which stays a dev tool for throwaway guests. Everything below is
 scoped to running one VM interactively, from a directory outside the flake
 (a QMP socket dropped into the source tree makes the flake itself

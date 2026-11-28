@@ -30,3 +30,8 @@ an independent flake built out of a staging directory.
 
 The guest still needs `/dev/kvm`, so `nixcage.kvmUsers` adds the accounts
 that may run VMs to the `kvm` group.
+
+## service-hardening
+
+Check the merged NixOS sandbox settings of explicitly enrolled systemd units.
+Workload modules own the sandbox; this module does not add unit directives.
