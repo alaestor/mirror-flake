@@ -94,6 +94,28 @@ pkgs.runCommand "agent-directives-test" { nativeBuildInputs = [ pkgs.python3 ]; 
       'hook_event_name': 'UserPromptSubmit', 'prompt': '^^{reply\tfirst second}'
   }))['hookSpecificOutput']['additionalContext']
   assert 'arg=<first second>' in tabbed
+  os.environ['AGENT_DIRECTIVES_ANTIGRAVITY'] = '1'
+  ag_payload = {'conversationId': 'aaaa-bbbb', 'lastUserInput': '^^reply', 'cwd': os.getcwd()}
+  first = json.loads(call('hook', 'antigravity', 'pre', payload=ag_payload))
+  assert 'arg=<>' in first['injectSteps'][0]['systemMessage']['systemMessage']
+  assert json.loads(call('hook', 'antigravity', 'pre', payload=ag_payload)) == {}
+  assert json.loads(call('hook', 'antigravity', 'stop', payload=ag_payload)) == {'decision': 'stop'}
+  again = json.loads(call('hook', 'antigravity', 'pre', payload=ag_payload))
+  assert 'injectSteps' in again  # Identical prompts on later turns still run.
+  failed_ag = json.loads(call('hook', 'antigravity', 'pre', payload={
+      'conversationId': 'aaaa-bbbb', 'lastUserInput': '^^broken', 'cwd': os.getcwd(),
+  }))
+  assert 'Do not act' in failed_ag['injectSteps'][0]['systemMessage']['systemMessage']
+  with tempfile.TemporaryDirectory() as project:
+      os.mkdir(os.path.join(project, '.agents'))
+      with open(os.path.join(project, '.agents', 'handoff.md'), 'w') as handle:
+          handle.write('Antigravity pickup from agent cwd.\n')
+      picked_call = subprocess.run([real, 'hook', 'antigravity', 'pre'], input=json.dumps({
+          'conversationId': 'cccc-dddd', 'lastUserInput': '^^pickup', 'cwd': project,
+      }), text=True, capture_output=True, check=True)
+      picked = json.loads(picked_call.stdout)
+      assert 'Antigravity pickup from agent cwd.' in picked['injectSteps'][0]['systemMessage']['systemMessage']
+  del os.environ['AGENT_DIRECTIVES_ANTIGRAVITY']
   assert call('hook', 'claude', payload={
       'hook_event_name': 'UserPromptSubmit', 'prompt': r'\^^reply'
   }) == ""

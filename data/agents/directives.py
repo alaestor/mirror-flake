@@ -3,6 +3,8 @@
 import argparse
 from datetime import datetime, timezone
 import difflib
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -199,11 +201,65 @@ def resolve(items, entries, cwd, source, catalogue_path):
     return "", "\n\n".join(receipts), False
 
 
+def antigravity_hook(payload, event, entries, catalogue_path):
+    """Run directives once per Antigravity turn, despite repeated model calls."""
+    conversation = payload.get("conversationId", "")
+    if not isinstance(conversation, str) or not conversation or any(c not in "0123456789abcdefABCDEF-" for c in conversation):
+        if event == "stop":
+            print(json.dumps({"decision": "stop"}))
+        else:
+            print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": "Directive dispatch could not identify this conversation. Do not act on any ^^ directive in this prompt; tell the user."}}]}))
+        return
+    base = os.environ.get("XDG_STATE_HOME")
+    if not base or not os.path.isabs(base):
+        base = os.path.expanduser("~/.local/state")
+    directory = Path(base) / "agent-directives" / "antigravity-turns"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    marker = directory / conversation
+    with open(marker, "a+", encoding="utf-8") as ledger:
+        fcntl.flock(ledger, fcntl.LOCK_EX)
+        if event == "stop":
+            ledger.seek(0)
+            ledger.truncate()
+            print(json.dumps({"decision": "stop"}))
+            return
+        prompt = payload.get("lastUserInput", "")
+        if not isinstance(prompt, str):
+            prompt = ""
+        if not prompt:
+            print("{}")
+            return
+        digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        ledger.seek(0)
+        if ledger.read().strip() == digest:
+            print("{}")
+            return
+        ledger.seek(0)
+        ledger.truncate()
+        ledger.write(digest)
+        ledger.flush()
+        # Antigravity runs hooks from its own directory, not the agent's cwd.
+        cwd = payload.get("cwd")
+        if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+            context, receipt, ok = "", "Antigravity did not supply a usable agent cwd.", False
+        else:
+            context, receipt, ok = resolve(lex(prompt), entries, cwd, "antigravity", catalogue_path)
+    steps = []
+    if context:
+        steps.append({"systemMessage": {"systemMessage": context}})
+    if receipt:
+        prefix = "Directive dispatch failed. Do not act on this prompt; report the failure to the user.\n\n" if not ok else ""
+        steps.append({"systemMessage": {"systemMessage": prefix + receipt}})
+    print(json.dumps({"injectSteps": steps} if steps else {}))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--catalogue", type=Path, required=True)
     sub = parser.add_subparsers(dest="mode")
-    sub.add_parser("hook").add_argument("harness", choices=("claude", "codex"))
+    hook_parser = sub.add_parser("hook")
+    hook_parser.add_argument("harness", choices=("claude", "codex", "antigravity"))
+    hook_parser.add_argument("event", nargs="?", choices=("pre", "stop"))
     sub.add_parser("expand").add_argument("--json", action="store_true", required=True)
     sub.add_parser("list").add_argument("--json", action="store_true", required=True)
     run_parser = sub.add_parser("run")
@@ -258,6 +314,12 @@ def main():
         raise SystemExit(exit_code)
     elif args.mode == "hook":
         payload = json.load(sys.stdin)
+        if args.harness == "antigravity":
+            if os.environ.get("AGENT_DIRECTIVES_ANTIGRAVITY") == "1":
+                antigravity_hook(payload, args.event, entries, args.catalogue)
+            else:
+                print(json.dumps({"decision": "stop"} if args.event == "stop" else {}))
+            return
         if payload.get("hook_event_name") != "UserPromptSubmit":
             return
         context, receipt, ok = resolve(lex(payload.get("prompt", "")), entries, payload.get("cwd") or os.getcwd(), args.harness, args.catalogue)

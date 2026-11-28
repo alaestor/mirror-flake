@@ -24,8 +24,9 @@ guest is trusted to restrict itself.
 | Host mechanism | `flake.modules.nixos.agent-vm` | The single VM instance, the host half of each channel, session lifecycle, and the `agent-vm-session` entry point. |
 | Host | `host.<name>` and its fragments | Which harnesses are attached, which trees the agent may work on, and platform sizing. |
 
-The harness features themselves live in `modules/features/slop/`. Everything
-else lives in `modules/mechanisms/libagents/`.
+The harness features, including Antigravity CLI, live in
+`modules/features/slop/`. Everything else lives in
+`modules/mechanisms/libagents/`.
 It is a mechanism, not a feature: no host asks for "a VM manager for coding
 agents", it gains one as a consequence of attaching a harness
 ([Module ownership](modules.md), §Reusable modules).
@@ -331,6 +332,19 @@ Anything neither shared nor backed by a local-state volume is ephemeral. The
 guest's root filesystem is tmpfs, so a home directory, shell history, or
 configuration file that neither mechanism covers is gone at shutdown.
 
+Antigravity's `ag` wrapper runs `agy` in the same guest, with `ag-native` as its
+explicit host bypass. Its settings and conversation cache under
+`~/.gemini/antigravity-cli` are shared state. Effort, mode, and bypass selectors
+map to Antigravity's CLI flags; `--model` remains a vendor argument because
+available models vary by account. Its `PreInvocation` and `Stop` hooks run
+explicit directives once per turn using a per-conversation ledger. The hook
+file is global to Antigravity products, but its commands are inert unless the
+`ag` wrapper sets `AGENT_DIRECTIVES_ANTIGRAVITY=1`. Antigravity cannot reliably
+block a prompt when a directive fails, so the hook tells the model to stop and
+report the error. The adapter uses the payload's agent `cwd`, not the hook
+process's directory, when resolving project files. Do not treat the failure
+message as an enforcement boundary.
+
 Codex's `~/.codex` is a local-state volume. The sandbox wrapper recreates its
 declarative Home Manager links on entry, while sessions, credentials, and
 SQLite databases remain together on that volume. Host-native Codex keeps using
@@ -440,7 +454,7 @@ general case: an agent forwarded into the guest can use whatever the forwarded
 sockets can do.
 
 It also does not cover every agent-adjacent tool on a host, by design. It
-exists for agentic CLI harnesses run through wrappers (`cc`/`cx`),
+exists for agentic CLI harnesses run through wrappers (`cc`/`cx`/`ag`),
 where the whole point is reducing blast radius for a process that runs
 unattended. Zed's built-in agent (`modules/programs/zed.nix`'s
 worktree trust, `modules/aspects/ai-coding-local.nix`'s

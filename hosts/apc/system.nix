@@ -13,6 +13,7 @@ let
     "directives"
     "claude"
     "codex"
+    "antigravity"
     "deepseek"
   ];
   # noblesse offloads its builds here.

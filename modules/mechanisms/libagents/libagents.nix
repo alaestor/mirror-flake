@@ -358,6 +358,10 @@ let
     # SQLite query index is in-memory; durable SQLite state would instead
     # require rollback journaling or a guest-local contribution.
     deepseek.stateDirs = [ ".dsh" ];
+
+    # Settings and conversation cache live here; account authentication may
+    # also depend on the vendor's external keyring.
+    antigravity.stateDirs = [ ".gemini/antigravity-cli" ];
   };
 
   vmContributionsFor =

@@ -1,6 +1,6 @@
 /**
-  Bundles the Claude Code, Codex, and DeepSeek Harness agent modules for a
-  user environment.
+  Bundles the Claude Code, Codex, Antigravity CLI, and DeepSeek Harness
+  modules for a user environment.
 */
 { inputs, ... }:
 {
@@ -10,6 +10,7 @@
       imports = with inputs.self.modules.homeManager; [
         claude-code
         codex
+        antigravity-cli
         deepseek-harness
       ];
 
