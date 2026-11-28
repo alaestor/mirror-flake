@@ -2,6 +2,7 @@
 { lib, pkgs, ... }:
 let
   mpv = inputs.self.wrappers.mpv.wrap { inherit pkgs; };
+  librewolf = pkgs.librewolf;
 in
 {
   security.apparmor = {
@@ -37,6 +38,50 @@ in
         deny network inet6,
         signal (receive) peer=unconfined,
         signal (send, receive) peer=apc-mpv,
+      }
+    '';
+    policies.apc-librewolf.profile = ''
+      profile apc-librewolf ${lib.getExe librewolf} flags=(attach_disconnected) {
+        ${builtins.storeDir}/** rixm,
+        /etc/** r,
+        /proc/** r,
+        /sys/** r,
+        /run/dbus/system_bus_socket rw,
+        /run/nscd/socket rw,
+        /run/udev/data/** r,
+        /dev/null rw,
+        /dev/zero r,
+        /dev/random r,
+        /dev/urandom r,
+        /dev/dri/** rw,
+        /dev/snd/** rw,
+        owner /dev/shm/** rwk,
+        owner /run/user/** rwk,
+        owner /tmp/** rwk,
+        owner /home/user/.librewolf/ rw,
+        owner /home/user/.librewolf/** rwk,
+        owner /home/user/.cache/librewolf/ rw,
+        owner /home/user/.cache/librewolf/** rwk,
+        owner /home/user/.config/librewolf/ rw,
+        owner /home/user/.config/librewolf/** rwk,
+        owner /home/user/Downloads/ rw,
+        owner /home/user/Downloads/** rwk,
+        owner /home/user/tmp/ rw,
+        owner /home/user/tmp/** rwk,
+        owner /home/user/.config/gtk-3.0/** r,
+        owner /home/user/.config/gtk-4.0/** r,
+        owner /home/user/.config/dconf/** r,
+        owner /home/user/.config/fontconfig/** r,
+        owner /home/user/.local/share/fonts/** r,
+        owner /home/user/.fonts/** r,
+        owner /home/user/.icons/** r,
+        network inet,
+        network inet6,
+        network unix,
+        userns,
+        signal (receive) peer=unconfined,
+        signal (send, receive) peer=apc-librewolf,
+        ptrace (trace, read) peer=apc-librewolf,
       }
     '';
   };

@@ -366,6 +366,14 @@ filesystem confinement and automatic profile attachment, but its AppArmor
 kernel did not deny an IPv4 connect despite the profile's network rules. Do
 not rely on this profile as a network boundary until separately verified.
 
+LibreWolf's profile grants writes to its browser state and cache, Downloads,
+and APC's configured `~/tmp` scratch directory. It does not grant general home
+or NAS access. The VM verifies automatic attachment, a rendered headless page,
+and denial of unrelated home files. That does not exercise Plasma, GPU
+acceleration, portals, or native-messaging integrations; check those on the
+first operator-approved activation and inspect AppArmor audit denials before
+considering the desktop rollout complete.
+
 ## Kernel choices
 
 Keep the kernel's default heap zero-on-allocation. Do not enable page poisoning
