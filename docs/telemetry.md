@@ -33,6 +33,11 @@ listeners when the VPN already exists. A missing VPN must not block
 boot. No public domain route or global firewall opening belongs to these
 features.
 
+The socket proxies, Alloy, and node exporter have build-time sandbox checks.
+Alloy keeps journal group access and its managed state directory so journal
+ingestion and the write-ahead log still work. Node exporter keeps its view of
+`/proc` and `/sys` and its systemd connection so host metrics remain usable.
+
 HTTP inside the encrypted tailnet does not mean public HTTP. Do not forward
 these ports from a router or expose them through the public reverse proxy.
 Tailnet membership and ACLs authorize ingestion and metrics access. Clients

@@ -60,6 +60,12 @@ device-special files as local devices. Development shares intentionally do not
 use `noexec`. These flags do not protect writable data from deletion by its
 owner; recovery requires independent snapshots or backups at the storage owner.
 
+An NFSv4.2-only client can leave its local RPC portmapper disabled. NixOS enables
+`rpcbind` by default with NFS support, so opting out requires an explicit host
+decision. Before doing so, verify cold mounts and remounts. The
+`nfs-v4-client` check exercises both with a disposable export. Keep the
+portmapper where other RPC consumers require it.
+
 Jellyfin defaults to its dedicated account and hides home directories. Grant
 that account read and directory-traversal access to the media it needs at the
 storage owner. Do not reuse an administrator's UID or grant broad group access

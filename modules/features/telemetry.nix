@@ -23,6 +23,23 @@ in
       cfg = config.telemetry;
       device = "sys-subsystem-net-devices-${lib.replaceStrings [ "-" ] [ "\\x2d" ] cfg.interface}.device";
       listeners = lib.mapAttrs' (name: value: lib.nameValuePair "telemetry-${name}" value) cfg.listeners;
+      sandbox = {
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictSUIDSGID = true;
+        RestrictRealtime = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        ReadOnlyPaths = [ "/run" ];
+      };
       alloyConfig = pkgs.writeText "telemetry.alloy" (
         lib.replaceStrings
           [ "@hostname@" "@pushUrl@" ]
@@ -34,6 +51,7 @@ in
     in
     {
       key = "flake.modules.nixos.telemetry";
+      imports = [ self.modules.nixos.service-hardening ];
       options.telemetry = {
         enable = lib.mkEnableOption "journal and host telemetry";
         interface = lib.mkOption {
@@ -81,6 +99,10 @@ in
         };
       };
       config = lib.mkIf cfg.enable {
+        serviceHardening.units = lib.mapAttrs (_: _: { }) listeners // {
+          alloy = { };
+          prometheus-node-exporter = { };
+        };
         telemetry.listeners.metrics = {
           port = cfg.metricsPort;
           backendPort = cfg.metricsBackendPort;
@@ -135,19 +157,13 @@ in
             requires = [ "${name}.socket" ];
             bindsTo = [ "${name}.socket" ];
             after = [ "${name}.socket" ];
-            serviceConfig = {
+            serviceConfig = sandbox // {
               ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString value.backendPort}";
               DynamicUser = true;
-              NoNewPrivileges = true;
-              PrivateTmp = true;
-              PrivateDevices = true;
-              ProtectSystem = "strict";
-              ProtectHome = true;
               RestrictAddressFamilies = [
                 "AF_INET"
                 "AF_INET6"
               ];
-              CapabilityBoundingSet = "";
             };
           }) listeners
           // {
@@ -169,14 +185,8 @@ in
                 lib.escapeShellArgs (map (name: "${name}.socket") (builtins.attrNames listeners))
               }";
             };
-            alloy.serviceConfig = {
-              ProtectSystem = "strict";
-              ProtectHome = true;
-              PrivateTmp = true;
-              PrivateDevices = true;
-              NoNewPrivileges = true;
-              ReadOnlyPaths = [ "/run" ];
-              CapabilityBoundingSet = "";
+            alloy.serviceConfig = sandbox // {
+              RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];
             };
           };
       };

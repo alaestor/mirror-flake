@@ -222,6 +222,10 @@ in
     pocket.enable = true;
   };
 
+  # APC is an NFSv4.2 client only. NixOS enables rpcbind for NFS support
+  # regardless of mount version; these mounts don't use the local portmapper.
+  services.rpcbind.enable = lib.mkForce false;
+
   programs.virt-manager.enable = true;
 
   # Volatile scratch space for downloads. The size is a cap, not reserved RAM.

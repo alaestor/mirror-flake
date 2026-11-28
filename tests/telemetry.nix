@@ -98,6 +98,11 @@ let
     disabledIngress = disabled.networking.firewall.allowedTCPPorts == [ ];
     clientWorkloads = client.services.alloy.enable
       && client.services.prometheus.exporters.node.enable && !client.services.loki.enable;
+    sandboxEnrollment = disabled.serviceHardening.units == { }
+      && builtins.attrNames client.serviceHardening.units
+        == [ "alloy" "prometheus-node-exporter" "telemetry-metrics" ]
+      && builtins.attrNames server.serviceHardening.units
+        == [ "alloy" "prometheus-node-exporter" "telemetry-grafana" "telemetry-logs" "telemetry-metrics" ];
     clientPushUrl = client.telemetry.pushUrl == "http://${inputs.self.fleet.telemetry.server}.${
       inputs.self.fleet.tailnets.${inputs.self.fleet.telemetry.tailnet}.dnsSuffix
     }:3100/loki/api/v1/push";

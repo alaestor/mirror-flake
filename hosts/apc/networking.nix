@@ -1,4 +1,4 @@
-{ inputs, lan, lm-studio, ports, tailnet }:
+{ inputs, lan, ports, tailnet }:
 { config, lib, ... }:
 {
   age.secrets.apc-wireguard-private-key = {
@@ -47,10 +47,7 @@
     firewall = {
       enable = lib.mkForce true;
       allowPing = false;
-      allowedTCPPorts = [
-        lm-studio # Exposed to the LAN on purpose.
-        ports.soulseek
-      ];
+      allowedTCPPorts = [ ports.soulseek ];
       # `agent-vm.forwardPorts` binds the agent VM's web UI on every address
       # so it can be reached from a phone; admitting it here and nowhere else
       # is what confines that to the tailnet. Anything behind this port is an
