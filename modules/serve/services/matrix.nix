@@ -40,7 +40,49 @@
 
       config = lib.mkIf cfg.enable {
         serviceHardening.units.tuwunel = { };
-        systemd.services.tuwunel.serviceConfig.CapabilityBoundingSet = lib.mkDefault "";
+        security.apparmor = {
+          enable = true;
+          policies.serve-tuwunel.profile = ''
+            profile serve-tuwunel flags=(attach_disconnected) {
+              ${lib.getExe config.services.matrix-tuwunel.package} rix,
+              ${builtins.storeDir}/** r,
+              ${builtins.storeDir}/**/lib/** mr,
+              ${builtins.storeDir}/**/lib64/** mr,
+              owner /var/lib/${config.services.matrix-tuwunel.stateDirectory}/** rwk,
+              owner /var/lib/${config.services.matrix-tuwunel.stateDirectory}/ rw,
+              owner /var/lib/private/${config.services.matrix-tuwunel.stateDirectory}/** rwk,
+              owner /var/lib/private/${config.services.matrix-tuwunel.stateDirectory}/ rw,
+              owner /run/tuwunel/** rwk,
+              /run/systemd/notify w,
+              /etc/hosts r,
+              /etc/resolv.conf r,
+              /etc/nsswitch.conf r,
+              /etc/ssl/** r,
+              /etc/localtime r,
+              /etc/machine-id r,
+              /proc/** r,
+              owner /proc/*/task/*/comm w,
+              /sys/** r,
+              owner /tmp/** rwk,
+              /dev/null rw,
+              /dev/urandom r,
+              network inet,
+              network inet6,
+              network unix,
+              signal (receive) peer=unconfined,
+              signal (send, receive) peer=serve-tuwunel,
+            }
+          '';
+        };
+        systemd.services.tuwunel = {
+          requires = [ "apparmor.service" ];
+          after = [ "apparmor.service" ];
+          unitConfig.AssertSecurity = "apparmor";
+          serviceConfig = {
+            AppArmorProfile = "serve-tuwunel";
+            CapabilityBoundingSet = lib.mkDefault "";
+          };
+        };
 
         services.matrix-tuwunel = {
           enable = true;

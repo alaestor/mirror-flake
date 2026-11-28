@@ -338,6 +338,15 @@ loaded profile. Test a normal download, seeding, Web UI access, and VPN recovery
 after activation. Check the process label and kernel audit log. Restart an
 already running unconfined service to apply the profile.
 
+### Tuwunel AppArmor policy
+
+The Matrix service confines Tuwunel to its state and runtime directories,
+temporary storage, system configuration, and the Nix store. It does not grant
+access to unrelated service state or NAS shares. Startup requires active
+AppArmor and the loaded profile; the unit fails closed if either is absent.
+After activation, restart Tuwunel, verify a client endpoint and its process
+label, and inspect the audit log for denied normal operations.
+
 ## Kernel choices
 
 Keep the kernel's default heap zero-on-allocation. Do not enable page poisoning

@@ -277,6 +277,13 @@ let
       module = nixos.serve-matrix;
       activationPaths = [ [ "services" "matrix-tuwunel" "enable" ] ];
       enabledConfig.serverName = "example.test";
+      enabledAssertions = [ (config: {
+        assertion = config.security.apparmor.enable
+          && config.systemd.services.tuwunel.serviceConfig.AppArmorProfile == "serve-tuwunel"
+          && config.systemd.services.tuwunel.unitConfig.AssertSecurity == "apparmor"
+          && lib.elem "apparmor.service" config.systemd.services.tuwunel.requires;
+        message = "Tuwunel must fail closed when its AppArmor profile is unavailable";
+      }) ];
     }
     {
       name = "nix-cache";
