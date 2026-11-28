@@ -374,6 +374,13 @@ acceleration, portals, or native-messaging integrations; check those on the
 first operator-approved activation and inspect AppArmor audit denials before
 considering the desktop rollout complete.
 
+Jellium's profile grants only its application state and cache under the user's
+home directory, plus display, audio, and network access needed for remote
+streaming. The VM verifies denied unrelated home access, automatic attachment,
+and frontend initialization under Xvfb. Xvfb supplies no usable GPU adapter
+for sustained CEF/MPV playback, even without the profile; playback remains a
+required live validation after activation.
+
 ## Kernel choices
 
 Keep the kernel's default heap zero-on-allocation. Do not enable page poisoning

@@ -1,0 +1,45 @@
+{ inputs, pkgs, ... }:
+let
+  jellium = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}.jellium-desktop;
+  probe = pkgs.runCommandCC "apc-jellium-apparmor-probe" { buildInputs = [ pkgs.libapparmor ]; } ''
+    mkdir -p "$out/bin"
+    $CC -Wall -Wextra -Werror ${./apc-jellium/apparmor_probe.c} -lapparmor -o "$out/bin/probe"
+  '';
+in
+pkgs.testers.runNixOSTest {
+  name = "apc-jellium-apparmor";
+  nodes.machine = { pkgs, ... }: {
+    imports = [ (import ../hosts/apc/apparmor.nix { inherit inputs; nasRoots = [ ]; }) ];
+    users.users.user = {
+      isNormalUser = true;
+      home = "/home/user";
+      createHome = true;
+    };
+    environment.systemPackages = [ jellium probe pkgs.xorg-server ];
+    virtualisation.memorySize = 3072;
+    systemd.tmpfiles.rules = [
+      "d /home/user/.config 0700 user users -"
+      "d /home/user/.config/jellium-desktop 0700 user users -"
+      "d /home/user/.cache 0700 user users -"
+      "d /home/user/.cache/jellium-desktop 0700 user users -"
+      "d /home/user/.local 0700 user users -"
+      "d /home/user/.local/share 0700 user users -"
+      "d /home/user/.local/share/jellium-desktop 0700 user users -"
+      "f /home/user/secret 0644 user users - private"
+    ];
+  };
+  testScript = ''
+    start_all()
+    machine.wait_for_unit("apparmor.service")
+    machine.succeed("runuser -u user -- ${probe}/bin/probe")
+    machine.succeed("systemd-run --unit=apc-xvfb -- ${pkgs.xorg-server}/bin/Xvfb :99 -screen 0 1280x720x24 -nolisten tcp -ac")
+    machine.wait_until_succeeds("test -S /tmp/.X11-unix/X99")
+    machine.succeed("install -d -m 0700 -o user -g users /run/user/1000")
+    machine.succeed("systemd-run --unit=apc-jellium-test -p User=user -E HOME=/home/user -E XDG_RUNTIME_DIR=/run/user/1000 -E DISPLAY=:99 -E LIBGL_ALWAYS_SOFTWARE=1 -- ${jellium}/bin/jellium-desktop")
+    machine.wait_for_unit("apc-jellium-test.service", timeout=90)
+    machine.succeed("test \"$(cat /proc/$(systemctl show apc-jellium-test -p MainPID --value)/attr/current)\" = 'apc-jellium (enforce)'")
+    # Xvfb has no usable GPU adapter for Jellium's CEF/MPV stack. We can
+    # verify initialization, not sustained playback in this VM.
+    machine.succeed("sleep 3; journalctl -u apc-jellium-test -o cat | grep -F 'Platform init ok'")
+  '';
+}

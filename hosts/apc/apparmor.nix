@@ -3,6 +3,7 @@
 let
   mpv = inputs.self.wrappers.mpv.wrap { inherit pkgs; };
   librewolf = pkgs.librewolf;
+  jellium = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}.jellium-desktop;
 in
 {
   security.apparmor = {
@@ -82,6 +83,48 @@ in
         signal (receive) peer=unconfined,
         signal (send, receive) peer=apc-librewolf,
         ptrace (trace, read) peer=apc-librewolf,
+      }
+    '';
+    policies.apc-jellium.profile = ''
+      profile apc-jellium ${lib.getExe jellium} flags=(attach_disconnected) {
+        ${builtins.storeDir}/** rixm,
+        /etc/** r,
+        /proc/** r,
+        /sys/** r,
+        /run/dbus/system_bus_socket rw,
+        /run/nscd/socket rw,
+        /run/udev/data/** r,
+        /dev/null rw,
+        /dev/zero r,
+        /dev/random r,
+        /dev/urandom r,
+        /dev/dri/ r,
+        /dev/dri/** rw,
+        /dev/snd/** rw,
+        owner /dev/shm/** rwk,
+        owner /run/user/** rwk,
+        owner /tmp/** rwk,
+        /tmp/.X11-unix/** rw,
+        owner /home/user/.config/jellium-desktop/ rw,
+        owner /home/user/.config/jellium-desktop/** rwk,
+        owner /home/user/.cache/jellium-desktop/ rw,
+        owner /home/user/.cache/jellium-desktop/** rwk,
+        owner /home/user/.local/share/jellium-desktop/ rw,
+        owner /home/user/.local/share/jellium-desktop/** rwk,
+        owner /home/user/.config/gtk-3.0/** r,
+        owner /home/user/.config/gtk-4.0/** r,
+        owner /home/user/.config/dconf/** r,
+        owner /home/user/.config/fontconfig/** r,
+        owner /home/user/.local/share/fonts/** r,
+        owner /home/user/.fonts/** r,
+        owner /home/user/.icons/** r,
+        network inet,
+        network inet6,
+        network unix,
+        userns,
+        signal (receive) peer=unconfined,
+        signal (send, receive) peer=apc-jellium,
+        ptrace (trace, read) peer=apc-jellium,
       }
     '';
   };
