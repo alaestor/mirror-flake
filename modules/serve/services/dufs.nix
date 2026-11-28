@@ -25,6 +25,8 @@
       } packages;
     in
     {
+      imports = [ self.modules.nixos.service-hardening ];
+
       options.serve.dufs = {
         enable = lib.mkEnableOption "authenticated read-only media downloads";
         address = lib.mkOption {
@@ -55,6 +57,8 @@
       };
 
       config = lib.mkIf cfg.enable {
+        serviceHardening.units.dufs = { };
+
         security.apparmor = {
           enable = true;
           policies.serve-dufs.profile = ''

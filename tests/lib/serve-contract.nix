@@ -2,6 +2,9 @@
 let
   lib = inputs.nixpkgs.lib;
   evaluate = modules: (lib.nixosSystem { inherit system modules; }).config;
+  hardeningFailures = config: map (a: a.message) (
+    builtins.filter (a: !a.assertion && lib.hasPrefix "serviceHardening:" a.message) config.assertions
+  );
 in
 {
   serviceCase =
@@ -12,6 +15,7 @@ in
       # on when enabled. Artifact-only cases use enabledAssertions instead;
       # an empty list must not silently turn activation tests into no-ops.
       activationPaths,
+      hardenedUnits,
       enabledConfig ? { },
       enabledAssertions ? [ ],
     }:
@@ -36,6 +40,14 @@ in
         message = "serve-${name} opens public UDP ingress while disabled";
       }
       {
+        assertion = disabled.serviceHardening.units == { };
+        message = "serve-${name} enrolls units while disabled";
+      }
+      {
+        assertion = builtins.attrNames enabled.serviceHardening.units == hardenedUnits;
+        message = "serve-${name} does not enroll its expected units";
+      }
+      {
         assertion = enabled.networking.firewall.allowedTCPPorts == [ ];
         message = "serve-${name} independently opens public TCP ingress";
       }
@@ -44,6 +56,7 @@ in
         message = "serve-${name} independently opens public UDP ingress";
       }
     ]
+    ++ map (message: { assertion = false; inherit message; }) (hardeningFailures enabled)
     ++ lib.optionals (activationPaths != [ ]) [
       {
         assertion = builtins.all (path: !isActive disabled path) activationPaths;
@@ -56,5 +69,5 @@ in
     ]
     ++ map (assertion: assertion enabled) enabledAssertions;
 
-  inherit evaluate;
+  inherit evaluate hardeningFailures;
 }

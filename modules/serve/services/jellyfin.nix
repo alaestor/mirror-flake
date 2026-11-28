@@ -59,6 +59,8 @@ in
       hasVaultMountpoint = lib.hasAttrByPath [ "nas" "vault" "mountpoint" ] options;
     in
     {
+      imports = [ self.modules.nixos.service-hardening ];
+
       options.serve.jellyfin = {
         enable = lib.mkEnableOption "the local Jellyfin media service";
 
@@ -101,6 +103,8 @@ in
       };
 
       config = lib.mkIf cfg.enable {
+        serviceHardening.units.jellyfin.exceptions.MemoryDenyWriteExecute = "Jellyfin uses the .NET JIT.";
+
         environment.systemPackages =
           (with pkgs; [
             jellyfin

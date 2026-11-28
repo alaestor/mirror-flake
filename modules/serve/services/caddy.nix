@@ -15,6 +15,8 @@
       ports = self.fleet.ports.shared;
     in
     {
+      imports = [ self.modules.nixos.service-hardening ];
+
       options.serve.caddy = {
         enable = lib.mkEnableOption "the shared Caddy reverse proxy";
 
@@ -37,6 +39,8 @@
       };
 
       config = lib.mkIf cfg.enable {
+        serviceHardening.units.caddy.allowedCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+
         services.caddy = {
           enable = true;
           package = pkgs.caddy.withPlugins {

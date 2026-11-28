@@ -6,7 +6,7 @@
   Headplane has its own account and state, with API-backed administration
   but no access to Headscale's private state or process-control integration.
 */
-{ ... }:
+{ self, ... }:
 {
   flake.modules.nixos.serve-headscale =
     {
@@ -23,6 +23,8 @@
       externalCookieSecret = cfg.cookieSecretFile != cookieSecretPath;
     in
     {
+      imports = [ self.modules.nixos.service-hardening ];
+
       options.serve.headscale = {
         enable = lib.mkEnableOption "the Headscale coordination server and Headplane administration interface";
 
@@ -49,6 +51,15 @@
       };
 
       config = lib.mkIf cfg.enable {
+        serviceHardening.units = {
+          headscale.allowedCapabilities = [ "CAP_CHOWN" ];
+          headplane = lib.mkIf headplane.enable {
+            exceptions.MemoryDenyWriteExecute = "Headplane runs on Node.js and needs JIT support.";
+          };
+        };
+
+        systemd.services.headscale.serviceConfig.MemoryDenyWriteExecute = lib.mkDefault true;
+
         services = {
           headscale = {
             enable = true;
@@ -133,7 +144,6 @@
             SystemCallArchitectures = lib.mkDefault "native";
             SystemCallFilter = [ "@system-service" ];
             RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
-            # Node's JIT needs executable memory; do not deny write/execute.
           };
         };
       };

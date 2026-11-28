@@ -3,6 +3,7 @@
   Only its database directory and cache are writable; media remains read-only
   even when the underlying storage permits writes.
 */
+{ self, ... }:
 {
   flake.modules.nixos.serve-filebrowser =
     { config, lib, options, ... }:
@@ -11,6 +12,8 @@
       hasVaultMountpoint = lib.hasAttrByPath [ "nas" "vault" "mountpoint" ] options;
     in
     {
+      imports = [ self.modules.nixos.service-hardening ];
+
       options.serve.filebrowser = {
         enable = lib.mkEnableOption "the local Filebrowser media service";
 
@@ -43,6 +46,8 @@
       };
 
       config = lib.mkIf cfg.enable {
+        serviceHardening.units.filebrowser = { };
+
         services.filebrowser = {
           enable = true;
           settings = {

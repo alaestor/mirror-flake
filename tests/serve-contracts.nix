@@ -66,7 +66,22 @@ let
         libraryBuilder.enable = false;
       };
       systemd.services.jellyfin.serviceConfig.ProtectHome = false;
+      serviceHardening.units.jellyfin.exceptions.ProtectHome = "This fixture permits a home-directory library.";
     }
+  ];
+  jellyfinWeakened = harness.evaluate [
+    nixos.serve-jellyfin
+    ({ lib, ... }: {
+      serve.jellyfin.enable = true;
+      systemd.services.jellyfin.serviceConfig = {
+        NoNewPrivileges = lib.mkForce false;
+        CapabilityBoundingSet = lib.mkForce [ ];
+      };
+    })
+  ];
+  missingHardenedUnit = harness.evaluate [
+    nixos.service-hardening
+    { serviceHardening.units.fixture-missing = { }; }
   ];
 
   filebrowserCustomPaths = harness.evaluate [
@@ -114,6 +129,7 @@ let
   cases = [
     {
       name = "caddy";
+      hardenedUnits = [ "caddy" ];
       module = nixos.serve-caddy;
       activationPaths = [ [ "services" "caddy" "enable" ] ];
       enabledAssertions = [ (config: {
@@ -130,6 +146,7 @@ let
     }
     {
       name = "dufs";
+      hardenedUnits = [ "dufs" ];
       module = nixos.serve-dufs;
       activationPaths = [ [ "services" "dufs" "enable" ] [ "security" "apparmor" "enable" ] ];
       enabledConfig = {
@@ -163,6 +180,7 @@ let
     }
     {
       name = "filebrowser";
+      hardenedUnits = [ "filebrowser" ];
       module = nixos.serve-filebrowser;
       activationPaths = [ [ "services" "filebrowser" "enable" ] ];
       enabledAssertions = [
@@ -178,6 +196,7 @@ let
     }
     {
       name = "forgejo";
+      hardenedUnits = [ "forgejo" ];
       module = nixos.serve-forgejo;
       activationPaths = [ [ "services" "forgejo" "enable" ] ];
       enabledConfig.domain = "git.example.test";
@@ -201,6 +220,7 @@ let
     }
     {
       name = "headscale";
+      hardenedUnits = [ "headplane" "headscale" ];
       module = nixos.serve-headscale;
       activationPaths = [
         [ "services" "headscale" "enable" ]
@@ -221,6 +241,7 @@ let
     }
     {
       name = "jellyfin";
+      hardenedUnits = [ "jellyfin" ];
       module = nixos.serve-jellyfin;
       activationPaths = [ [ "services" "jellyfin" "enable" ] ];
       enabledAssertions = [
@@ -236,12 +257,14 @@ let
     }
     {
       name = "matrix";
+      hardenedUnits = [ "tuwunel" ];
       module = nixos.serve-matrix;
       activationPaths = [ [ "services" "matrix-tuwunel" "enable" ] ];
       enabledConfig.serverName = "example.test";
     }
     {
       name = "nix-cache";
+      hardenedUnits = [ "nix-serve" ];
       module = cacheModule true;
       activationPaths = [ [ "services" "nix-serve" "enable" ] ];
       enabledConfig.authority = "cache.example.test";
@@ -252,6 +275,7 @@ let
     }
     {
       name = "torrenting";
+      hardenedUnits = [ "qbittorrent" ];
       module = nixos.serve-torrenting;
       activationPaths = [ [ "services" "qbittorrent" "enable" ] ];
       enabledAssertions = [
@@ -303,6 +327,18 @@ let
 
   domainAssertions = [
     {
+      assertion = harness.hardeningFailures jellyfinWeakened == [
+        "serviceHardening: jellyfin.service fails sandbox checks: CapabilityBoundingSet, NoNewPrivileges"
+      ];
+      message = "Hardening must reject an empty list that emits no capability directive and an explicitly disabled privilege guard";
+    }
+    {
+      assertion = harness.hardeningFailures missingHardenedUnit == [
+        "serviceHardening: fixture-missing.service is enrolled but missing or disabled"
+      ];
+      message = "Hardening must catch a unit that was renamed or removed";
+    }
+    {
       assertion = with filebrowserCustomPaths.systemd.services.filebrowser.serviceConfig;
         ReadWritePaths == [ "/srv/fixture-filebrowser" ]
         && ReadOnlyPaths == [ "/run" "/srv/fixture-media" ]
@@ -332,6 +368,7 @@ let
     }
     {
       assertion = jellyfinCustomUser.services.jellyfin.user == "fixture-media"
+        && harness.hardeningFailures jellyfinCustomUser == [ ]
         && !jellyfinCustomUser.systemd.services.jellyfin.serviceConfig.ProtectHome
         && jellyfinCustomUser.systemd.services.jellyfin.serviceConfig.ReadOnlyPaths == [ "/run" ]
         && !(lib.elem "nas-detach.service" jellyfinCustomUser.systemd.services.jellyfin.after)
@@ -352,6 +389,7 @@ let
     }
     {
       assertion = !cacheWithoutKey.services.nix-serve.enable
+        && cacheWithoutKey.serviceHardening.units == { }
         && cacheWithoutKey.networking.firewall.interfaces.tailscale0.allowedTCPPorts == [ ]
         && builtins.any (lib.hasInfix "nix-serve was not enabled") cacheWithoutKey.warnings;
       message = "cache without a signing key must stay closed and warn rather than serve unsigned paths";

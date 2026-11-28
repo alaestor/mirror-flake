@@ -202,7 +202,9 @@ When adding a service:
 4. Keep listeners private and public firewall rules absent.
 5. Expose typed options for values that domains or hosts legitimately refine.
 6. Put native-language data and scripts under `data/serve/`.
-7. Add focused checks for service-specific helpers where practical.
+7. Enroll application units in the [sandbox checks](security-hardening.md#build-time-sandbox-checks)
+   in the same enable guard. Artifact-only modules have no unit to enroll.
+8. Add focused checks for service-specific helpers where practical.
 
 When adding it to a domain:
 

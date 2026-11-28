@@ -77,6 +77,28 @@ host-specific account override.
 
 ## Service filesystem and device boundaries
 
+### Build-time sandbox checks
+
+Hosted daemon modules enroll their application units in
+`serviceHardening.units` when they enable the workload. The checks inspect the
+merged NixOS `serviceConfig` and name the unit and unmet settings when a system
+build fails. They cover the service account, capability limits, and basic
+filesystem, device, kernel, socket-family, and executable-memory controls. The
+checker adds no systemd settings; the workload still owns its sandbox.
+
+Enroll a daemon with `serviceHardening.units.example = { };` inside its enable
+guard. List required capabilities in `allowedCapabilities`. For a check that
+cannot pass, record a reason under `exceptions.<check>` on that unit. For
+example, use `exceptions.MemoryDenyWriteExecute` for a workload that needs a
+JIT. An explicitly disabled directive is not an exception by itself.
+
+This checks selected NixOS definitions. It does not inventory units shipped in
+packages or started at runtime. Supporting units such as privileged network
+setup are outside this first pass. Filesystem roots, NAS grants, and mount
+ordering still need workload-specific configuration and runtime checks.
+Run `nix build .#checks.x86_64-linux.serve-contracts --no-link` to check
+enrollment, exceptions, and rejected configurations.
+
 ### Desktop input and the private cache
 
 APC's remapper runs as a dedicated unprivileged account. Udev grants only the

@@ -16,7 +16,7 @@
       secret = self.secrets.nixStoreSigning keyName;
     in
     {
-      imports = [ inputs.self.modules.nixos.nix-store-signing ];
+      imports = with inputs.self.modules.nixos; [ nix-store-signing service-hardening ];
 
       options.serve.nix-cache = {
         enable = lib.mkEnableOption "the private HTTP Nix binary cache";
@@ -77,6 +77,11 @@
         # Do not change permissions or ownership on an existing mount point.
         systemd.tmpfiles.rules = lib.mkIf secret.exists [ "d /media :0755 :root :root -" ];
 
+        serviceHardening.units.nix-serve = lib.mkIf secret.exists {
+          exceptions.MemoryDenyWriteExecute =
+            "nix-serve-ng's Haskell runtime linker needs executable memory when serving NARs.";
+        };
+
         systemd.services.nix-serve = lib.mkIf secret.exists {
           after = [ "agenix.service" ];
           serviceConfig = {
@@ -92,7 +97,11 @@
             PrivateDevices = true;
             ProtectKernelTunables = true;
             ProtectKernelModules = true;
+            ProtectKernelLogs = true;
             ProtectControlGroups = true;
+            ProtectClock = true;
+            ProtectHostname = true;
+            RestrictRealtime = true;
             RestrictSUIDSGID = true;
             LockPersonality = true;
             RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];

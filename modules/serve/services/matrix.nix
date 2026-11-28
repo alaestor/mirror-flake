@@ -9,6 +9,8 @@
       cfg = config.serve.matrix;
     in
     {
+      imports = [ self.modules.nixos.service-hardening ];
+
       options.serve.matrix = {
         enable = lib.mkEnableOption "the local Tuwunel Matrix service";
 
@@ -37,6 +39,9 @@
       };
 
       config = lib.mkIf cfg.enable {
+        serviceHardening.units.tuwunel = { };
+        systemd.services.tuwunel.serviceConfig.CapabilityBoundingSet = lib.mkDefault "";
+
         services.matrix-tuwunel = {
           enable = true;
           settings.global = {

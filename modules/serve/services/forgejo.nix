@@ -7,6 +7,7 @@
   State defaults to local storage. Hosts own NAS placement, NAS shutdown
   ordering, and any storage-specific SSH authorized_keys workaround.
 */
+{ self, ... }:
 {
   flake.modules.nixos.serve-forgejo =
     { config, lib, options, ... }:
@@ -15,6 +16,8 @@
       hasSshHostAllowUsers = lib.hasAttrByPath [ "ssh-host" "allowUsers" ] options;
     in
     {
+      imports = [ self.modules.nixos.service-hardening ];
+
       options.serve.forgejo = {
         enable = lib.mkEnableOption "the local Forgejo software-forge service";
 
@@ -56,6 +59,8 @@
       };
 
       config = lib.mkIf cfg.enable {
+        serviceHardening.units.forgejo.exceptions.MemoryDenyWriteExecute = "Forgejo uses PCRE2 JIT.";
+
         services.forgejo = {
           enable = true;
           stateDir = "${cfg.dataRoot}/state";

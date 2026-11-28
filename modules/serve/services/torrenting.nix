@@ -15,7 +15,7 @@
       hasPocketMountpoint = lib.hasAttrByPath [ "nas" "pocket" "mountpoint" ] options;
     in
     {
-      imports = [ inputs.vpn-confinement.nixosModules.default ];
+      imports = [ inputs.vpn-confinement.nixosModules.default self.modules.nixos.service-hardening ];
 
       options.serve.torrenting = {
         enable = lib.mkEnableOption "qBittorrent in a confined WireGuard namespace";
@@ -62,6 +62,8 @@
       };
 
       config = lib.mkIf cfg.enable {
+        serviceHardening.units.qbittorrent = { };
+
         vpnNamespaces.${cfg.namespace} = {
           enable = true;
           inherit (cfg) wireguardConfigFile accessibleFrom;
