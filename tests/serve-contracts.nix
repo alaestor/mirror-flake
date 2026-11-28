@@ -232,8 +232,17 @@ let
       activationPaths = [
         [ "services" "headscale" "enable" ]
         [ "services" "headplane" "enable" ]
+        [ "security" "apparmor" "enable" ]
       ];
       enabledAssertions = [
+        (config: {
+          assertion =
+            config.systemd.services.headplane.serviceConfig.AppArmorProfile == "serve-headplane"
+            && config.security.apparmor.policies.serve-headplane.state == "enforce"
+            && config.systemd.services.headplane.unitConfig.AssertSecurity == "apparmor"
+            && builtins.elem "apparmor.service" config.systemd.services.headplane.requires;
+          message = "Headplane must fail closed when its AppArmor profile is unavailable";
+        })
         (config: {
           assertion = with config.systemd.services.headplane.serviceConfig;
             User == "headplane" && Group == "headplane"

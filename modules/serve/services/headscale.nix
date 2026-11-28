@@ -51,6 +51,45 @@
       };
 
       config = lib.mkIf cfg.enable {
+        security.apparmor = lib.mkIf headplane.enable {
+          enable = true;
+          policies.serve-headplane.profile = ''
+            profile serve-headplane flags=(attach_disconnected) {
+              ${lib.getExe headplane.package} rix,
+              ${lib.getExe pkgs.bashNonInteractive} rix,
+              ${builtins.storeDir}/*-nodejs*-*/bin/node rix,
+              ${lib.getExe pkgs.openssl} rix,
+              ${lib.getExe' pkgs.coreutils "head"} rix,
+              ${pkgs.coreutils}/bin/coreutils rix,
+              ${builtins.storeDir}/*-unit-script-headplane-pre-start/bin/headplane-pre-start rix,
+              ${builtins.storeDir}/** r,
+              ${builtins.storeDir}/**/lib/** mr,
+              ${builtins.storeDir}/**/lib64/** mr,
+              ${headplane.settings.headscale.config_path} r,
+              owner ${headplane.settings.server.data_path}/** rwk,
+              owner ${headplane.settings.server.data_path}/ rw,
+              /run/credentials/headplane.service/cookie-secret r,
+              /etc/hosts r,
+              /etc/resolv.conf r,
+              /etc/nsswitch.conf r,
+              /etc/ssl/** r,
+              /etc/localtime r,
+              /etc/machine-id r,
+              /proc/** r,
+              /sys/** r,
+              owner /tmp/** rwk,
+              /dev/null rw,
+              /dev/tty rw,
+              /dev/urandom r,
+              network inet,
+              network inet6,
+              network unix,
+              signal (receive) peer=unconfined,
+              signal (send, receive) peer=serve-headplane,
+            }
+          '';
+        };
+
         serviceHardening.units = {
           headscale.allowedCapabilities = [ "CAP_CHOWN" ];
           headplane = lib.mkIf headplane.enable {
@@ -105,6 +144,9 @@
         };
 
         systemd.services.headplane = lib.mkIf headplane.enable {
+          requires = [ "apparmor.service" ];
+          after = [ "apparmor.service" ];
+          unitConfig.AssertSecurity = "apparmor";
           # Generate only the local default. Never replace a missing managed
           # secret with a new random value or try to write into its directory.
           preStart = lib.mkIf (!externalCookieSecret) (lib.mkBefore ''
@@ -113,6 +155,7 @@
             fi
           '');
           serviceConfig = {
+            AppArmorProfile = "serve-headplane";
             # Deliberately replace nixpkgs' coupling to the Headscale account.
             User = lib.mkForce "headplane";
             Group = lib.mkForce "headplane";

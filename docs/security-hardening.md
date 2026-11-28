@@ -213,6 +213,11 @@ directory and private temporary storage. It hides home directories and private
 coordinator paths, drops capabilities, restricts devices and process visibility,
 and retains executable-memory support for Node's JIT. Hosts own additional
 confidentiality boundaries, such as hiding their NAS mount tree.
+Headplane also runs under a service-owned AppArmor profile. It grants the
+Node launcher, configuration, credential copy, and state directory, but not
+other NAS paths or Headscale's private state. A missing profile prevents
+startup. The profile retains Node's JIT behavior and does not narrow the
+administrator's API authority.
 
 The default cookie secret is generated once inside Headplane's private state.
 A custom `serve.headscale.cookieSecretFile` is instead a required systemd
@@ -233,7 +238,9 @@ keep rollback ownership details. Do not change Headscale's state ownership.
 
 Run `nix build .#checks.x86_64-linux.headplane --no-link` for the isolated VM
 test. It exercises API-key login and user administration, default-secret
-persistence, required-secret failure, and allowed and denied sandbox operations.
+persistence, required-secret and missing-profile failures, and allowed and
+denied sandbox operations. Inspect the running process label and AppArmor
+audit records after activation.
 Production rollout still requires approval and a check of existing sessions,
 administration, and coordinator health after activation.
 
