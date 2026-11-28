@@ -15,6 +15,9 @@ in
   };
 
   services.tailscale.port = ports.tailscale;
+  # The administrative stubs are not encrypted to this host.
+  yubikey.administrativeStubs.enable = false;
+
   telemetry = {
     alloyHttpPort = ports.alloy-http;
     metricsBackendPort = ports.node-exporter;
