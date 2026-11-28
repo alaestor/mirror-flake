@@ -10,10 +10,11 @@
 { self, ... }:
 {
   flake.modules.nixos.serve-forgejo =
-    { config, lib, options, ... }:
+    { config, lib, options, pkgs, ... }:
     let
       cfg = config.serve.forgejo;
       hasSshHostAllowUsers = lib.hasAttrByPath [ "ssh-host" "allowUsers" ] options;
+      forgejo = config.services.forgejo;
     in
     {
       imports = [ self.modules.nixos.service-hardening ];
@@ -59,6 +60,54 @@
       };
 
       config = lib.mkIf cfg.enable {
+        security.apparmor = {
+          enable = true;
+          policies.serve-forgejo.profile = ''
+            profile serve-forgejo flags=(attach_disconnected) {
+              ${lib.getExe forgejo.package} rix,
+              ${forgejo.package}/bin/.forgejo-wrapped rix,
+              ${forgejo.package}/bin/environment-to-ini rix,
+              ${lib.getExe pkgs.bashNonInteractive} rix,
+              ${lib.getExe pkgs.bash} rix,
+              ${pkgs.git}/bin/git rix,
+              ${pkgs.git}/libexec/git-core/* rix,
+              ${pkgs.coreutils}/bin/* rix,
+              ${pkgs.findutils}/bin/* rix,
+              ${pkgs.gnugrep}/bin/* rix,
+              ${pkgs.gnused}/bin/* rix,
+              ${pkgs.gnupg}/bin/* rix,
+              ${builtins.storeDir}/*-unit-script-forgejo-pre-start/bin/forgejo-pre-start rix,
+              ${builtins.storeDir}/** r,
+              ${builtins.storeDir}/**/lib/** mr,
+              ${builtins.storeDir}/**/lib64/** mr,
+              ${forgejo.stateDir}/repositories/**/hooks/** rix,
+              ${forgejo.stateDir}/repositories/** l,
+              ${cfg.dataRoot}/ rw,
+              ${cfg.dataRoot}/** rwk,
+              owner /run/forgejo/ rw,
+              owner /run/forgejo/** rwk,
+              /run/credentials/forgejo.service/** r,
+              /etc/hosts r,
+              /etc/resolv.conf r,
+              /etc/nsswitch.conf r,
+              /etc/ssl/** r,
+              /etc/localtime r,
+              /etc/machine-id r,
+              /proc/** r,
+              /sys/** r,
+              owner /tmp/** rwk,
+              /dev/null rw,
+              /dev/tty rw,
+              /dev/urandom r,
+              network inet,
+              network inet6,
+              network unix,
+              signal (receive) peer=unconfined,
+              signal (send, receive) peer=serve-forgejo,
+            }
+          '';
+        };
+
         serviceHardening.units.forgejo.exceptions.MemoryDenyWriteExecute = "Forgejo uses PCRE2 JIT.";
 
         services.forgejo = {
@@ -130,9 +179,19 @@
         # `dataRoot` may live on a network share. Do not make the global
         # tmpfiles boot unit depend on that optional share: only Forgejo's own
         # units wait for it. Hosts own any additional NAS shutdown ordering.
-        systemd.services = lib.genAttrs [ "forgejo-secrets" "forgejo" ] (_: {
+        systemd.services = (lib.genAttrs [ "forgejo-secrets" ] (_: {
           unitConfig.RequiresMountsFor = [ cfg.dataRoot ];
-        });
+        })) // {
+          forgejo = {
+            requires = [ "apparmor.service" ];
+            after = [ "apparmor.service" ];
+            unitConfig = {
+              RequiresMountsFor = [ cfg.dataRoot ];
+              AssertSecurity = "apparmor";
+            };
+            serviceConfig.AppArmorProfile = "serve-forgejo";
+          };
+        };
 
         # expects REVERSE_PROXY_TRUSTED_PROXIES and and log MODE console.
         # This jail is inert unless fail2ban itself is enabled; mkDefault so

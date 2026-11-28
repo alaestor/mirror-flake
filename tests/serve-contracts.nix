@@ -205,9 +205,16 @@ let
       name = "forgejo";
       hardenedUnits = [ "forgejo" ];
       module = nixos.serve-forgejo;
-      activationPaths = [ [ "services" "forgejo" "enable" ] ];
+      activationPaths = [ [ "services" "forgejo" "enable" ] [ "security" "apparmor" "enable" ] ];
       enabledConfig.domain = "git.example.test";
       enabledAssertions = [
+        (config: {
+          assertion = config.systemd.services.forgejo.serviceConfig.AppArmorProfile == "serve-forgejo"
+            && config.security.apparmor.policies.serve-forgejo.state == "enforce"
+            && config.systemd.services.forgejo.unitConfig.AssertSecurity == "apparmor"
+            && builtins.elem "apparmor.service" config.systemd.services.forgejo.requires;
+          message = "Forgejo must fail closed when its AppArmor profile is unavailable";
+        })
         (mountOrdering "forgejo" (config: config.serve.forgejo.dataRoot))
         (mountOrdering "forgejo-secrets" (config: config.serve.forgejo.dataRoot))
         (config: {

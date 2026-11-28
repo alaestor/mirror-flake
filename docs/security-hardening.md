@@ -250,6 +250,26 @@ and AppArmor audit records after activation.
 Production rollout still requires approval and a check of existing sessions,
 administration, and coordinator health after activation.
 
+### Forgejo daemon
+
+The Forgejo service uses an AppArmor profile for its configured state and LFS
+root, runtime files, credentials, Git helpers, and ordinary network access.
+The unit fails startup if AppArmor or its profile is unavailable. The profile
+uses the configured data root rather than assuming local storage; the host's
+NAS mount and shutdown ordering remain separate policy. NAS ownership may be
+mapped to a different local user, so the data-root rule is path-limited rather
+than AppArmor `owner`-limited. Unix permissions still apply.
+
+Git-over-SSH enters through the host's `sshd` and a forced command, not the
+`forgejo.service` process. The daemon profile does not confine that SSH path.
+Do not interpret a labeled web process as proof that SSH clone and push are
+confined. Run `nix build .#checks.x86_64-linux.forgejo-apparmor --no-link` for
+the local-state VM fixture. It clones and pushes over HTTP and SSH, checks
+generated hooks and an LFS upload/download, and rejects unexpected AppArmor
+denials. It does not reproduce the NAS mount, public proxy, or production SSH
+port forwarding. After an approved rollout, repeat the workflows against a new
+private repository on the live NAS-backed service and inspect its audit log.
+
 ### Media services
 
 Media services treat their libraries as read-only input. Filebrowser writes its
