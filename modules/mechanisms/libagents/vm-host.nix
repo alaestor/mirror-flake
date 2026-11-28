@@ -166,7 +166,10 @@
       # imported unconditionally so `microvm.vms` exists to be read even on a
       # host that leaves `agent-vm.enable` off; the module itself adds nothing
       # to a host with no VMs declared.
-      imports = [ inputs.microvm.nixosModules.host ];
+      imports = [
+        inputs.microvm.nixosModules.host
+        self.modules.nixos.agenix
+      ];
 
       options.agent-vm = {
         enable = lib.mkEnableOption "the shared agent microVM and its host-side channels";

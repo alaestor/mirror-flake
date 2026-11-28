@@ -26,7 +26,7 @@ in
 pkgs.testers.runNixOSTest {
   name = "agent-vm";
   nodes.machine = { lib, pkgs, ... }: {
-    imports = [ inputs.self.modules.nixos.agent-vm inputs.agenix.nixosModules.default ];
+    imports = [ inputs.self.modules.nixos.agent-vm ];
     options = {
       hostIdentity = lib.mkOption { type = lib.types.attrs; };
       userEnvironment.sharedModules = lib.mkOption {
