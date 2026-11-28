@@ -237,6 +237,14 @@ let
       enabledAssertions = [
         (config: {
           assertion =
+            config.systemd.services.headscale.serviceConfig.AppArmorProfile == "serve-headscale"
+            && config.security.apparmor.policies.serve-headscale.state == "enforce"
+            && config.systemd.services.headscale.unitConfig.AssertSecurity == "apparmor"
+            && builtins.elem "apparmor.service" config.systemd.services.headscale.requires;
+          message = "Headscale must fail closed when its AppArmor profile is unavailable";
+        })
+        (config: {
+          assertion =
             config.systemd.services.headplane.serviceConfig.AppArmorProfile == "serve-headplane"
             && config.security.apparmor.policies.serve-headplane.state == "enforce"
             && config.systemd.services.headplane.unitConfig.AssertSecurity == "apparmor"

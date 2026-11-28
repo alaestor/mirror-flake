@@ -51,9 +51,40 @@
       };
 
       config = lib.mkIf cfg.enable {
-        security.apparmor = lib.mkIf headplane.enable {
+        security.apparmor = {
           enable = true;
-          policies.serve-headplane.profile = ''
+          policies.serve-headscale.profile = ''
+            profile serve-headscale flags=(attach_disconnected) {
+              ${lib.getExe headscale.package} rix,
+              ${lib.getExe pkgs.bashNonInteractive} rix,
+              ${builtins.storeDir}/*-unit-script-headscale-start/bin/headscale-start rix,
+              ${builtins.storeDir}/** r,
+              ${builtins.storeDir}/**/lib/** mr,
+              ${builtins.storeDir}/**/lib64/** mr,
+              owner /var/lib/headscale/ rw,
+              owner /var/lib/headscale/** rwk,
+              owner /run/headscale/ rw,
+              owner /run/headscale/** rwk,
+              /etc/hosts r,
+              /etc/resolv.conf r,
+              /etc/nsswitch.conf r,
+              /etc/ssl/** r,
+              /etc/localtime r,
+              /etc/machine-id r,
+              /proc/** r,
+              /sys/** r,
+              owner /tmp/** rwk,
+              /dev/null rw,
+              /dev/urandom r,
+              network inet,
+              network inet6,
+              network unix,
+              signal (receive) peer=unconfined,
+              signal (send, receive) peer=serve-headscale,
+            }
+          '';
+          policies.serve-headplane = lib.mkIf headplane.enable {
+            profile = ''
             profile serve-headplane flags=(attach_disconnected) {
               ${lib.getExe headplane.package} rix,
               ${lib.getExe pkgs.bashNonInteractive} rix,
@@ -87,7 +118,8 @@
               signal (receive) peer=unconfined,
               signal (send, receive) peer=serve-headplane,
             }
-          '';
+            '';
+          };
         };
 
         serviceHardening.units = {
@@ -97,7 +129,15 @@
           };
         };
 
-        systemd.services.headscale.serviceConfig.MemoryDenyWriteExecute = lib.mkDefault true;
+        systemd.services.headscale = {
+          requires = [ "apparmor.service" ];
+          after = [ "apparmor.service" ];
+          unitConfig.AssertSecurity = "apparmor";
+          serviceConfig = {
+            AppArmorProfile = "serve-headscale";
+            MemoryDenyWriteExecute = lib.mkDefault true;
+          };
+        };
 
         services = {
           headscale = {

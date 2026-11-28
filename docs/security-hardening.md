@@ -198,7 +198,13 @@ It does not contact a public CA. After an approved production activation, check
 each public route, static-content symlinks, service logs, and normal certificate
 renewal. A fixture cannot establish that live DNS and router forwarding work.
 
-### Headplane administration
+### Headscale coordination and Headplane administration
+
+Headscale runs under a separate AppArmor profile granting its private state,
+runtime directory, configuration, and ordinary network access, but not other
+service or NAS state. Its unit fails startup if AppArmor or the profile is
+missing. The profile does not replace the existing service account, bind
+address, or firewall policy.
 
 Headplane runs as its own `headplane` account, not the coordinator's account.
 It administers Headscale through the authenticated HTTP API and reads the
@@ -238,9 +244,9 @@ keep rollback ownership details. Do not change Headscale's state ownership.
 
 Run `nix build .#checks.x86_64-linux.headplane --no-link` for the isolated VM
 test. It exercises API-key login and user administration, default-secret
-persistence, required-secret and missing-profile failures, and allowed and
-denied sandbox operations. Inspect the running process label and AppArmor
-audit records after activation.
+persistence, required-secret and missing-profile failures for both services,
+and allowed and denied sandbox operations. Inspect both running process labels
+and AppArmor audit records after activation.
 Production rollout still requires approval and a check of existing sessions,
 administration, and coordinator health after activation.
 

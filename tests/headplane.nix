@@ -4,6 +4,10 @@ let
     mkdir -p "$out/bin"
     $CC -Wall -Wextra -Werror ${./headplane/apparmor_probe.c} -lapparmor -o "$out/bin/probe"
   '';
+  headscaleProbe = pkgs.runCommandCC "headscale-apparmor-probe" { buildInputs = [ pkgs.libapparmor ]; } ''
+    mkdir -p "$out/bin"
+    $CC -Wall -Wextra -Werror ${./headplane/headscale_probe.c} -lapparmor -o "$out/bin/probe"
+  '';
   node = externalSecret: { config, lib, pkgs, ... }: {
     imports = [ inputs.self.modules.nixos.serve-headscale ];
     serve.headscale = {
@@ -24,7 +28,7 @@ let
       };
     };
     services.headplane.settings.server.cookie_secure = false;
-    environment.systemPackages = [ pkgs.apparmor-parser pkgs.curl pkgs.jq probe ];
+    environment.systemPackages = [ pkgs.apparmor-parser pkgs.curl pkgs.jq probe headscaleProbe ];
     virtualisation.memorySize = 2048;
 
     # Model Lanser's host-owned NAS hiding without depending on a real NAS.
@@ -33,6 +37,7 @@ let
       "d /mnt/unrelated 0755 root root -"
       "f /mnt/unrelated/private 0444 root root - fixture-nas-data"
       "d /var/lib/headplane-denied 0777 root root -"
+      "f /srv/headscale-forbidden 0666 root root - private"
     ] ++ lib.optional externalSecret
       "f /run/headplane-fixture-cookie 0400 root root - 01234567890123456789012345678901";
 
@@ -88,6 +93,7 @@ pkgs.testers.runNixOSTest {
         host.succeed("test $(stat -c %a /var/lib/headplane) = 700")
         host.succeed("test -s /var/lib/headplane/hp_persist.db")
         host.succeed("test \"$(cat /proc/$(systemctl show headplane -p MainPID --value)/attr/current)\" = 'serve-headplane (enforce)'")
+        host.succeed("test \"$(cat /proc/$(systemctl show headscale -p MainPID --value)/attr/current)\" = 'serve-headscale (enforce)'")
 
     with subtest("API-key login and administrative access survive account separation"):
         machine.succeed("headscale apikeys create --expiration 1h > /tmp/fixture-api-key")
@@ -107,6 +113,7 @@ pkgs.testers.runNixOSTest {
         machine.succeed("test -e /var/lib/headplane/probe-state")
         machine.succeed("test ! -e /tmp/headplane-private")
         machine.succeed("runuser -u headplane -- ${probe}/bin/probe")
+        machine.succeed("runuser -u headscale -- ${headscaleProbe}/bin/probe")
 
     with subtest("generated cookie persists across restarts"):
         before = generated.succeed("sha256sum /var/lib/headplane/cookie-secret")
@@ -125,5 +132,9 @@ pkgs.testers.runNixOSTest {
         generated.succeed("systemctl stop headplane; apparmor_parser -R /etc/apparmor.d/serve-headplane")
         generated.fail("systemctl start headplane")
         generated.succeed("test $(systemctl show headplane -p MainPID --value) = 0")
+        machine.succeed("systemctl stop headplane headscale; apparmor_parser -R /etc/apparmor.d/serve-headscale")
+        machine.execute("systemctl start headscale")
+        machine.wait_until_succeeds("journalctl -u headscale -b -o cat | grep -F 'Failed at step APPARMOR'")
+        machine.succeed("test $(systemctl show headscale -p MainPID --value) = 0")
   '';
 }
