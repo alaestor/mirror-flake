@@ -39,8 +39,11 @@
           ${agents.gitEnvironmentText config}
 
           if [[ "''${AGENT_VM_GUEST:-}" == 1 ]]; then
-            ${pkgs.coreutils}/bin/mkdir -p "$HOME/.gemini/config"
+            ${pkgs.coreutils}/bin/mkdir -p "$HOME/.gemini/config/skills"
             ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg hooks} "$HOME/.gemini/config/hooks.json"
+            ${lib.concatMapStringsSep "\n" (skillName: ''
+              ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg agents.skills.${skillName}} "$HOME/.gemini/config/skills/${skillName}"
+            '') (builtins.attrNames agents.skills)}
           fi
 
           effort=""
@@ -78,6 +81,12 @@
 
       config.home.packages = [ wrappers.native ]
         ++ lib.optional config.antigravity-cli.enableSandbox wrappers.wrapped;
-      config.home.file.".gemini/config/hooks.json".source = hooks;
+      config.home.file = {
+        ".gemini/config/hooks.json".source = hooks;
+      }
+      // lib.mapAttrs' (
+        skillName: skillPath:
+        lib.nameValuePair ".gemini/config/skills/${skillName}" { source = skillPath; }
+      ) agents.skills;
     };
 }

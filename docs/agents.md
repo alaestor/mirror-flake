@@ -179,14 +179,15 @@ These composed directives do not call a vendor Skill tool. The two
 Deprecated Nix skills have no directive replacement. The unused `speaking`
 skill is absent because these harnesses do not provide a Speak tool.
 
-Both harnesses register seven model-invocable skills: `docs`, `unslop`,
+The harnesses register six model-invocable skills: `docs`,
 `general-testing`,
 `git-conventional-commits`, `git-howto-change-commit-message-history`,
 `nix-flake-component-flake-parts`, and `memory`. Their source files remain under
 `data/agents/skills/`; `flake.lib.agents.skills` selects these seven.
 They are not directive names. The Codex guest wrapper recreates their links
 on launch and removes links left by older generations without replacing
-user-owned skills.
+user-owned skills; Antigravity links them under `~/.gemini/config/skills/` on
+both the host and the guest.
 
 Codex disables the bundled skill-creator through `skills.config` in
 `data/programs/codex/config.toml` to avoid loading its long authoring instructions
