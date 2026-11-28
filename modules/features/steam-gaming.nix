@@ -24,7 +24,9 @@
 
       config = lib.mkIf cfg.enable {
 
-        boot.kernelParams = lib.mkDefault [ "split_lock_detect=off" ];
+        # Contribute at the same priority as other kernel arguments so the
+        # module system appends this instead of discarding the whole list.
+        boot.kernelParams = [ "split_lock_detect=off" ];
 
         boot.kernel.sysctl."kernel.split_lock_mitigate" = lib.mkDefault 0;
 

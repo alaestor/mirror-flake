@@ -5,10 +5,15 @@
   ...
 }:
 let
-  feature = inputs.self.modules.nixos.steam-gaming;
+  nixos = inputs.self.modules.nixos;
+  lib = inputs.nixpkgs.lib;
   evaluate = modules: inputs.nixpkgs.lib.nixosSystem {
     inherit system;
-    modules = [ feature ] ++ modules;
+    modules = [
+      nixos.steam-gaming
+      nixos.global-config
+      nixos.server-hardening
+    ] ++ modules;
   };
 
   disabled = (evaluate [ ]).config;
@@ -25,6 +30,18 @@ let
     {
       assertion = !disabled.programs.steam.enable;
       message = "steam-gaming unexpectedly enabled Steam by default";
+    }
+    {
+      assertion = !(lib.elem "split_lock_detect=off" disabled.boot.kernelParams);
+      message = "disabled Steam changed split-lock detection";
+    }
+    {
+      assertion = lib.all (argument: lib.elem argument ordinary.boot.kernelParams) [
+        "split_lock_detect=off"
+        "ipv6.disable=1"
+        "slab_nomerge"
+      ] && ordinary.boot.kernel.sysctl."kernel.split_lock_mitigate" == 0;
+      message = "Steam split-lock settings did not compose with fleet and hardening defaults";
     }
     {
       assertion = ordinary.programs.steam.enable
