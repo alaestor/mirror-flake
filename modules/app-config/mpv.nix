@@ -32,6 +32,38 @@ let
         super = "${alpkgs.SSimSuperRes}/share/shaders/SSimSuperRes.glsl";
       };
       scriptPath = package: "${package}/share/mpv/scripts/${package.scriptName}";
+
+      # Fold down to float stereo with mpv's stock mix coefficients before
+      # changing width. This also accepts inputs that are already stereo or mono.
+      stereo = "aresample=ochl=stereo:osf=fltp:rematrix_maxval=1000";
+      loudnorm = "loudnorm=I=-16:TP=-3:LRA=4";
+      width = direct: cross: "pan=stereo|FL=${direct}*FL+${cross}*FR|FR=${cross}*FL+${direct}*FR";
+      narrowStereo = "${stereo},${width "0.75" "0.25"}";
+      dualMono = "${stereo},${width "0.5" "0.5"}";
+      lavfi = graph: "lavfi=[${graph}]";
+      audioPresets = {
+        stock = "";
+        normalized = lavfi loudnorm;
+        normalizedNarrow = lavfi "${narrowStereo},${loudnorm}";
+        normalizedMono = lavfi "${dualMono},${loudnorm}";
+        narrow = lavfi narrowStereo;
+        mono = lavfi dualMono;
+        noSurround = lavfi "${stereo}:surround_mix_level=0";
+      };
+      audioCycle =
+        let
+          quote = builtins.toJSON;
+          entry = af: label: quote "set af ${quote af};show-text ${quote label}";
+        in
+        builtins.concatStringsSep " " (with audioPresets; [
+          (entry stock "Stock")
+          (entry normalized "Normalized Loudness")
+          (entry normalizedNarrow "Normalized Loudness (narrow)")
+          (entry normalizedMono "Normalized loudness (mono)")
+          (entry narrow "Narrow")
+          (entry mono "Mono")
+          (entry noSurround "Stereo (drop surround)")
+        ]);
     in
     {
       imports = [ inputs.nix-wrapper-modules.wrapperModules.mpv ];
@@ -62,7 +94,7 @@ let
       };
 
       "mpv.conf".content = ''
-          af=lavfi=[loudnorm=I=-16:TP=-3:LRA=4]
+          af=${audioPresets.normalizedNarrow}
           audio-channels=stereo
           audio-file-auto=fuzzy
           audio-pitch-correction=yes
@@ -287,7 +319,7 @@ let
           f cycle fullscreen
           h script-binding videoclip-menu-open
           j script-message cycle-commands "set screenshot-format jxl;show-text \"screenshot-format: jxl (visually lossless)\"" "set screenshot-format jpg;show-text \"screenshot-format: jpg\"" "set screenshot-format png;show-text \"screenshot-format: png (lossless)\""
-          l script-message cycle-commands "set af \"lavfi=[loudnorm=I=-16:TP=-3:LRA=4]\";show-text \"Normalized Loudness\"" "set af \"\";show-text \"Unnormalized Loudness\""
+          l script-message cycle-commands ${audioCycle}
           m cycle mute
           p show-progress
           q script-binding quality_menu/video_formats_toggle
