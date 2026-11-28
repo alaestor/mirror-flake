@@ -208,7 +208,6 @@ let
   skills = {
     memory = self.data.path "agents/skills/memory";
     docs = self.data.path "agents/skills/prose/docs";
-    unslop = self.data.path "agents/skills/prose/unslop";
     general-testing = self.data.path "agents/skills/general-testing";
     git-conventional-commits = self.data.path "agents/skills/git/conventional-commits";
     git-howto-change-commit-message-history = self.data.path "agents/skills/git/howto-change-commit-message-history";

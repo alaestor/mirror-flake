@@ -153,7 +153,7 @@ run at `UserPromptSubmit`, may change
 files, and can inject their stdout as context. Keep their dispatch out of
 vendor skill definitions; see `docs/agents.md` before extending them. The
 harnesses register a small, explicit set of model-invocable skills for
-documentation, prose, testing, Git, flake-parts, and memory. Other migrated
+documentation, testing, Git, flake-parts, and memory. Other migrated
 procedures run only when explicitly invoked as directives. Codex's NixOS-managed hook is a fixed
 shim; its current directive package comes from the Home Manager wrapper, so
 ordinary directive edits need a Home Manager activation, not a system rebuild.

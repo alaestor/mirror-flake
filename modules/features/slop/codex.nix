@@ -119,7 +119,7 @@
                 nix-flake-component-import-tree nix-flake-pattern-dendritic-flakes \
                 nix-flake-pattern-normal-flakes procedure-handoff procedure-pickup \
                 prose-docs prose-unslop speaking subagents-local-sequential \
-                subagents-manual
+                subagents-manual unslop
               do
                 skill_link="$HOME/.codex/skills/$skill_name"
                 [[ -L "$skill_link" ]] || continue
