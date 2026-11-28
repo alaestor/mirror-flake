@@ -313,6 +313,16 @@ check authenticated public downloads and the kernel audit log. Loading a profile
 alone does not confine an already unconfined process. Do not rely on the global
 `killUnconfinedConfinables` setting to perform this rollout.
 
+### qBittorrent AppArmor policy
+
+The torrenting feature enables AppArmor and assigns qBittorrent a profile that
+permits writes only beneath its configured profile and download directories and
+temporary storage. The VPN namespace remains the network boundary; AppArmor
+does not replace it. The unit refuses to start without active AppArmor or its
+loaded profile. Test a normal download, seeding, Web UI access, and VPN recovery
+after activation. Check the process label and kernel audit log. Restart an
+already running unconfined service to apply the profile.
+
 ## Kernel choices
 
 Keep the kernel's default heap zero-on-allocation. Do not enable page poisoning

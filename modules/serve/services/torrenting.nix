@@ -64,6 +64,41 @@
       config = lib.mkIf cfg.enable {
         serviceHardening.units.qbittorrent = { };
 
+        security.apparmor = {
+          enable = true;
+          policies.serve-qbittorrent.profile = ''
+            profile serve-qbittorrent {
+              ${lib.getExe config.services.qbittorrent.package} rix,
+              ${config.services.qbittorrent.package}/bin/.qbittorrent-nox-wrapped rix,
+              ${builtins.storeDir}/** r,
+              # Qt plugins and shared libraries must be mapped executable.
+              ${builtins.storeDir}/**/lib/** mr,
+              ${builtins.storeDir}/**/lib64/** mr,
+              owner ${config.services.qbittorrent.profileDir}/** rwk,
+              owner ${config.services.qbittorrent.profileDir}/ rw,
+              owner ${cfg.downloadPath}/** rwk,
+              owner ${cfg.downloadPath}/ rw,
+              owner /tmp/** rwk,
+              owner /var/tmp/** rwk,
+              /etc/hosts r,
+              /etc/resolv.conf r,
+              /etc/nsswitch.conf r,
+              /etc/localtime r,
+              /etc/ssl/** r,
+              /proc/** r,
+              /sys/** r,
+              /dev/null rw,
+              /dev/tty rw,
+              /dev/urandom r,
+              network inet,
+              network inet6,
+              network unix,
+              signal (receive) peer=unconfined,
+              signal (send, receive) peer=serve-qbittorrent,
+            }
+          '';
+        };
+
         vpnNamespaces.${cfg.namespace} = {
           enable = true;
           inherit (cfg) wireguardConfigFile accessibleFrom;
@@ -93,7 +128,11 @@
         };
 
       systemd.services.qbittorrent = {
+        requires = [ "apparmor.service" ];
+        after = [ "apparmor.service" "nas-detach.service" ];
+        unitConfig.AssertSecurity = "apparmor";
         serviceConfig = {
+          AppArmorProfile = "serve-qbittorrent";
           # Replace upstream's ordinary definitions; hosts can still mkForce
           # an exception. PrivateTmp keeps temporary files writable under strict.
           ProtectSystem = lib.mkOverride 90 "strict";
@@ -105,7 +144,6 @@
           ReadOnlyPaths = [ "/run" ];
         };
         # Stop before nas-detach lazily detaches network filesystems.
-        after = [ "nas-detach.service" ];
         vpnConfinement = {
             enable = true;
             vpnNamespace = cfg.namespace;

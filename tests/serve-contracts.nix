@@ -277,9 +277,17 @@ let
       name = "torrenting";
       hardenedUnits = [ "qbittorrent" ];
       module = nixos.serve-torrenting;
-      activationPaths = [ [ "services" "qbittorrent" "enable" ] ];
+      activationPaths = [ [ "services" "qbittorrent" "enable" ] [ "security" "apparmor" "enable" ] ];
       enabledAssertions = [
         (mountOrdering "qbittorrent" (config: config.serve.torrenting.downloadPath))
+        (config: {
+          assertion =
+            config.systemd.services.qbittorrent.serviceConfig.AppArmorProfile == "serve-qbittorrent"
+            && config.security.apparmor.policies.serve-qbittorrent.state == "enforce"
+            && config.systemd.services.qbittorrent.unitConfig.AssertSecurity == "apparmor"
+            && builtins.elem "apparmor.service" config.systemd.services.qbittorrent.requires;
+          message = "qBittorrent must fail closed when its AppArmor profile is unavailable";
+        })
         (config: {
           assertion = with config.systemd.services.qbittorrent.serviceConfig;
             ProtectSystem == "strict" && PrivateTmp && lib.elem "/run" ReadOnlyPaths
