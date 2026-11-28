@@ -12,8 +12,14 @@ pkgs.runCommand "flake-shortcuts-test" { } ''
   exit 0
   SH
   chmod +x "$TMPDIR/stubs/home-manager"
+  cat > "$TMPDIR/stubs/sudo" <<'SH'
+  #!${pkgs.runtimeShell}
+  printf '%s\n' "$@" > "$SUDO_CALL"
+  SH
+  chmod +x "$TMPDIR/stubs/sudo"
   export PATH="$TMPDIR/stubs:$PATH"
   export HOME_MANAGER_CALL="$TMPDIR/home-manager-call"
+  export SUDO_CALL="$TMPDIR/sudo-call"
 
   for shortcuts in ${shortcuts false} ${shortcuts true}; do
     export XDG_STATE_HOME="$TMPDIR/$(basename "$shortcuts")"
@@ -29,6 +35,8 @@ pkgs.runCommand "flake-shortcuts-test" { } ''
 
     target='github:example/dotfiles#test-host'
     "$shortcuts/bin/hswitch" --flake "$target"
+    printf '%s\n' switch --flake "$target" > expected-call
+    cmp expected-call "$HOME_MANAGER_CALL"
     cp "$cache" expected
     "$shortcuts/bin/nwhere" > actual
     cmp expected actual
@@ -68,5 +76,15 @@ pkgs.runCommand "flake-shortcuts-test" { } ''
     test ! -s actual
     grep -F 'cached flake target is empty' error
   done
+
+  target='github:example/dotfiles#test-host'
+  ${shortcuts false}/bin/ntest --flake "$target"
+  printf '%s\n' nixos-rebuild test --flake "$target" > expected-call
+  cmp expected-call "$SUDO_CALL"
+  if ${shortcuts true}/bin/ntest --flake "$target" 2> error; then
+    echo 'ntest must reject Nix-on-Droid' >&2
+    exit 1
+  fi
+  grep -F 'nix-on-droid has no test action' error
   touch "$out"
 ''

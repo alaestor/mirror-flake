@@ -31,6 +31,4 @@
     builders = ssh://nixremote@apc.${tailnet.dnsSuffix}:${toString builderSshPort} aarch64-linux,x86_64-linux /data/data/com.termux.nix/files/home/.ssh/id_ed25519_noblesse 8 10
     builders-use-substitutes = true
   '';
-
-  home-manager.backupFileExtension = "hm-bak";
 }
