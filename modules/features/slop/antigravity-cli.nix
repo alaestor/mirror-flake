@@ -4,7 +4,7 @@
   `ag` runs in the shared guest; `ag-native` is the explicit host bypass.
   The vendor's `agy` binary remains an implementation detail of the wrappers.
 */
-{ self, ... }:
+{ inputs, self, ... }:
 {
   flake.modules.homeManager.antigravity-cli =
     { config, lib, pkgs, ... }:
@@ -12,11 +12,67 @@
       agents = self.lib.agents;
       cli = pkgs.antigravity-cli;
       directives = agents.directives pkgs;
+      defaultAgentName = "lean";
+      defaultTools = [
+        "read_file"
+        "write_file"
+        "edit_file"
+        "run_command"
+        "manage_task"
+        "search_web"
+        "invoke_subagent"
+        "define_subagent"
+        "manage_subagents"
+        "send_message"
+        "ask_question"
+      ];
+      instructions = self.data.path "programs/antigravity/antigravity-instructions.md";
+      promptLayers = {
+        common = {
+          system = instructions;
+          preamble.add = [
+            (agents.fragments.shell pkgs)
+            agents.fragments.rtk
+            agents.fragments.memory
+          ];
+          context.replace = [ agents.context ];
+        };
+      };
+      resolvedPrompt = agents.mkPrompt {
+        model = "default";
+        variant = "plain";
+        layers = promptLayers;
+      };
+      defaultAgentFile = pkgs.writeText "antigravity-${defaultAgentName}-agent.md" ''
+        ---
+        name: ${defaultAgentName}
+        description: Primary coding agent with shared instructions and a minimal toolset.
+        mainAgent: true
+        subagent: false
+        tools:
+        ${lib.concatMapStringsSep "\n" (tool: "  - ${tool}") defaultTools}
+        ---
+
+        ${builtins.readFile resolvedPrompt.system}
+
+        ${resolvedPrompt.preamble}
+
+        ${resolvedPrompt.context}
+      '';
       # TODO(workaround): antigravity lacks UserPromptSubmit hook; see https://github.com/google-antigravity/antigravity-cli/issues/1829
       hooks = pkgs.writeText "antigravity-hooks.json" (builtins.toJSON {
         "agent-directives" = {
           PreInvocation = [ { command = "${lib.getExe directives} hook antigravity pre"; timeout = 120; } ];
           Stop = [ { command = "${lib.getExe directives} hook antigravity stop"; } ];
+        };
+      });
+      statusLine = pkgs.writers.writePython3Bin "ag-statusline" {
+        flakeIgnore = [ "E501" ];
+      } (self.data.read "programs/antigravity/statusline.py");
+      sessionSettings = pkgs.writeText "antigravity-session-settings.json" (builtins.toJSON {
+        statusLine = {
+          type = "command";
+          command = lib.getExe statusLine;
         };
       });
       selectorArms = ''
@@ -29,23 +85,26 @@
         auto) mode="auto" ;;
         plan) mode="plan" ;;
         bypass|yolo) skip_permissions=1 ;;
+        default) agent_name="" ;;
       '';
       wrappers = agents.mkHarnessWrappers pkgs {
         name = "ag";
-        runtimeInputs = [ cli ] ++ agents.tools pkgs;
+        runtimeInputs = [ cli pkgs.rtk pkgs.tlrc ] ++ agents.tools pkgs;
         nativeText = ''
           export BASH_ENV=${agents.findGuardBashEnv pkgs}
           export AGENT_DIRECTIVES_ANTIGRAVITY=1
           ${agents.gitEnvironmentText config}
 
           if [[ "''${AGENT_VM_GUEST:-}" == 1 ]]; then
-            ${pkgs.coreutils}/bin/mkdir -p "$HOME/.gemini/config/skills"
+            ${pkgs.coreutils}/bin/mkdir -p "$HOME/.gemini/config/skills" "$HOME/.gemini/config/agents/${defaultAgentName}"
             ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg hooks} "$HOME/.gemini/config/hooks.json"
+            ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg defaultAgentFile} "$HOME/.gemini/config/agents/${defaultAgentName}/agent.md"
             ${lib.concatMapStringsSep "\n" (skillName: ''
               ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg agents.skills.${skillName}} "$HOME/.gemini/config/skills/${skillName}"
             '') (builtins.attrNames agents.skills)}
           fi
 
+          agent_name=${lib.escapeShellArg defaultAgentName}
           effort=""
           mode=""
           skip_permissions=0
@@ -54,16 +113,53 @@
             caseArms = selectorArms;
             helpFlag = "--ag-help";
             helpLines = [
-              "usage: ag [lo|med|hi|xhi|max] [edits|auto|plan] [bypass] [--] [agy arguments...]"
+              "usage: ag [lo|med|hi|xhi|max] [edits|auto|plan] [bypass] [default] [--] [agy arguments...]"
+              "defaults to --agent ${defaultAgentName}; pass default or --agent default for stock agy"
               "use agy --model <name> for account-specific models"
             ];
           }}
 
+          filtered_passthrough=()
+          has_settings=0
+          for (( i = 0; i < ''${#passthrough[@]}; i++ )); do
+            arg="''${passthrough[i]}"
+            case "$arg" in
+              --agent)
+                if (( i + 1 < ''${#passthrough[@]} )); then
+                  next="''${passthrough[i + 1]}"
+                  agent_name=""
+                  if [[ "$next" != "default" ]]; then
+                    filtered_passthrough+=( "$arg" "$next" )
+                  fi
+                  i=$((i + 1))
+                  continue
+                fi
+                filtered_passthrough+=( "$arg" )
+                ;;
+              --agent=*)
+                val="''${arg#--agent=}"
+                agent_name=""
+                if [[ "$val" != "default" ]]; then
+                  filtered_passthrough+=( "$arg" )
+                fi
+                ;;
+              --settings|--settings=*)
+                has_settings=1
+                filtered_passthrough+=( "$arg" )
+                ;;
+              *)
+                filtered_passthrough+=( "$arg" )
+                ;;
+            esac
+          done
+
           agy_args=()
+          [[ -z "$agent_name" ]] || agy_args+=( --agent "$agent_name" )
+          [[ "$has_settings" == 1 ]] || agy_args+=( --settings ${lib.escapeShellArg sessionSettings} )
           [[ -z "$effort" ]] || agy_args+=( --effort "$effort" )
           [[ -z "$mode" ]] || agy_args+=( --mode "$mode" )
           [[ "$skip_permissions" == 0 ]] || agy_args+=( --dangerously-skip-permissions )
-          exec ${lib.getExe cli} "''${agy_args[@]}" "''${passthrough[@]}"
+          exec ${lib.getExe cli} "''${agy_args[@]}" "''${filtered_passthrough[@]}"
         '';
         sandbox = native: agents.mkVmSandbox pkgs {
           name = "ag";
@@ -73,6 +169,10 @@
       };
     in
     {
+      imports = [
+        inputs.self.modules.homeManager.agents-prompt-preview
+      ];
+
       options.antigravity-cli.enableSandbox = lib.mkOption {
         type = lib.types.bool;
         default = true;
@@ -81,8 +181,10 @@
 
       config.home.packages = [ wrappers.native ]
         ++ lib.optional config.antigravity-cli.enableSandbox wrappers.wrapped;
+      config.agents.promptPreview.antigravity.plain = resolvedPrompt;
       config.home.file = {
         ".gemini/config/hooks.json".source = hooks;
+        ".gemini/config/agents/${defaultAgentName}/agent.md".source = defaultAgentFile;
       }
       // lib.mapAttrs' (
         skillName: skillPath:

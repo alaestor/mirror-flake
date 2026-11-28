@@ -335,9 +335,14 @@ configuration file that neither mechanism covers is gone at shutdown.
 
 Antigravity's `ag` wrapper runs `agy` in the same guest, with `ag-native` as its
 explicit host bypass. Its settings and conversation cache under
-`~/.gemini/antigravity-cli` are shared state. Effort, mode, and bypass selectors
-map to Antigravity's CLI flags; `--model` remains a vendor argument because
-available models vary by account. Its `PreInvocation` and `Stop` hooks run
+`~/.gemini/antigravity-cli` are shared state. By default `ag` selects a managed
+custom primary agent (`~/.gemini/config/agents/lean/agent.md`) that combines the
+shared prompt fragments with an explicit tool allowlist (omitting `swarm`,
+`run_workflow`, and built-in skills); pass `default` or `--agent default` to
+fall back to stock `agy`, or `--agent <name>` for another custom agent. Effort,
+mode, and bypass selectors map to Antigravity's CLI flags; `--model` remains a
+vendor argument because available models vary by account. Its `PreInvocation`
+and `Stop` hooks run
 explicit directives once per turn using a per-conversation ledger. The hook
 file is global to Antigravity products, but its commands are inert unless the
 `ag` wrapper sets `AGENT_DIRECTIVES_ANTIGRAVITY=1`. Antigravity cannot reliably
