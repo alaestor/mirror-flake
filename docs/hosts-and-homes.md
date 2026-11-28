@@ -155,6 +155,9 @@ when an installation or user environment was created, and do not advance it as
 part of routine Nixpkgs or Home Manager updates. A genuinely fresh
 reinstallation may intentionally choose a new baseline; an in-place update
 almost never should.
+For NixOS, the declared baseline takes precedence over profile defaults, such
+as an installer's current-release default. An explicit system definition can
+still override it.
 
 ## Host identity
 

@@ -332,7 +332,9 @@ let
       })
       {
           nixpkgs.hostPlatform = lib.mkDefault host.system;
-          system.stateVersion = lib.mkDefault host.stateVersion;
+          # Prefer the host's compatibility baseline over profile defaults,
+          # including installation media that default to the current release.
+          system.stateVersion = lib.mkOverride 900 host.stateVersion;
           hostIdentity = {
             name = hostName;
             inherit (host) description primaryUser stateVersion;

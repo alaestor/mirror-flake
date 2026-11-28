@@ -48,6 +48,7 @@ let
 
       modules = [
         ({ lib, ... }: {
+          system.stateVersion = lib.mkDefault "23.11";
           userEnvironment.sharedModules = [ featureModule ];
 
           users = {
@@ -82,7 +83,7 @@ let
       nixpkgs = inputs.unstable-nixpkgs;
       description = "Integrated-only Home environment registry test fixture.";
       primaryUser = integratedUsername;
-      modules = [ ];
+      modules = [ { system.stateVersion = "25.05"; } ];
       userEnvironment.${integratedUsername} = {
         mode = "integrated";
         modules = [ attachedModule ];
@@ -107,6 +108,8 @@ let
   standalone = fixture.homeConfigurations."${standaloneUsername}@${hostName}".config;
   integratedOnlyPackages =
     integratedOnlyFixture.nixosConfigurations.${integratedOnlyHostName}.config.environment.systemPackages;
+  integratedOnlyStateVersion =
+    integratedOnlyFixture.nixosConfigurations.${integratedOnlyHostName}.config.system.stateVersion;
   missingStateVersion = builtins.tryEval (
     missingStateVersionFixture.nixosConfigurations.${missingStateVersionHostName}.config.hostIdentity.stateVersion
   );
@@ -119,6 +122,14 @@ let
     {
       assertion = !missingStateVersion.success;
       message = "host declarations may not omit stateVersion";
+    }
+    {
+      assertion = nixosConfig.system.stateVersion == stateVersion;
+      message = "a profile default overrode the host system state version";
+    }
+    {
+      assertion = integratedOnlyStateVersion == "25.05";
+      message = "an explicit system state version could not override the host baseline";
     }
     {
       assertion = integrated.userEnvironment == {
