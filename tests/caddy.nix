@@ -16,14 +16,18 @@ let
       };
     };
   });
+  probe = pkgs.runCommandCC "caddy-apparmor-probe" { buildInputs = [ pkgs.libapparmor ]; } ''
+    mkdir -p "$out/bin"
+    $CC -Wall -Wextra -Werror ${./caddy/apparmor_probe.c} -lapparmor -o "$out/bin/probe"
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "caddy";
   nodes.machine = { config, pkgs, ... }: {
     imports = [ inputs.self.modules.nixos.serve-caddy ];
-    serve.caddy.enable = true;
+    serve.caddy = { enable = true; readOnlyRoots = [ "/mnt/sites/fixture" ]; };
     virtualisation.memorySize = 2048;
-    environment.systemPackages = [ pkgs.curl pkgs.openssl ];
+    environment.systemPackages = [ pkgs.apparmor-parser pkgs.curl pkgs.openssl probe ];
     networking.hosts."127.0.0.1" = [ "fixture.test" "reload.test" certs.domain ];
     security.pki.certificateFiles = [ certs.ca.cert ];
     services.caddy = {
@@ -95,7 +99,7 @@ pkgs.testers.runNixOSTest {
         serviceConfig = (builtins.removeAttrs config.systemd.services.caddy.serviceConfig [
           "ExecStart" "ExecReload" "Restart" "RestartSec" "RestartPreventExitStatus"
           # The probe must not manage the real service's socket lifetime.
-          "RuntimeDirectory" "RuntimeDirectoryMode"
+          "RuntimeDirectory" "RuntimeDirectoryMode" "AppArmorProfile"
         ]) // {
           Type = "oneshot";
           ExecStart = pkgs.writeShellScript "caddy-sandbox-probe" ''
@@ -129,7 +133,7 @@ pkgs.testers.runNixOSTest {
   testScript = { nodes, ... }: ''
     machine.start()
     machine.wait_for_unit("pebble.service")
-    machine.wait_for_unit("caddy.service")
+    machine.wait_for_unit("caddy.service", timeout=60)
     machine.wait_for_unit("fixture-backend.service")
     machine.succeed("curl -fsS https://${certs.domain}:15000/roots/0 > /tmp/pebble-root.pem")
     https = "curl -fsS --cacert /tmp/pebble-root.pem https://fixture.test"
@@ -155,11 +159,13 @@ pkgs.testers.runNixOSTest {
         machine.succeed("test -s /var/log/caddy/fixture.log")
         # Verify the real process, including the packaged unit's inherited caps.
         pid = machine.succeed("systemctl show caddy -p MainPID --value").strip()
+        machine.succeed(f"test \"$(cat /proc/{pid}/attr/current)\" = 'serve-caddy (enforce)'")
         machine.succeed(f"test $(grep -Ec '^Cap(Amb|Bnd):[[:space:]]+0000000000000400$' /proc/{pid}/status) = 2")
 
     with subtest("sandbox permits state and logs, denies unrelated writes and NAS reads"):
         machine.succeed("touch /tmp/host-private; systemctl start caddy-probe")
         machine.succeed("test -e /var/lib/caddy/probe-state; test -e /var/log/caddy/probe-log; test ! -e /tmp/caddy-private")
+        machine.succeed("runuser -u caddy -- ${probe}/bin/probe")
 
     with subtest("automatic certificate renewal without restarting Caddy"):
         before = machine.succeed(serial).strip()
@@ -179,5 +185,10 @@ pkgs.testers.runNixOSTest {
         machine.succeed("systemctl restart caddy")
         machine.wait_until_succeeds(https + "/proxy | grep -Fx proxy-fixture")
         check_admin_boundary()
+
+    with subtest("missing AppArmor profile prevents startup"):
+        machine.succeed("systemctl stop caddy; apparmor_parser -R /etc/apparmor.d/serve-caddy")
+        machine.fail("systemctl start caddy")
+        machine.succeed("test $(systemctl show caddy -p MainPID --value) = 0")
   '';
 }

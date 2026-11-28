@@ -8,6 +8,9 @@
 let
   username = config.hostIdentity.primaryUser;
   secretPath = inputs.self.secrets.path;
+  staticRoots =
+    lib.optional config.serve.static-site-0x04.enable config.serve.static-site-0x04.root
+    ++ lib.optional config.serve.static-site-bokunopi.enable config.serve.static-site-bokunopi.root;
 in
 {
   age = {
@@ -97,6 +100,7 @@ in
     caddy = {
       enable = true;
       bindAddress = lan.reservations.lanser;
+      readOnlyRoots = staticRoots;
     };
     cinny.enable = true;
     dufs = {
@@ -138,20 +142,14 @@ in
   systemd.services = (lib.genAttrs [ "forgejo-secrets" "forgejo" ] (_: {
     after = [ "nas-detach.service" ];
   })) // {
-    caddy = lib.mkIf config.serve.caddy.enable (
-      let
-        staticRoots =
-          lib.optional config.serve.static-site-0x04.enable config.serve.static-site-0x04.root
-          ++ lib.optional config.serve.static-site-bokunopi.enable config.serve.static-site-bokunopi.root;
-      in {
-        after = lib.optional (staticRoots != [ ]) "nas-detach.service";
-        unitConfig.RequiresMountsFor = staticRoots;
-        serviceConfig = {
-          TemporaryFileSystem = [ "/mnt:ro" ];
-          BindReadOnlyPaths = staticRoots;
-        };
-      }
-    );
+    caddy = lib.mkIf config.serve.caddy.enable {
+      after = lib.optional (staticRoots != [ ]) "nas-detach.service";
+      unitConfig.RequiresMountsFor = staticRoots;
+      serviceConfig = {
+        TemporaryFileSystem = [ "/mnt:ro" ];
+        BindReadOnlyPaths = staticRoots;
+      };
+    };
     headplane = lib.mkIf config.serve.headscale.enable {
       after = [ "agenix.service" ];
       restartTriggers = [ (builtins.hashFile "sha256" (secretPath "headplane_cookie-secret.age")) ];

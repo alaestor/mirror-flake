@@ -149,6 +149,14 @@ private. Custom data or log directories require host-owned creation and ownershi
 Static content needs read access, not a write exception. `/run` is read-only
 except `/run/caddy`.
 
+Caddy's AppArmor profile permits reads of its configuration, the store, and
+host-declared `serve.caddy.readOnlyRoots`. Hosts must name content roots here as
+well as granting them through the systemd mount sandbox. The profile permits
+writes only to Caddy's state, logs, runtime socket directory, and temporary
+storage. The unit fails startup if AppArmor or its profile is missing. Restart
+an already running Caddy after activation and verify its process label, public
+routes, certificate renewal, and graceful reload.
+
 The generated Caddyfile exposes the admin API only at `/run/caddy/admin.sock`,
 mode `0600`, inside a service-owned runtime directory with mode `0700`.
 NixOS uses this API for graceful reloads, even with fully declarative

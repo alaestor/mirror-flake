@@ -131,8 +131,15 @@ let
       name = "caddy";
       hardenedUnits = [ "caddy" ];
       module = nixos.serve-caddy;
-      activationPaths = [ [ "services" "caddy" "enable" ] ];
+      activationPaths = [ [ "services" "caddy" "enable" ] [ "security" "apparmor" "enable" ] ];
       enabledAssertions = [ (config: {
+        assertion =
+          config.systemd.services.caddy.serviceConfig.AppArmorProfile == "serve-caddy"
+          && config.security.apparmor.policies.serve-caddy.state == "enforce"
+          && config.systemd.services.caddy.unitConfig.AssertSecurity == "apparmor"
+          && builtins.elem "apparmor.service" config.systemd.services.caddy.requires;
+        message = "Caddy must fail closed when its AppArmor profile is unavailable";
+      }) (config: {
         assertion = with config.systemd.services.caddy.serviceConfig;
           ProtectSystem == "strict" && lib.elem "/run" ReadOnlyPaths
           && lib.elem config.services.caddy.dataDir ReadWritePaths

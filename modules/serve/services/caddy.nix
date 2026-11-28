@@ -36,10 +36,61 @@
           default = "admin @ this domain";
           description = "Contact text displayed by the Cerberus challenge page.";
         };
+        readOnlyRoots = lib.mkOption {
+          type = lib.types.listOf (lib.types.addCheck lib.types.str (root: lib.hasPrefix "/" root && root != "/"));
+          default = [ ];
+          description = "Host-selected content roots readable by Caddy's AppArmor profile.";
+        };
       };
 
       config = lib.mkIf cfg.enable {
         serviceHardening.units.caddy.allowedCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+
+        security.apparmor = {
+          enable = true;
+          policies.serve-caddy.profile = ''
+            # systemd's bind-mounted notify socket is disconnected in the
+            # service mount namespace; attach it for a narrow path grant.
+            profile serve-caddy flags=(attach_disconnected) {
+              ${lib.getExe config.services.caddy.package} rix,
+              ${builtins.storeDir}/** r,
+              ${builtins.storeDir}/**/lib/** mr,
+              ${builtins.storeDir}/**/lib64/** mr,
+              /etc/caddy/** r,
+              /etc/hosts r,
+              /etc/resolv.conf r,
+              /etc/nsswitch.conf r,
+              /etc/ssl/** r,
+              /etc/localtime r,
+              /etc/machine-id r,
+              /etc/pki/tls/certs/** r,
+              /run/systemd/notify w,
+              /run/nscd/socket rw,
+              /proc/** r,
+              /sys/** r,
+              owner ${config.services.caddy.dataDir}/** rwk,
+              owner ${config.services.caddy.dataDir}/ rw,
+              owner ${config.services.caddy.logDir}/** rwk,
+              owner ${config.services.caddy.logDir}/ rw,
+              owner /run/caddy/** rwk,
+              owner /run/caddy/ rw,
+              owner /tmp/** rwk,
+              owner /var/tmp/** rwk,
+              ${lib.concatMapStringsSep "\n" (root: ''
+                ${root}/ r,
+                ${root}/** r,
+              '') cfg.readOnlyRoots}
+              /dev/null rw,
+              /dev/urandom r,
+              network inet,
+              network inet6,
+              network unix,
+              capability net_bind_service,
+              signal (receive) peer=unconfined,
+              signal (send, receive) peer=serve-caddy,
+            }
+          '';
+        };
 
         services.caddy = {
           enable = true;
@@ -76,36 +127,42 @@
           '';
         };
 
-        systemd.services.caddy.serviceConfig = {
-          ProtectSystem = lib.mkDefault "strict";
-          # nixpkgs already grants dataDir; retain configured file-log support.
-          ReadWritePaths = [ config.services.caddy.logDir "/run/caddy" ];
-          ReadOnlyPaths = [ "/run" ];
-          # Only the service account and root can reach the reload API.
-          RuntimeDirectory = [ "caddy" ];
-          RuntimeDirectoryMode = "0700";
-          StateDirectoryMode = "0700";
-          LogsDirectoryMode = "0700";
-          UMask = "0077";
-          PrivateTmp = lib.mkDefault true;
-          # Reset the packaged unit's ambient set, which includes NET_ADMIN.
-          AmbientCapabilities = [ "" "CAP_NET_BIND_SERVICE" ];
-          CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
-          ProtectKernelTunables = lib.mkDefault true;
-          ProtectKernelModules = lib.mkDefault true;
-          ProtectKernelLogs = lib.mkDefault true;
-          ProtectControlGroups = lib.mkDefault true;
-          ProtectClock = lib.mkDefault true;
-          ProtectHostname = lib.mkDefault true;
-          ProtectProc = lib.mkDefault "invisible";
-          RestrictNamespaces = lib.mkDefault true;
-          RestrictSUIDSGID = lib.mkDefault true;
-          RestrictRealtime = lib.mkDefault true;
-          LockPersonality = lib.mkDefault true;
-          MemoryDenyWriteExecute = lib.mkDefault true;
-          SystemCallArchitectures = lib.mkDefault "native";
-          SystemCallFilter = [ "@system-service" ];
-          RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+        systemd.services.caddy = {
+          requires = [ "apparmor.service" ];
+          after = [ "apparmor.service" ];
+          unitConfig.AssertSecurity = "apparmor";
+          serviceConfig = {
+            AppArmorProfile = "serve-caddy";
+            ProtectSystem = lib.mkDefault "strict";
+            # nixpkgs already grants dataDir; retain configured file-log support.
+            ReadWritePaths = [ config.services.caddy.logDir "/run/caddy" ];
+            ReadOnlyPaths = [ "/run" ];
+            # Only the service account and root can reach the reload API.
+            RuntimeDirectory = [ "caddy" ];
+            RuntimeDirectoryMode = "0700";
+            StateDirectoryMode = "0700";
+            LogsDirectoryMode = "0700";
+            UMask = "0077";
+            PrivateTmp = lib.mkDefault true;
+            # Reset the packaged unit's ambient set, which includes NET_ADMIN.
+            AmbientCapabilities = [ "" "CAP_NET_BIND_SERVICE" ];
+            CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+            ProtectKernelTunables = lib.mkDefault true;
+            ProtectKernelModules = lib.mkDefault true;
+            ProtectKernelLogs = lib.mkDefault true;
+            ProtectControlGroups = lib.mkDefault true;
+            ProtectClock = lib.mkDefault true;
+            ProtectHostname = lib.mkDefault true;
+            ProtectProc = lib.mkDefault "invisible";
+            RestrictNamespaces = lib.mkDefault true;
+            RestrictSUIDSGID = lib.mkDefault true;
+            RestrictRealtime = lib.mkDefault true;
+            LockPersonality = lib.mkDefault true;
+            MemoryDenyWriteExecute = lib.mkDefault true;
+            SystemCallArchitectures = lib.mkDefault "native";
+            SystemCallFilter = [ "@system-service" ];
+            RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+          };
         };
       };
     };
