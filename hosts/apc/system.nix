@@ -71,7 +71,6 @@ in
     port = ports.nix-cache;
   };
 
-  services.printing.listenAddresses = [ "localhost:${toString ports.cups}" ];
   services.tailscale.port = ports.tailscale;
   telemetry = {
     alloyHttpPort = ports.alloy-http;

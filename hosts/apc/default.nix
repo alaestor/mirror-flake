@@ -3,6 +3,7 @@
   nixos = [
     ./hardware.nix
     ./remapper.nix
+    (import ./printing.nix { port = fleet.ports.apc.cups; })
     (import ./networking.nix {
       inherit inputs;
       lan = fleet.lan;

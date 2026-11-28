@@ -127,6 +127,19 @@ HTTP substitutions with a disposable signing key, including rejection without
 trust. Its ingress remains host-configurable and is not changed by these
 process restrictions.
 
+### Local printing
+
+On a host that prints only over USB or to PDF, restrict the CUPS service to
+loopback IP traffic and keep its local Unix socket. The service cannot change
+kernel tunables, load modules, or change the host clock or hostname. It still
+sees USB devices and can run the PDF backend's setuid wrapper. Do not hide home
+directories when PDF output belongs in the submitting user's Downloads folder.
+A future network printer needs an explicit destination policy.
+
+The `apc-printing` VM check starts CUPS through its loopback socket, checks the
+declared USB queue, and submits a PDF job as a normal user. Test a physical
+page after activation; the fixture has no USB printer attached.
+
 ### Caddy reverse proxy
 
 Caddy can write only its configured data and log directories, private runtime
