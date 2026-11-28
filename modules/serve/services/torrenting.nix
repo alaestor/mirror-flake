@@ -116,19 +116,16 @@
 
         vpnNamespaces.${cfg.namespace} = {
           enable = true;
-          inherit (cfg) wireguardConfigFile accessibleFrom;
+          inherit (cfg) wireguardConfigFile;
+          allowedIngress = cfg.accessibleFrom;
           portMappings = [
             {
               from = cfg.webuiPort;
               to = cfg.webuiPort;
             }
           ];
-          openVPNPorts = [
-            {
-              port = cfg.torrentingPort;
-              protocol = "both";
-            }
-          ];
+          vpn.allowedTCPPorts = [ cfg.torrentingPort ];
+          vpn.allowedUDPPorts = [ cfg.torrentingPort ];
         };
 
         services.qbittorrent = {

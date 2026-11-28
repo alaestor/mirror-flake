@@ -325,6 +325,17 @@ let
         (mountOrdering "qbittorrent" (config: config.serve.torrenting.downloadPath))
         (config: {
           assertion =
+            let
+              cfg = config.serve.torrenting;
+              namespace = config.vpnNamespaces.${cfg.namespace};
+            in
+            namespace.allowedIngress == cfg.accessibleFrom
+            && namespace.vpn.allowedTCPPorts == [ cfg.torrentingPort ]
+            && namespace.vpn.allowedUDPPorts == [ cfg.torrentingPort ];
+          message = "qBittorrent must retain private ingress and allow both peer transports";
+        })
+        (config: {
+          assertion =
             config.systemd.services.qbittorrent.serviceConfig.AppArmorProfile == "serve-qbittorrent"
             && config.security.apparmor.policies.serve-qbittorrent.state == "enforce"
             && config.systemd.services.qbittorrent.unitConfig.AssertSecurity == "apparmor"
