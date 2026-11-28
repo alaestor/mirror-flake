@@ -183,11 +183,13 @@ The harnesses register six model-invocable skills: `docs`,
 `general-testing`,
 `git-conventional-commits`, `git-howto-change-commit-message-history`,
 `nix-flake-component-flake-parts`, and `memory`. Their source files remain under
-`data/agents/skills/`; `flake.lib.agents.skills` selects these seven.
-They are not directive names. The Codex guest wrapper recreates their links
-on launch and removes links left by older generations without replacing
-user-owned skills; Antigravity links them under `~/.gemini/config/skills/` on
-both the host and the guest.
+`data/agents/skills/`; `flake.lib.agents.skills` selects them. They are not
+directive names. On launch, the Codex guest wrapper refreshes links to the
+flake's packaged skill tree and removes obsolete managed links, preserving
+user-owned skills. Home Manager activation and a fresh session are enough to
+pick up skill changes; the guest's persistent volume need not be rebuilt.
+Antigravity links skills under `~/.gemini/config/skills/` on both the host and
+the guest.
 
 Codex disables the bundled skill-creator through `skills.config` in
 `data/programs/codex/config.toml` to avoid loading its long authoring instructions

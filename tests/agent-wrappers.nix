@@ -204,6 +204,8 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   grep -Fx 'guard' "$AGENT_TEST_ARGS"
   mkdir -p "$PWD/guest-home/.codex/skills"
   ln -s /nix/store/old-source/data/agents/skills/procedure/handoff "$PWD/guest-home/.codex/skills/procedure-handoff"
+  ln -s /nix/store/old-source/data/agents/skills/prose/docs "$PWD/guest-home/.codex/skills/docs"
+  ln -s /nix/store/old-source/data/agents/skills/memory "$PWD/guest-home/.codex/skills/memory"
   ln -s /tmp/user-skill "$PWD/guest-home/.codex/skills/user-skill"
   HOME="$PWD/guest-home" AGENT_VM_GUEST=1 ${wrapper "cx-native"}/bin/cx-native
   test "$(cat "$AGENT_TEST_DIRECTIVES")" = ${pkgs.lib.escapeShellArg (pkgs.lib.getExe directivePackage)}
@@ -234,6 +236,14 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   ${pkgs.lib.concatMapStringsSep "\n" (name: ''
     test "$(readlink "$PWD/guest-home/.codex/skills/${name}")" = ${pkgs.lib.escapeShellArg agents.skills.${name}}
   '') (builtins.attrNames agents.skills)}
+  mkdir -p "$PWD/custom-home/.codex/skills/memory"
+  ln -s /tmp/user-docs "$PWD/custom-home/.codex/skills/docs"
+  HOME="$PWD/custom-home" AGENT_VM_GUEST=1 ${wrapper "cx-native"}/bin/cx-native
+  test "$(readlink "$PWD/custom-home/.codex/skills/docs")" = /tmp/user-docs
+  test -d "$PWD/custom-home/.codex/skills/memory"
+  test ! -L "$PWD/custom-home/.codex/skills/memory"
+  test ! -e "$PWD/custom-home/.codex/skills/memory/memory"
+  HOME="$PWD/guest-home" AGENT_VM_GUEST=1 ${wrapper "cx-native"}/bin/cx-native
   export XDG_STATE_HOME="$PWD/directive-state"
   printf '%s' '{"hook_event_name":"UserPromptSubmit","prompt":"^^handoff"}' \
     | AGENT_DIRECTIVES_BIN="$(cat "$AGENT_TEST_DIRECTIVES")" ${pkgs.lib.getExe directiveHook} > hook-output.json

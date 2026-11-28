@@ -109,30 +109,30 @@
               ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg codexConfigFile} "$HOME/.codex/config.toml"
               ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg codexContextFile} "$HOME/.codex/AGENTS.md"
               ${pkgs.coreutils}/bin/ln -sfn ${lib.escapeShellArg (self.data.path "programs/codex/default.rules")} "$HOME/.codex/rules/default.rules"
-              # The guest volume persists across generations. Remove only
-              # links created by the old skill registration; leave user skills.
-              for skill_name in \
-                general-testing git-conventional-commits \
-                git-howto-change-commit-message-history mp-domain-modeling \
-                mp-grill-me mp-grill-with-docs mp-grilling mp-wait-what \
-                nix-flake-component-flake-file nix-flake-component-flake-parts \
-                nix-flake-component-import-tree nix-flake-pattern-dendritic-flakes \
-                nix-flake-pattern-normal-flakes procedure-handoff procedure-pickup \
-                prose-docs prose-unslop speaking subagents-local-sequential \
-                subagents-manual unslop
-              do
-                skill_link="$HOME/.codex/skills/$skill_name"
-                [[ -L "$skill_link" ]] || continue
-                skill_target="$(${pkgs.coreutils}/bin/readlink -- "$skill_link")"
-                [[ "$skill_target" == /nix/store/*/data/agents/skills/* ]] || continue
-                ${pkgs.coreutils}/bin/rm -- "$skill_link"
-              done
-              ${lib.concatMapStringsSep "\n" (skillName: ''
-                skill_link="$HOME/.codex/skills/${skillName}"
-                if [[ ! -e "$skill_link" && ! -L "$skill_link" ]]; then
-                  ${pkgs.coreutils}/bin/ln -s ${lib.escapeShellArg agents.skills.${skillName}} "$skill_link"
+              # The guest volume persists across generations. Only links to
+              # the flake's packaged skill tree are managed by this wrapper.
+              managed_skill_link() {
+                local target
+                [[ -L "$1" ]] || return 1
+                target="$(${pkgs.coreutils}/bin/readlink -- "$1")" || return 1
+                [[ "$target" == /nix/store/*/data/agents/skills/* ]]
+              }
+              for skill_link in "$HOME/.codex/skills/"*; do
+                case "''${skill_link##*/}" in
+                  ${lib.concatMapStringsSep "|" lib.escapeShellArg (builtins.attrNames agents.skills)}) continue ;;
+                esac
+                if managed_skill_link "$skill_link"; then
+                  ${pkgs.coreutils}/bin/rm -f -- "$skill_link"
                 fi
-              '') (builtins.attrNames agents.skills)}
+              done
+              ${lib.concatMapAttrsStringSep "\n" (skillName: skillPath: ''
+                skill_link="$HOME/.codex/skills/"${lib.escapeShellArg skillName}
+                if managed_skill_link "$skill_link"; then
+                  ${pkgs.coreutils}/bin/ln -sfnT -- ${lib.escapeShellArg skillPath} "$skill_link"
+                elif [[ ! -e "$skill_link" && ! -L "$skill_link" ]]; then
+                  ${pkgs.coreutils}/bin/ln -sT -- ${lib.escapeShellArg skillPath} "$skill_link"
+                fi
+              '') agents.skills}
             fi
 
             model=""
