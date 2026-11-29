@@ -57,7 +57,7 @@
       programs.nushell.extraConfig = lib.mkAfter ''
         $env.GPG_TTY = (tty)
         $env.SSH_AUTH_SOCK = $"(${config.programs.gpg.package}/bin/gpgconf --list-dirs agent-ssh-socket)"
-        ${pkgs.gnupg}/bin/gpg-connect-agent --quiet updatestartuptty /bye | ignore
+        ${config.programs.gpg.package}/bin/gpg-connect-agent --quiet updatestartuptty /bye | ignore
       '';
     };
 }
