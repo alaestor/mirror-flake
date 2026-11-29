@@ -103,7 +103,7 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   #!${pkgs.python3}/bin/python3
   import json, os, pathlib, sys
   pathlib.Path(os.environ['AGENT_TEST_ARGS']).write_text(json.dumps({
-      'cwd': os.getcwd(), 'argv': sys.argv[1:]}))
+      'cwd': os.getcwd(), 'argv': sys.argv[1:], 'herdr_agent': os.environ.get('HERDR_AGENT')}))
   sys.exit(int(os.environ.get('AGENT_TEST_SESSION_STATUS', '0')))
   SH
   chmod +x mock-bin/agent-vm-session
@@ -133,6 +133,8 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   forward = ['--forward', '0.0.0.0:${deepseekPort}:127.0.0.1:${deepseekPort}'] if '${name}' == 'ds' else []
   assert call['argv'] == forward + ['--', '${pkgs.coreutils}/bin/env', '--chdir=' + cwd,
       '${wrapper "${name}-native"}/bin/${name}-native', '--', 'two words', "", 'a\nline', '; touch /tmp/never-run'], call
+  expected_herdr = {'cc': 'claude', 'cx': 'codex', 'ag': 'agy', 'ds': None}['${name}']
+  assert call['herdr_agent'] == expected_herdr, call
   assert not pathlib.Path(os.environ['AGENT_TEST_URL']).exists(), 'native fallback'
   PY
     rm "$AGENT_TEST_ARGS"

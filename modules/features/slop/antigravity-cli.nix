@@ -175,6 +175,7 @@
           name = "ag";
           inherit native;
           helpFlag = "--ag-help";
+          herdrAgent = "agy";
         };
       };
     in
