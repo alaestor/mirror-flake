@@ -21,11 +21,20 @@ let
     // {
       version = "2.1.280";
     };
+  deepseek = (import ../modules/features/slop/deepseek-harness.nix {
+    inherit (inputs) self;
+    inputs = inputs // {
+      deepseek-harness.packages.${pkgs.stdenv.hostPlatform.system}.dsh = mockClient "dsh";
+    };
+  }).flake.modules.homeManager.deepseek-harness;
+  deepseekPort = toString agents.webPorts.deepseek;
   configuration = inputs.unstable-home-manager.lib.homeManagerConfiguration {
-    inherit pkgs;
+    pkgs = pkgs.extend (_: _: { antigravity-cli = mockClient "agy"; });
     modules = [
       inputs.self.modules.homeManager.claude-code
       inputs.self.modules.homeManager.codex
+      inputs.self.modules.homeManager.antigravity-cli
+      deepseek
       {
         home = {
           username = "agent-fixture";
@@ -34,6 +43,7 @@ let
         };
         programs.claude-code.package = mockClient "claude";
         programs.codex.package = mockClient "codex";
+        deepseek-harness.trustedHosts = [ "fixture.example:${deepseekPort}" ];
       }
     ];
   };
@@ -43,14 +53,10 @@ let
     roles = (import (inputs.self.data.path "programs/codex/agents.nix") { inherit profiles; }).roles;
     shell = agents.fragments.shell pkgs;
   });
+  isolatedNames = [ "cc" "cx" "ag" "ds" ];
   wrappers = builtins.filter (
     package:
-    builtins.elem package.name [
-      "cc"
-      "cc-native"
-      "cx"
-      "cx-native"
-    ]
+    builtins.elem package.name (isolatedNames ++ map (name: "${name}-native") isolatedNames)
   ) cfg.home.packages;
   wrapper = name: builtins.head (builtins.filter (package: package.name == name) wrappers);
   events = [
@@ -67,7 +73,7 @@ let
     ) inputs.self.lib.agents.codexGuardHookKeys
     + "}";
 in
-assert builtins.length wrappers == 4;
+assert builtins.length wrappers == 2 * builtins.length isolatedNames;
 assert builtins.all (event: builtins.hasAttr event cfg.programs.claude-code.settings.hooks) events;
 assert builtins.hasAttr "UserPromptSubmit" cfg.programs.claude-code.settings.hooks;
 assert builtins.all (
@@ -82,11 +88,10 @@ assert pkgs.lib.count (path: path == "/home/fixture/.agents/memory") (
   agents.stateDirsFor "/home/fixture" [ "claude" "codex" ]
 ) == 1;
 pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.git ]; } ''
-  ${pkgs.lib.concatMapStringsSep "\n" (package: ''
-    ${package}/bin/${package.name} --${
-      if pkgs.lib.hasPrefix "cc" package.name then "cc" else "cx"
-    }-help > /dev/null
-  '') wrappers}
+  ${pkgs.lib.concatMapStringsSep "\n" (name: ''
+    ${wrapper name}/bin/${name} --${name}-help > /dev/null
+    ${wrapper "${name}-native"}/bin/${name}-native --${name}-help > /dev/null
+  '') [ "cc" "cx" "ag" ]}
 
   export AGENT_TEST_ARGS="$PWD/args"
   export AGENT_TEST_URL="$PWD/environment"
@@ -102,7 +107,7 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   sys.exit(int(os.environ.get('AGENT_TEST_SESSION_STATUS', '0')))
   SH
   chmod +x mock-bin/agent-vm-session
-  for executable in ${wrapper "cc"}/bin/cc ${wrapper "cx"}/bin/cx; do
+  for executable in ${pkgs.lib.concatMapStringsSep " " (name: "${wrapper name}/bin/${name}") isolatedNames}; do
     if PATH="$PWD/mock-bin:$PATH" "$executable" >refused.out 2>refused.err; then
       echo 'isolated wrapper accepted an unshared directory' >&2
       exit 1
@@ -125,7 +130,8 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   call = json.loads(pathlib.Path(os.environ['AGENT_TEST_ARGS']).read_text())
   cwd = os.environ['AGENT_TEST_HOME'] + '/Projects/two words/nested'
   assert call['cwd'] == cwd, call
-  assert call['argv'] == ['--', '${pkgs.coreutils}/bin/env', '--chdir=' + cwd,
+  forward = ['--forward', '0.0.0.0:${deepseekPort}:127.0.0.1:${deepseekPort}'] if '${name}' == 'ds' else []
+  assert call['argv'] == forward + ['--', '${pkgs.coreutils}/bin/env', '--chdir=' + cwd,
       '${wrapper "${name}-native"}/bin/${name}-native', '--', 'two words', "", 'a\nline', '; touch /tmp/never-run'], call
   assert not pathlib.Path(os.environ['AGENT_TEST_URL']).exists(), 'native fallback'
   PY
@@ -146,7 +152,34 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
     )
     grep -F 'outside every shared root' refused.err
     test ! -e "$AGENT_TEST_ARGS"
-  '') [ "cc" "cx" ]}
+  '') isolatedNames}
+
+  ag_home="$PWD/ag-guest"
+  mkdir "$ag_home"
+  HOME="$ag_home" AGENT_VM_GUEST=1 ${wrapper "ag-native"}/bin/ag-native hi -- 'literal prompt'
+  python3 - "$AGENT_TEST_ARGS" "$ag_home" <<'PY'
+  import json, pathlib, sys
+  args = pathlib.Path(sys.argv[1]).read_text().splitlines()
+  assert args[:3] == ['--agent', 'lean', '--settings'], args
+  assert args[4:] == ['--effort', 'high', '--dangerously-skip-permissions', 'literal prompt'], args
+  assert json.loads(pathlib.Path(args[3]).read_text())['statusLine']['type'] == 'command'
+  cfg = pathlib.Path(sys.argv[2]) / '.gemini/config'
+  assert (cfg / 'agents/lean/agent.md').read_text().startswith('---\nname: lean\n')
+  assert 'agent-directives' in json.loads((cfg / 'hooks.json').read_text())
+  PY
+  ${pkgs.lib.concatMapStringsSep "\n" (skill: ''
+    test "$(readlink "$ag_home/.gemini/config/skills/${skill}")" = '${agents.skills.${skill}}'
+  '') (builtins.attrNames agents.skills)}
+  ${wrapper "ag-native"}/bin/ag-native user -- --agent default --settings custom.json 'another prompt'
+  diff -u <(printf '%s\n' --settings custom.json 'another prompt') "$AGENT_TEST_ARGS"
+
+  ${wrapper "ds-native"}/bin/ds-native --port 4321
+  diff -u <(printf '%s\n' --profile web --port ${deepseekPort} --host 127.0.0.1 \
+    --trusted-host fixture.example:${deepseekPort} --port 4321) "$AGENT_TEST_ARGS"
+  AGENT_VM_GUEST=1 ${wrapper "ds-native"}/bin/ds-native
+  diff -u <(printf '%s\n' --profile web --port ${deepseekPort} --host 127.0.0.1 \
+    --no-open --trusted-host fixture.example:${deepseekPort}) "$AGENT_TEST_ARGS"
+
   ${wrapper "cc-native"}/bin/cc-native sonnet 1m search plan -- 'literal prompt'
   grep -Fx 'sonnet[1m]' "$AGENT_TEST_ARGS"
   grep -F 'EnterPlanMode' "$AGENT_TEST_ARGS"
