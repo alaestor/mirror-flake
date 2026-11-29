@@ -2,8 +2,9 @@
   Private HTTP Nix binary cache backed by the host's Nix store via nix-serve-ng.
 
   Exports `flake.modules.nixos.serve-nix-cache`. Importing it has no effect;
-  `serve.nix-cache.enable` must be set explicitly. The listener is exposed only
-  through the configured private firewall interface.
+  `serve.nix-cache.enable` must be set explicitly. A socket bound to the
+  selected private interface forwards requests to the loopback daemon.
+  The host owns the interface-scoped firewall rule.
 */
 { inputs, self, ... }:
 
@@ -14,26 +15,27 @@
       cfg = config.serve.nix-cache;
       keyName = "${cfg.authority}-${toString cfg.rotation}";
       secret = self.secrets.nixStoreSigning keyName;
+      device = "sys-subsystem-net-devices-${lib.replaceStrings [ "-" ] [ "\\x2d" ] cfg.privateInterface}.device";
     in
     {
       imports = with inputs.self.modules.nixos; [ nix-store-signing service-hardening ];
 
       options.serve.nix-cache = {
         enable = lib.mkEnableOption "the private HTTP Nix binary cache";
-        address = lib.mkOption {
-          type = lib.types.str;
-          default = "0.0.0.0";
-          description = "Address on which nix-serve listens.";
-        };
         port = lib.mkOption {
           type = lib.types.port;
           default = 5000;
-          description = "Port on which nix-serve listens.";
+          description = "Cache port on the selected private interface.";
+        };
+        backendPort = lib.mkOption {
+          type = lib.types.port;
+          default = 15000;
+          description = "Loopback port on which nix-serve listens.";
         };
         privateInterface = lib.mkOption {
-          type = lib.types.str;
+          type = lib.types.nonEmptyStr;
           default = "tailscale0";
-          description = "Private interface allowed through the firewall.";
+          description = "Private network device to which the cache listener is bound.";
         };
         authority = lib.mkOption {
           type = lib.types.str;
@@ -49,6 +51,10 @@
       };
 
       config = lib.mkIf cfg.enable {
+        assertions = [{
+          assertion = cfg.port != cfg.backendPort;
+          message = "serve.nix-cache: port and backendPort must be distinct.";
+        }];
         nix-store-signing = {
           enable = true;
           authority = lib.mkDefault cfg.authority;
@@ -67,8 +73,8 @@
           enable = true;
           # Legacy nix-serve requires Perl bindings removed in Nix 2.35.
           package = lib.mkDefault pkgs.nix-serve-ng;
-          bindAddress = cfg.address;
-          inherit (cfg) port;
+          bindAddress = "127.0.0.1";
+          port = cfg.backendPort;
           openFirewall = false;
           secretKeyFile = config.nix-store-signing.secretPath;
         };
@@ -81,6 +87,7 @@
           exceptions.MemoryDenyWriteExecute =
             "nix-serve-ng's Haskell runtime linker needs executable memory when serving NARs.";
         };
+        serviceHardening.units.nix-cache-proxy = lib.mkIf secret.exists { };
 
         systemd.services.nix-serve = lib.mkIf secret.exists {
           after = [ "agenix.service" ];
@@ -109,8 +116,49 @@
           };
         };
 
-        networking.firewall.interfaces.${cfg.privateInterface}.allowedTCPPorts =
-          lib.optional secret.exists cfg.port;
+        systemd.sockets.nix-cache-proxy = lib.mkIf secret.exists {
+          # Start on interface appearance, without holding up boot.
+          wantedBy = [ device ];
+          socketConfig = {
+            ListenStream = "${if config.networking.enableIPv6 then "[::]" else "0.0.0.0"}:${toString cfg.port}";
+            BindToDevice = cfg.privateInterface;
+          } // lib.optionalAttrs config.networking.enableIPv6 {
+            BindIPv6Only = "both";
+          };
+        };
+        systemd.services.nix-cache-proxy = lib.mkIf secret.exists {
+          requires = [ "nix-serve.service" ];
+          bindsTo = [ "nix-cache-proxy.socket" ];
+          after = [ "nix-serve.service" "nix-cache-proxy.socket" ];
+          serviceConfig = {
+            ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.backendPort}";
+            DynamicUser = true;
+            NoNewPrivileges = true;
+            CapabilityBoundingSet = "";
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            PrivateTmp = true;
+            PrivateDevices = true;
+            ProtectKernelTunables = true;
+            ProtectKernelModules = true;
+            ProtectKernelLogs = true;
+            ProtectControlGroups = true;
+            RestrictSUIDSGID = true;
+            RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
+            MemoryDenyWriteExecute = true;
+          };
+        };
+        systemd.services.nix-cache-listener = lib.mkIf secret.exists {
+          # Also start the socket on activation if the device already exists.
+          wantedBy = [ "multi-user.target" ];
+          unitConfig.ConditionPathExists = "/sys/class/net/${cfg.privateInterface}";
+          restartTriggers = [ cfg.privateInterface (toString cfg.port) ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${pkgs.systemd}/bin/systemctl --no-block start nix-cache-proxy.socket";
+          };
+        };
       };
     };
 }

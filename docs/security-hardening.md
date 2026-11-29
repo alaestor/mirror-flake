@@ -124,8 +124,8 @@ startup, even if nothing is mounted there yet. PID 1 supplies the signing key
 as a credential. The cache's store and signing authority are intentional.
 `checks.x86_64-linux.nix-cache` tests the production service sandbox and actual
 HTTP substitutions with a disposable signing key, including rejection without
-trust. Its ingress remains host-configurable and is not changed by these
-process restrictions.
+trust. It also tests that only the selected interface can reach the proxy
+even when the fixture firewall is off, and that the backend is loopback-only.
 
 ### Local printing
 

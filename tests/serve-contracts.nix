@@ -339,13 +339,16 @@ let
     }
     {
       name = "nix-cache";
-      hardenedUnits = [ "nix-serve" ];
+      hardenedUnits = [ "nix-cache-proxy" "nix-serve" ];
       module = cacheModule true;
       activationPaths = [ [ "services" "nix-serve" "enable" ] ];
       enabledConfig.authority = "cache.example.test";
       enabledAssertions = [ (config: {
-        assertion = config.networking.firewall.interfaces.tailscale0.allowedTCPPorts == [ config.serve.nix-cache.port ];
-        message = "enabled cache did not restrict its ingress to the private interface";
+        assertion = config.services.nix-serve.bindAddress == "127.0.0.1"
+          && config.services.nix-serve.port == config.serve.nix-cache.backendPort
+          && config.systemd.sockets.nix-cache-proxy.socketConfig.BindToDevice == config.serve.nix-cache.privateInterface
+          && config.networking.firewall.interfaces == { };
+        message = "cache must use a device-bound socket for its loopback backend and leave firewall policy to the host";
       }) ];
     }
     {
@@ -491,7 +494,7 @@ let
     {
       assertion = !cacheWithoutKey.services.nix-serve.enable
         && cacheWithoutKey.serviceHardening.units == { }
-        && cacheWithoutKey.networking.firewall.interfaces.tailscale0.allowedTCPPorts == [ ]
+        && !(cacheWithoutKey.systemd.sockets ? nix-cache-proxy)
         && builtins.any (lib.hasInfix "nix-serve was not enabled") cacheWithoutKey.warnings;
       message = "cache without a signing key must stay closed and warn rather than serve unsigned paths";
     }

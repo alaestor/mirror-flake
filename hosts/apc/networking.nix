@@ -55,7 +55,7 @@
       # up into `allowedTCPPorts`.
       interfaces."tailscale0".allowedTCPPorts = [
         inputs.self.lib.agents.webPorts.deepseek
-      ];
+      ] ++ lib.optional (config.systemd.sockets ? nix-cache-proxy) config.serve.nix-cache.port;
     };
   };
 }

@@ -28,6 +28,7 @@
       agent-vm-ssh = 2222;
       alloy-http = 12345;
       cups = 631;
+      nix-cache-backend = 15000;
       node-exporter = 19100;
     };
 

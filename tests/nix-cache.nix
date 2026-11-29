@@ -34,6 +34,9 @@ pkgs.testers.runNixOSTest {
       imports = [ cacheModule ];
       options.hostIdentity = lib.mkOption { type = lib.types.attrs; };
       config = {
+        virtualisation.vlans = [ 1 2 ];
+        # Deliberately leave the firewall off: the socket itself must reject LAN access.
+        networking.firewall.enable = false;
         hostIdentity = { name = "fixture"; primaryUser = "fixture"; };
         users.users.fixture.isNormalUser = true;
         nix-store-signing.enable = lib.mkForce false;
@@ -52,18 +55,32 @@ pkgs.testers.runNixOSTest {
       };
     };
     client = { pkgs, ... }: {
+      virtualisation.vlans = [ 1 ];
       environment.systemPackages = [ pkgs.curl ];
       nix.settings.experimental-features = [ "nix-command" ];
       nix.settings.substituters = pkgs.lib.mkForce [ ];
     };
+    outsider = { pkgs, ... }: {
+      virtualisation.vlans = [ 2 ];
+      environment.systemPackages = [ pkgs.curl ];
+    };
   };
   testScript = ''
+    import json
+
     start_all()
     server.wait_for_unit("multi-user.target")
     client.wait_for_unit("multi-user.target")
     server.succeed("nix-store --generate-binary-cache-key cache.example.test /run/cache-secret /tmp/cache-public; chmod 600 /run/cache-secret")
     server.succeed("test -d /media && systemctl start nix-serve")
     client.wait_until_succeeds("curl --fail --max-time 5 http://server:5000/nix-cache-info")
+    with subtest("the cache is reachable only through the selected device or local backend"):
+        server.succeed("curl --fail --max-time 5 http://127.0.0.1:15000/nix-cache-info")
+        lan_ip = json.loads(server.succeed("ip -j -4 addr show eth2"))[0]["addr_info"][0]["local"]
+        outsider.wait_until_succeeds(f"ping -c1 -W1 {lan_ip}")
+        outsider.fail(f"curl --max-time 3 http://{lan_ip}:5000/nix-cache-info")
+        outsider.fail(f"curl --max-time 3 http://{lan_ip}:15000/nix-cache-info")
+        client.fail("curl --max-time 3 http://server:15000/nix-cache-info")
     with subtest("the production sandbox passes allowed and denied access probes"):
         server.succeed("test ! -e /tmp/cache-private-positive")
         server.succeed("test ! -e /run/cache-forbidden")

@@ -70,6 +70,8 @@ in
   serve.nix-cache = {
     enable = true;
     port = ports.nix-cache;
+    backendPort = ports.nix-cache-backend;
+    privateInterface = "tailscale0";
   };
 
   services.tailscale.port = ports.tailscale;
