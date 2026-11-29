@@ -159,6 +159,13 @@ in
             };
           };
         };
+        serviceHardening.units = {
+          telemetry-ingress = { };
+          loki = { };
+          prometheus = { };
+          grafana.allowedCapabilities = lib.optional
+            (cfg.grafanaBackendPort < 1024) "CAP_NET_BIND_SERVICE";
+        };
         # Return Loki's response directly, instead of acknowledging into a
         # second shipper/WAL. This keeps the client's acknowledgment end to end.
         systemd.services.telemetry-ingress = {
@@ -181,6 +188,14 @@ in
             ProtectHome = true;
             PrivateTmp = true;
             PrivateDevices = true;
+            ProtectKernelTunables = true;
+            ProtectKernelModules = true;
+            ProtectKernelLogs = true;
+            ProtectControlGroups = true;
+            RestrictSUIDSGID = true;
+            RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+            MemoryDenyWriteExecute = true;
+            ReadOnlyPaths = [ "/run" ];
           };
         };
         services.loki = {
@@ -383,13 +398,26 @@ in
             };
           };
         };
-        systemd.services.grafana.serviceConfig.ExecStartPre = [ initSecrets ];
+        systemd.services.grafana.serviceConfig = {
+          ExecStartPre = [ initSecrets ];
+          ProtectSystem = lib.mkForce "strict";
+          ReadWritePaths = [ config.services.grafana.dataDir ];
+          MemoryDenyWriteExecute = true;
+        };
+        systemd.services.prometheus.serviceConfig.ProtectSystem = lib.mkForce "strict";
         systemd.services.loki.serviceConfig = {
           ProtectSystem = lib.mkForce "strict";
           ReadOnlyPaths = [ "/run" ];
           ReadWritePaths = [ config.services.loki.dataDir ];
           PrivateDevices = true;
           CapabilityBoundingSet = "";
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectKernelLogs = true;
+          ProtectControlGroups = true;
+          RestrictSUIDSGID = true;
+          RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+          MemoryDenyWriteExecute = true;
         };
       };
     };

@@ -102,7 +102,10 @@ let
       && builtins.attrNames client.serviceHardening.units
         == [ "alloy" "prometheus-node-exporter" "telemetry-metrics" ]
       && builtins.attrNames server.serviceHardening.units
-        == [ "alloy" "prometheus-node-exporter" "telemetry-grafana" "telemetry-logs" "telemetry-metrics" ];
+        == [ "alloy" "grafana" "loki" "prometheus" "prometheus-node-exporter"
+          "telemetry-grafana" "telemetry-ingress" "telemetry-logs" "telemetry-metrics" ]
+      && lib.all (check: check.assertion || !lib.hasPrefix "serviceHardening:" check.message)
+        server.assertions;
     clientPushUrl = client.telemetry.pushUrl == "http://${inputs.self.fleet.telemetry.server}.${
       inputs.self.fleet.tailnets.${inputs.self.fleet.telemetry.tailnet}.dnsSuffix
     }:3100/loki/api/v1/push";

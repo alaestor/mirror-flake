@@ -33,7 +33,9 @@ listeners when the VPN already exists. A missing VPN must not block
 boot. No public domain route or global firewall opening belongs to these
 features.
 
-The socket proxies, Alloy, and node exporter have build-time sandbox checks.
+The client and server daemons and their socket proxies have
+[build-time sandbox checks](security-hardening.md#build-time-sandbox-checks).
+Prometheus, Loki, and Grafana retain write access to their data directories.
 Alloy keeps journal group access and its managed state directory so journal
 ingestion and the write-ahead log still work. Node exporter keeps its view of
 `/proc` and `/sys` and its systemd connection so host metrics remain usable.
