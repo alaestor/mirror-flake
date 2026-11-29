@@ -15,7 +15,7 @@ in
     userEnvironment.${primaryUser} = {
       mode = "standalone";
       modules = [
-        inputs.self.modules.homeManager.workstation
+        inputs.self.modules.homeManager.jellium-desktop
         inputs.self.modules.homeManager.coding
         inputs.self.modules.homeManager.alaestor
         inputs.self.modules.homeManager.alaestor-plasma
@@ -30,6 +30,7 @@ in
         auto-login
         crypto
         hifi-audio
+        jellium-desktop
         kde
         memory-manager
         nas
@@ -40,6 +41,7 @@ in
         ssh-host
         steam-gaming
         tailnet-client
+        workstation
       ])
       ++ hostFragments.nixos;
   };

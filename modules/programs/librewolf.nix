@@ -7,7 +7,74 @@
   tabs. DRM stays enabled for protected playback.
 */
 { self, ... }:
+let
+  package = pkgs: pkgs.librewolf;
+in
 {
+  flake.modules.nixos.librewolf =
+    { config, lib, pkgs, ... }:
+    let
+      escapePath = path: lib.escape [ "\\" "\"" "*" "?" "[" "]" "{" "}" ] (toString path);
+      home = escapePath config.users.users.${config.hostIdentity.primaryUser}.home;
+      scratch = config.security.apparmor.desktopProfiles.librewolf.scratchDirectory;
+    in
+    {
+      options.security.apparmor.desktopProfiles.librewolf.scratchDirectory = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = "Additional writable scratch directory for LibreWolf, if configured.";
+      };
+
+      config = lib.mkIf config.security.apparmor.enable {
+        security.apparmor.policies.desktop-librewolf.profile = ''
+          profile desktop-librewolf ${lib.getExe (package pkgs)} flags=(attach_disconnected) {
+            ${builtins.storeDir}/** rixm,
+            /etc/** r,
+            /proc/** r,
+            /sys/** r,
+            /run/dbus/system_bus_socket rw,
+            /run/nscd/socket rw,
+            /run/udev/data/** r,
+            /dev/null rw,
+            /dev/zero r,
+            /dev/random r,
+            /dev/urandom r,
+            /dev/dri/** rw,
+            /dev/snd/** rw,
+            owner /dev/shm/** rwk,
+            owner /run/user/** rwk,
+            owner /tmp/** rwk,
+            owner "${home}/.librewolf/" rw,
+            owner "${home}/.librewolf/**" rwk,
+            owner "${home}/.cache/librewolf/" rw,
+            owner "${home}/.cache/librewolf/**" rwk,
+            owner "${home}/.config/librewolf/" rw,
+            owner "${home}/.config/librewolf/**" rwk,
+            owner "${home}/Downloads/" rw,
+            owner "${home}/Downloads/**" rwk,
+            ${lib.optionalString (scratch != null) ''
+              owner "${escapePath scratch}/" rw,
+              owner "${escapePath scratch}/**" rwk,
+            ''}
+            owner "${home}/.config/gtk-3.0/**" r,
+            owner "${home}/.config/gtk-4.0/**" r,
+            owner "${home}/.config/dconf/**" r,
+            owner "${home}/.config/fontconfig/**" r,
+            owner "${home}/.local/share/fonts/**" r,
+            owner "${home}/.fonts/**" r,
+            owner "${home}/.icons/**" r,
+            network inet,
+            network inet6,
+            network unix,
+            userns,
+            signal (receive) peer=unconfined,
+            signal (send, receive) peer=desktop-librewolf,
+            ptrace (trace, read) peer=desktop-librewolf,
+          }
+        '';
+      };
+    };
+
   flake.modules.homeManager.librewolf =
     { lib, pkgs, ... }:
     let
@@ -16,7 +83,7 @@
     {
       programs.librewolf = {
         enable = lib.mkDefault true;
-        package = lib.mkDefault pkgs.librewolf;
+        package = lib.mkDefault (package pkgs);
 
         languagePacks = [ ];
 

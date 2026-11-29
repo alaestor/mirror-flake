@@ -1,10 +1,64 @@
 /** Standalone mpv, wrapped via `inputs.self.wrappers.mpv`. */
 { inputs, ... }:
+let
+  package = pkgs: inputs.self.wrappers.mpv.wrap { inherit pkgs; };
+in
 {
+  flake.modules.nixos.mpv =
+    { config, lib, pkgs, ... }:
+    let
+      escapePath = path: lib.escape [ "\\" "\"" "*" "?" "[" "]" "{" "}" ] (toString path);
+      home = escapePath config.users.users.${config.hostIdentity.primaryUser}.home;
+    in
+    {
+      options.security.apparmor.desktopProfiles.mpv.mediaRoots = lib.mkOption {
+        type = lib.types.listOf lib.types.path;
+        default = [ ];
+        description = "Additional directories mpv may read recursively.";
+      };
+
+      config = lib.mkIf config.security.apparmor.enable {
+        security.apparmor.policies.desktop-mpv.profile = ''
+          profile desktop-mpv ${lib.getExe (package pkgs)} {
+            ${builtins.storeDir}/** rixm,
+            /etc/** r,
+            /proc/** r,
+            /sys/** r,
+            /dev/null rw,
+            /dev/urandom r,
+            /dev/dri/ r,
+            /dev/dri/** rw,
+            /dev/snd/** rw,
+            owner /dev/shm/** rw,
+            owner /run/user/** rwk,
+            owner /tmp/** r,
+            owner "${home}/**" r,
+            owner "${home}/.cache/mpv/**" rwk,
+            owner "${home}/Pictures/mpv/**" rwk,
+            deny "${home}/.ssh/**" r,
+            deny "${home}/.gnupg/**" r,
+            deny "${home}/.local/share/keyrings/**" r,
+            deny "${home}/.config/**" r,
+            deny "${home}/.mozilla/**" r,
+            deny "${home}/.librewolf/**" r,
+            ${lib.concatMapStringsSep "\n" (root: ''
+              "${escapePath root}/" r,
+              "${escapePath root}/**" r,
+            '') config.security.apparmor.desktopProfiles.mpv.mediaRoots}
+            network unix,
+            deny network inet,
+            deny network inet6,
+            signal (receive) peer=unconfined,
+            signal (send, receive) peer=desktop-mpv,
+          }
+        '';
+      };
+    };
+
   flake.modules.homeManager.mpv =
     { pkgs, lib, ... }:
     {
-      home.packages = [ (inputs.self.wrappers.mpv.wrap { inherit pkgs; }) ];
+      home.packages = [ (package pkgs) ];
 
       # NoDisplay only hides menus; Hidden also removes the MIME handler.
       xdg.dataFile."applications/umpv.desktop".text = ''

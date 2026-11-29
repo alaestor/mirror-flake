@@ -18,7 +18,7 @@ static int expect_open(const char *path, int flags, int allowed) {
 
 int main(void) {
     if (expect_open("/home/user/secret", O_RDONLY, 1)) return 1;
-    if (aa_change_profile("apc-librewolf") != 0) { perror("enter profile"); return 1; }
+    if (aa_change_profile("desktop-librewolf") != 0) { perror("enter profile"); return 1; }
     if (expect_open("/home/user/.librewolf/probe", O_WRONLY | O_CREAT, 1)) return 1;
     if (expect_open("/home/user/Downloads/test", O_WRONLY | O_CREAT, 1)) return 1;
     if (expect_open("/home/user/tmp/test", O_WRONLY | O_CREAT, 1)) return 1;

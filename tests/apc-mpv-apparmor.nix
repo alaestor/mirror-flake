@@ -10,12 +10,12 @@ pkgs.testers.runNixOSTest {
   name = "apc-mpv-apparmor";
   nodes.machine = { pkgs, ... }: {
     imports = [
-      (import ../hosts/apc/apparmor.nix { inherit inputs; })
-      ({ lib, ... }: {
-        options.nas.mountpoints = lib.mkOption { type = lib.types.listOf lib.types.str; };
-        config.nas.mountpoints = [ "/mnt/Vault" ];
-      })
+      inputs.self.lib.hostIdentityModule
+      inputs.self.modules.nixos.mpv
     ];
+    hostIdentity.primaryUser = "user";
+    security.apparmor.enable = true;
+    security.apparmor.desktopProfiles.mpv.mediaRoots = [ "/mnt/Vault" ];
     users.users.user = {
       isNormalUser = true;
       home = "/home/user";
@@ -43,7 +43,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("runuser -u user -- ${probe}/bin/probe")
     machine.succeed("systemd-run --unit=apc-mpv-test -p User=user -- ${mpv}/bin/mpv --no-config --vo=null --ao=null --idle")
     machine.wait_for_unit("apc-mpv-test.service")
-    machine.succeed("test \"$(cat /proc/$(systemctl show apc-mpv-test -p MainPID --value)/attr/current)\" = 'apc-mpv (enforce)'")
+    machine.succeed("test \"$(cat /proc/$(systemctl show apc-mpv-test -p MainPID --value)/attr/current)\" = 'desktop-mpv (enforce)'")
     machine.succeed("systemctl stop apc-mpv-test")
   '';
 }

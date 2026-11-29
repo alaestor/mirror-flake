@@ -7,6 +7,6 @@
   ];
 
   homeManager = [
-    (import ./home/user.nix { inherit inputs; })
+    ./home/user.nix
   ];
 }

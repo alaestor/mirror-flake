@@ -16,7 +16,7 @@ in
     userEnvironment.${primaryUser} = {
       mode = "integrated";
       modules = [
-        inputs.self.modules.homeManager.workstation
+        inputs.self.modules.homeManager.jellium-desktop
         inputs.self.modules.homeManager.pgp
         inputs.self.modules.homeManager.git
         inputs.self.modules.homeManager.deepseek-harness
@@ -31,11 +31,13 @@ in
       auto-login
       crypto
       hifi-audio
+      jellium-desktop
       local-cache
       nas
       ssh-client
       ssh-host
       standard-disk
+      workstation
     ])
     ++ hostFragments.nixos;
   };

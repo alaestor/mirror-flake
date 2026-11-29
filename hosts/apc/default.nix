@@ -2,7 +2,7 @@
 {
   nixos = [
     ./hardware.nix
-    (import ./apparmor.nix { inherit inputs; })
+    ./apparmor.nix
     ./remapper.nix
     (import ./printing.nix { port = fleet.ports.apc.cups; })
     (import ./networking.nix {

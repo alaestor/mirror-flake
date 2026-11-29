@@ -9,7 +9,12 @@ in
 pkgs.testers.runNixOSTest {
   name = "apc-jellium-apparmor";
   nodes.machine = { pkgs, ... }: {
-    imports = [ (import ../hosts/apc/apparmor.nix { inherit inputs; }) ];
+    imports = [
+      inputs.self.lib.hostIdentityModule
+      inputs.self.modules.nixos.jellium-desktop
+    ];
+    hostIdentity.primaryUser = "user";
+    security.apparmor.enable = true;
     users.users.user = {
       isNormalUser = true;
       home = "/home/user";
@@ -37,7 +42,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("install -d -m 0700 -o user -g users /run/user/1000")
     machine.succeed("systemd-run --unit=apc-jellium-test -p User=user -E HOME=/home/user -E XDG_RUNTIME_DIR=/run/user/1000 -E DISPLAY=:99 -E LIBGL_ALWAYS_SOFTWARE=1 -- ${jellium}/bin/jellium-desktop")
     machine.wait_for_unit("apc-jellium-test.service", timeout=90)
-    machine.succeed("test \"$(cat /proc/$(systemctl show apc-jellium-test -p MainPID --value)/attr/current)\" = 'apc-jellium (enforce)'")
+    machine.succeed("test \"$(cat /proc/$(systemctl show apc-jellium-test -p MainPID --value)/attr/current)\" = 'desktop-jellium-desktop (enforce)'")
     # Xvfb has no usable GPU adapter for Jellium's CEF/MPV stack. We can
     # verify initialization, not sustained playback in this VM.
     machine.succeed("sleep 3; journalctl -u apc-jellium-test -o cat | grep -F 'Platform init ok'")

@@ -47,7 +47,6 @@
       ++ (with inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}; [
         ffmpeg-hdr
         readability-cli
-        jellium-desktop
       ]);
   };
 

@@ -383,12 +383,23 @@ AppArmor and the loaded profile; the unit fails closed if either is absent.
 After activation, restart Tuwunel, verify a client endpoint and its process
 label, and inspect the audit log for denied normal operations.
 
-## APC desktop applications
+## Desktop applications
 
-Desktop profiles are loaded by NixOS but attach to the evaluated Nix-store
-wrapper executable. This covers ordinary desktop and shell launches without
-maintaining separate Home Manager entry points. Rebuild the system and the
-standalone Home Manager environment together so their wrapper paths match.
+Desktop app modules keep the AppArmor policy next to the Home Manager program
+configuration. A host selects the app's NixOS companion directly or through an
+aspect. The companion registers the policy only if the host already enables
+AppArmor. Set `security.apparmor.policies.desktop-<app>.state = "disable"` to
+opt an individual app out. Hosts supply extra access, such as media roots and
+scratch directories; app modules define the baseline.
+
+NixOS loads the policy and attaches it to the evaluated Nix-store executable.
+This covers ordinary desktop and shell launches without separate entry points.
+The profile uses the host's primary user's home directory and applies to every
+launch of that executable, so it does not grant access to other users' homes.
+Rebuild the system and any standalone Home Manager environment together so
+their executable paths match. If Home Manager overrides an app's package,
+its profile needs to target the new executable as well.
+Restart the apps after migrating from the old `apc-*` profile names.
 These profiles cannot take effect on a running kernel without AppArmor; a
 kernel that lacks it requires an operator-approved reboot. Do not interpret a
 successful evaluation as live confinement.
@@ -403,7 +414,7 @@ kernel did not deny an IPv4 connect despite the profile's network rules. Do
 not rely on this profile as a network boundary until separately verified.
 
 LibreWolf's profile grants writes to its browser state and cache, Downloads,
-and APC's configured `~/tmp` scratch directory. It does not grant general home
+and a host-configured scratch directory, if set. It does not grant general home
 or NAS access. The VM verifies automatic attachment, a rendered headless page,
 and denial of unrelated home files. That does not exercise Plasma, GPU
 acceleration, portals, or native-messaging integrations; check those on the
