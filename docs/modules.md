@@ -122,6 +122,10 @@ and to the host as policy; a contributor holding an opinion about them is a
 conflict rather than a merge, and it is not a contributor's concern in the first
 place.
 
+Use ordinary definitions for list contributions that should compose with other
+modules. `lib.mkDefault` makes the whole list a fallback: an ordinary definition
+replaces it rather than appending to it.
+
 ## Composition boundaries
 
 Outer flake-parts modules define fleet and host registries and export reusable

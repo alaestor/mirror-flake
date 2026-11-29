@@ -43,7 +43,7 @@
       optimise.automatic = lib.mkDefault true;
       settings = {
         auto-optimise-store = lib.mkDefault true;
-        experimental-features = lib.mkDefault [ "nix-command" "flakes" ];
+        experimental-features = [ "nix-command" "flakes" ];
       };
     };
 

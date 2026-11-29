@@ -147,10 +147,8 @@ in
   #  })
   #];
 
-  # global-config.nix already defaults auto-optimise-store and
-  # experimental-features (as lib.mkDefault); no need to re-declare them
-  # here, and doing so as hard values only worked because they happened to
-  # match.
+  # global-config.nix defaults auto-optimise-store and contributes the
+  # baseline experimental features. Add only host-specific settings here.
   nix.settings = {
     allowed-users = [
       "@wheel"

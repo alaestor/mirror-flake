@@ -49,6 +49,7 @@ let
       modules = [
         ({ lib, ... }: {
           system.stateVersion = lib.mkDefault "23.11";
+          nix.settings.experimental-features = [ "fetch-closure" ];
           userEnvironment.sharedModules = [ featureModule ];
 
           users = {
@@ -130,6 +131,14 @@ let
     {
       assertion = integratedOnlyStateVersion == "25.05";
       message = "an explicit system state version could not override the host baseline";
+    }
+    {
+      assertion = builtins.all (flag: builtins.elem flag nixosConfig.nix.settings.experimental-features) [
+        "nix-command"
+        "flakes"
+        "fetch-closure"
+      ];
+      message = "host Nix experimental features did not compose with the global baseline";
     }
     {
       assertion = integrated.userEnvironment == {
