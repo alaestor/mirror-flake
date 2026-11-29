@@ -16,6 +16,7 @@ in
         /sys/** r,
         /dev/null rw,
         /dev/urandom r,
+        /dev/dri/ r,
         /dev/dri/** rw,
         /dev/snd/** rw,
         owner /dev/shm/** rw,
@@ -89,6 +90,7 @@ in
       profile apc-jellium ${lib.getExe jellium} flags=(attach_disconnected) {
         ${builtins.storeDir}/** rixm,
         /etc/** r,
+        /proc/ r,
         /proc/** r,
         /sys/** r,
         /run/dbus/system_bus_socket rw,

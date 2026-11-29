@@ -23,6 +23,7 @@ pkgs.testers.runNixOSTest {
     };
     environment.systemPackages = [ mpv probe pkgs.apparmor-parser ];
     systemd.tmpfiles.rules = [
+      "d /dev/dri 0755 root root -"
       "d /home/user/.ssh 0700 user users -"
       "f /home/user/.ssh/fixture 0644 user users - private"
       "d /home/user/.cache 0700 user users -"
