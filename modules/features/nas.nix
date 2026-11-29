@@ -1,6 +1,8 @@
 /**
   Provides optional NFS mounts for the Cauldron, Vault, Pocket, and Services
   NAS shares. Each share can be enabled independently and mounted read-only.
+  `nas.mountpoints` exposes the enabled paths for consumers such as host
+  filesystem access policies.
 
   Enabled shares are optional to boot. Services that read or write one are
   expected to declare `RequiresMountsFor` against their data root so only the
@@ -93,6 +95,13 @@
           type = lib.types.nonEmptyStr;
           default = self.fleet.lan.nas;
           description = "Hostname or address of the NAS server.";
+        };
+
+        mountpoints = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          readOnly = true;
+          default = mountpoints;
+          description = "Local mount points of the enabled NAS shares.";
         };
 
         cauldron = shareOptions "Cauldron" "${cfg.server}:/mnt/Cauldron/Storage";

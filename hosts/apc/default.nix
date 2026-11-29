@@ -2,11 +2,7 @@
 {
   nixos = [
     ./hardware.nix
-    (import ./apparmor.nix {
-      inherit inputs;
-      # Keep these aligned with the NAS shares configured for this host.
-      nasRoots = [ "/mnt/Cauldron" "/mnt/Vault" "/mnt/Pocket" "/mnt/Services" ];
-    })
+    (import ./apparmor.nix { inherit inputs; })
     ./remapper.nix
     (import ./printing.nix { port = fleet.ports.apc.cups; })
     (import ./networking.nix {

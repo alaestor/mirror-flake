@@ -10,7 +10,11 @@ pkgs.testers.runNixOSTest {
   name = "apc-mpv-apparmor";
   nodes.machine = { pkgs, ... }: {
     imports = [
-      (import ../hosts/apc/apparmor.nix { inherit inputs; nasRoots = [ "/mnt/Vault" ]; })
+      (import ../hosts/apc/apparmor.nix { inherit inputs; })
+      ({ lib, ... }: {
+        options.nas.mountpoints = lib.mkOption { type = lib.types.listOf lib.types.str; };
+        config.nas.mountpoints = [ "/mnt/Vault" ];
+      })
     ];
     users.users.user = {
       isNormalUser = true;
@@ -28,6 +32,8 @@ pkgs.testers.runNixOSTest {
       "f /home/user/video 0644 user users - media"
       "d /mnt/Vault 0755 root root -"
       "f /mnt/Vault/fixture 0644 root root - media"
+      "d /mnt/Services 0755 root root -"
+      "f /mnt/Services/fixture 0644 root root - unshared"
     ];
   };
   testScript = ''

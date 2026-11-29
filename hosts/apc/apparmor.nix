@@ -1,5 +1,5 @@
-{ inputs, nasRoots }:
-{ lib, pkgs, ... }:
+{ inputs }:
+{ config, lib, pkgs, ... }:
 let
   mpv = inputs.self.wrappers.mpv.wrap { inherit pkgs; };
   librewolf = pkgs.librewolf;
@@ -33,7 +33,7 @@ in
         ${lib.concatMapStringsSep "\n" (root: ''
           ${root}/ r,
           ${root}/** r,
-        '') nasRoots}
+        '') (config.nas.mountpoints or [ ])}
         network unix,
         deny network inet,
         deny network inet6,

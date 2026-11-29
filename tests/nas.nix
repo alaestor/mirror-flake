@@ -21,9 +21,14 @@ let
   };
   disabled = evaluate { };
   readonly = evaluate { nas.pocket = { enable = true; readonly = true; }; };
+  relocated = evaluate { nas.vault = { enable = true; mountpoint = "/mnt/Media"; }; };
   addressUnit = "network-addresses-storage.service";
   afterNetwork = config: config.systemd.targets.network.after or [ ];
   failures = lib.concatLists [
+    (lib.optional (disabled.nas.mountpoints != [ ]
+      || scripted.nas.mountpoints != [ "/mnt/Pocket" ]
+      || relocated.nas.mountpoints != [ "/mnt/Media" ])
+      "NAS mountpoints must expose only enabled shares at their configured paths")
     (lib.optional (!(builtins.all (option: lib.elem option scripted.fileSystems."/mnt/Pocket".options)
       [ "nosuid" "nodev" ]) || lib.elem "ro" scripted.fileSystems."/mnt/Pocket".options
       || lib.elem "noexec" scripted.fileSystems."/mnt/Pocket".options)

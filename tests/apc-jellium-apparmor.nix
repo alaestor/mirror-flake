@@ -9,7 +9,7 @@ in
 pkgs.testers.runNixOSTest {
   name = "apc-jellium-apparmor";
   nodes.machine = { pkgs, ... }: {
-    imports = [ (import ../hosts/apc/apparmor.nix { inherit inputs; nasRoots = [ ]; }) ];
+    imports = [ (import ../hosts/apc/apparmor.nix { inherit inputs; }) ];
     users.users.user = {
       isNormalUser = true;
       home = "/home/user";

@@ -26,6 +26,7 @@ int main(void) {
     if (expect_open("/home/user/.ssh/fixture", O_RDONLY, 0)) return 1;
     if (expect_open("/home/user/video", O_WRONLY, 0)) return 1;
     if (expect_open("/mnt/Vault/fixture", O_WRONLY, 0)) return 1;
+    if (expect_open("/mnt/Services/fixture", O_RDONLY, 0)) return 1;
     if (expect_open("/tmp/mpv-unexpected-write", O_WRONLY | O_CREAT, 0)) return 1;
     return 0;
 }
