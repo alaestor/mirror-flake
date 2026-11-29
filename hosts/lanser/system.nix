@@ -126,12 +126,23 @@ in
       adminAllowedCIDRs = [ lan.cidr ];
       cookieSecretFile = config.age.secrets.lanser-headplane-cookie-secret.path;
     };
-    jellyfin = { enable = true; port = ports.jellyfin; };
+    jellyfin = {
+      enable = true;
+      port = ports.jellyfin;
+      libraryBuilder.source = "${config.nas.vault.mountpoint}/Media";
+    };
     matrix = { enable = true; port = ports.matrix; };
-    static-site-0x04.enable = true;
-    static-site-bokunopi.enable = true;
+    static-site-0x04 = {
+      enable = true;
+      root = "${config.nas.vault.mountpoint}/services-static/0x04";
+    };
+    static-site-bokunopi = {
+      enable = true;
+      root = "${config.nas.vault.mountpoint}/services-static/bokunopi";
+    };
     torrenting = {
       enable = true;
+      downloadPath = "${config.nas.pocket.mountpoint}/qbittorrent";
       # Carry on seeding torrents at their original paths across Pocket.
       workspacePaths = [ config.nas.pocket.mountpoint ];
       webuiPort = ports.qbittorrent-web;
@@ -166,12 +177,14 @@ in
     # Hide the NAS mount tree, then expose only each workload's data. Bind at
     # the original paths so Jellyfin's local alias symlinks continue to work.
     jellyfin = lib.mkIf config.serve.jellyfin.enable {
+      after = lib.optional config.serve.jellyfin.libraryBuilder.enable "nas-detach.service";
       serviceConfig = {
         TemporaryFileSystem = [ "/mnt:ro" ];
         BindReadOnlyPaths = [ config.serve.jellyfin.libraryBuilder.source ];
       };
     };
     qbittorrent = lib.mkIf config.serve.torrenting.enable {
+      after = [ "nas-detach.service" ];
       serviceConfig = {
         TemporaryFileSystem = [ "/mnt:ro" ];
         BindPaths = config.serve.torrenting.workspacePaths;

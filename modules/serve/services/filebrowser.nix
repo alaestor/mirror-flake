@@ -6,10 +6,9 @@
 { self, ... }:
 {
   flake.modules.nixos.serve-filebrowser =
-    { config, lib, options, ... }:
+    { config, lib, ... }:
     let
       cfg = config.serve.filebrowser;
-      hasVaultMountpoint = lib.hasAttrByPath [ "nas" "vault" "mountpoint" ] options;
     in
     {
       imports = [ self.modules.nixos.service-hardening ];
@@ -19,16 +18,7 @@
 
         root = lib.mkOption {
           type = lib.types.str;
-          default =
-            if hasVaultMountpoint then
-              "${config.nas.vault.mountpoint}/Media"
-            else
-              "/mnt/Vault/Media";
-          defaultText = lib.literalExpression ''
-            if the NAS module is present
-            then "''${config.nas.vault.mountpoint}/Media"
-            else "/mnt/Vault/Media"
-          '';
+          default = "/srv/media";
           description = "Directory served by Filebrowser.";
         };
 

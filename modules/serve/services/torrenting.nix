@@ -10,10 +10,9 @@
   nucleus.inputs.vpn-confinement.url = "git+https://git.0x04.cc/alaestor/mirror-VPN-Confinement";
 
   flake.modules.nixos.serve-torrenting =
-    { config, lib, options, pkgs, ... }:
+    { config, lib, pkgs, ... }:
     let
       cfg = config.serve.torrenting;
-      hasPocketMountpoint = lib.hasAttrByPath [ "nas" "pocket" "mountpoint" ] options;
     in
     {
       imports = [ inputs.vpn-confinement.nixosModules.default self.modules.nixos.service-hardening ];
@@ -38,16 +37,8 @@
         };
         downloadPath = lib.mkOption {
           type = lib.types.str;
-          default =
-            if hasPocketMountpoint then
-              "${config.nas.pocket.mountpoint}/qbittorrent"
-            else
-              "/mnt/Pocket/qbittorrent";
-          defaultText = lib.literalExpression ''
-            if the NAS module is present
-            then "''${config.nas.pocket.mountpoint}/qbittorrent"
-            else "/mnt/Pocket/qbittorrent"
-          '';
+          default = "${config.services.qbittorrent.profileDir}/downloads";
+          defaultText = lib.literalExpression ''"''${config.services.qbittorrent.profileDir}/downloads"'';
           description = "Default qBittorrent download path.";
         };
         workspacePaths = lib.mkOption {
@@ -141,7 +132,7 @@
 
       systemd.services.qbittorrent = {
         requires = [ "apparmor.service" ];
-        after = [ "apparmor.service" "nas-detach.service" ];
+        after = [ "apparmor.service" ];
         unitConfig.AssertSecurity = "apparmor";
         serviceConfig = {
           AppArmorProfile = "serve-qbittorrent";
@@ -155,7 +146,6 @@
           ] ++ cfg.workspacePaths;
           ReadOnlyPaths = [ "/run" ];
         };
-        # Stop before nas-detach lazily detaches network filesystems.
         vpnConfinement = {
             enable = true;
             vpnNamespace = cfg.namespace;

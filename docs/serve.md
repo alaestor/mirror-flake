@@ -53,6 +53,11 @@ Set deployed fixed listener ports from the [port plan](ports.md). Use those
 same assignments or effective daemon settings for proxy routes and firewall
 rules. A port assignment never enables a service or opens a firewall by itself.
 
+Service storage defaults must not depend on which storage modules a host
+imports. Services can default to local storage and require mounts for their
+configured paths. A host that uses a NAS sets those paths explicitly and owns
+NAS shutdown ordering and any storage-specific credentials setup.
+
 A simplified service looks like:
 
 ```nix
@@ -96,12 +101,6 @@ protocol's public server name or advertised URL, guarded by the service's enable
 option. Consume shared fleet facts when the same public address is used by
 clients. Tailnet DNS policy, concrete storage locations, network topology,
 credentials, and one-machine exceptions remain host-owned.
-
-Storage-specific workarounds belong beside the host's storage selection.
-For example, a service can default to local state and require the mount holding
-its configured data root. A host placing that state on a NAS owns additional
-NAS shutdown ordering and any SSH key-loading workaround that storage requires.
-Importing a NAS module alone must not change the service's storage placement.
 
 Name a domain module after the site or property it composes, not its TLD.
 `domain-0x04`, not `domain-0x04cc`. The TLD already lives in the module's

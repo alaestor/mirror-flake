@@ -1,5 +1,5 @@
 /**
-  Local Jellyfin media service and NAS alias-library builder without public
+  Local Jellyfin media service and alias-library builder without public
   ingress policy. Uses a dedicated service account, read-only media, and
   writable application directories. Accelerator devices must be declared
   explicitly. Hosts own NAS grants and existing-state account migrations.
@@ -50,13 +50,11 @@ in
     {
       config,
       lib,
-      options,
       pkgs,
       ...
     }:
     let
       cfg = config.serve.jellyfin;
-      hasVaultMountpoint = lib.hasAttrByPath [ "nas" "vault" "mountpoint" ] options;
     in
     {
       imports = [ self.modules.nixos.service-hardening ];
@@ -73,7 +71,7 @@ in
         port = lib.mkOption {
           type = lib.types.port;
           default = 8096;
-          description = "Local Jellyfin HTTP port configured through Jellyfin.";
+          description = "Jellyfin's local HTTP port for proxy routing; set the daemon port in Jellyfin itself.";
         };
 
         libraryBuilder = {
@@ -85,12 +83,7 @@ in
 
           source = lib.mkOption {
             type = lib.types.nonEmptyStr;
-            default = if hasVaultMountpoint then "${config.nas.vault.mountpoint}/Media" else "/mnt/Vault/Media";
-            defaultText = lib.literalExpression ''
-              if the NAS module is present
-              then "''${config.nas.vault.mountpoint}/Media"
-              else "/mnt/Vault/Media"
-            '';
+            default = "/srv/media";
             description = "Media root read by jellybuilder.";
           };
 
@@ -142,8 +135,6 @@ in
             # Keep the real /dev for explicitly allowed accelerator devices.
             DevicePolicy = lib.mkDefault "closed";
           };
-          # Stop before nas-detach lazily detaches network filesystems.
-          after = lib.optional cfg.libraryBuilder.enable "nas-detach.service";
           unitConfig.RequiresMountsFor = lib.optional cfg.libraryBuilder.enable cfg.libraryBuilder.source;
         };
       };

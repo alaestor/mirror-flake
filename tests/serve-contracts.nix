@@ -47,6 +47,38 @@ let
     }
   ];
 
+  storageDefaults = extra:
+    let
+      config = harness.evaluate ([
+        nixos.serve-filebrowser
+        nixos.serve-jellyfin
+        nixos.serve-torrenting
+        nixos.serve-static-site-0x04
+        nixos.serve-static-site-bokunopi
+        {
+          serve.jellyfin.enable = true;
+          serve.torrenting.enable = true;
+        }
+      ] ++ extra);
+    in {
+      inherit (config.serve.filebrowser) root;
+      inherit (config.serve.torrenting) downloadPath;
+      media = config.serve.jellyfin.libraryBuilder.source;
+      site = config.serve.static-site-0x04.root;
+      otherSite = config.serve.static-site-bokunopi.root;
+      detachOrdered = lib.any (unit:
+        lib.elem "nas-detach.service" config.systemd.services.${unit}.after
+      ) [ "jellyfin" "qbittorrent" ];
+    };
+  storageWithNas = storageDefaults [
+    nixos.nas
+    nixos.user-environment
+    {
+      nas.vault.mountpoint = "/mnt/fixture-vault";
+      nas.pocket.mountpoint = "/mnt/fixture-pocket";
+    }
+  ];
+
   jellyfinWithIdentity = harness.evaluate [
     nixos.serve-jellyfin
     ({ lib, ... }: {
@@ -424,6 +456,10 @@ let
           "/srv/fixture-qbittorrent" "/srv/fixture-downloads" "/srv/fixture-workspace"
         ] && lib.elem "/srv/fixture-workspace" unit.unitConfig.RequiresMountsFor;
       message = "qBittorrent must follow custom profile, download, and workspace paths";
+    }
+    {
+      assertion = storageWithNas == storageDefaults [ ] && !storageWithNas.detachOrdered;
+      message = "reusable storage defaults and ordering must not depend on NAS configuration";
     }
     {
       assertion = jellyfinWithIdentity.services.jellyfin.user == "jellyfin"
