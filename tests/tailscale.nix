@@ -49,7 +49,10 @@ let
     modules = [
       aspectFixture.modules.nixos.tailnet-client
       userEnvironmentModule
-      { tailscale.loginServer = "https://override.example.test"; }
+      {
+        tailscale.loginServer = "https://override.example.test";
+        services.tailscale.extraUpFlags = [ "--accept-dns=false" ];
+      }
     ];
   }).config;
   tailnet = aspectFixture.fleet.tailnets."0x04cc";
@@ -86,8 +89,11 @@ let
       message = "tailnet-client did not configure the daemon to enroll against the fleet server";
     }
     {
-      assertion = customConfig.services.tailscale.extraUpFlags == [ "--login-server=https://override.example.test" ];
-      message = "tailnet-client forced fleet policy over a host refinement";
+      assertion = builtins.all (flag: builtins.elem flag customConfig.services.tailscale.extraUpFlags) [
+        "--login-server=https://override.example.test"
+        "--accept-dns=false"
+      ];
+      message = "the host's login server and extra Tailscale flags did not compose";
     }
     {
       assertion = aspectConfig.tailscale.loginServer == tailnet.coordinationUrl;

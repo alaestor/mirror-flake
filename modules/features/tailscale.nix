@@ -51,9 +51,7 @@
         services.tailscale = {
           enable = true;
           openFirewall = lib.mkDefault true;
-          extraUpFlags = lib.mkDefault (
-            lib.optional (cfg.loginServer != null) "--login-server=${cfg.loginServer}"
-          );
+          extraUpFlags = lib.optional (cfg.loginServer != null) "--login-server=${cfg.loginServer}";
         };
 
         userEnvironment.sharedModules = [ homeModule ];
