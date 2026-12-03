@@ -305,7 +305,8 @@ in
         # yt
         (install "sponsorblock"                   "sponsorBlocker@ajay.app")
         (install "return-youtube-dislikes"        "{762f9885-5a13-4abd-9c77-433dcd38b8fd}")
-        (install "youtube-shorts-redirect"        "{cf485034-0bda-470d-a027-794f3214359c}") # youtube-shorts-block is more popular but heavier and more prone to breakage
+        (allow   "youtube-shorts-redirect"        "{cf485034-0bda-470d-a027-794f3214359c}")
+        (allow   "hide-youtube-shorts"            "{88ebde3a-4581-4c6b-8019-2a05a9e3e938}")
         (allow   "no-yt-premieres"                "{0cb73282-9781-4b9c-83e4-26628e1a02ca}")
         # steam
         (allow   "protondb-for-steam"             "{30280527-c46c-4e03-bb16-2e3ed94fa57c}")
