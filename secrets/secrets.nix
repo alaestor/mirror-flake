@@ -65,6 +65,7 @@ in
 
   */
 
+  # Expires: 2027-12-02
   "vpn_APC-GT-18_key.age".publicKeys =
     administrators ++ [ (sshHost "apc") ];
   #yubikey
@@ -121,6 +122,7 @@ in
     3. Rebuild host
 
   */
+  # Expires: 2027-12-02
   "vpn_P2PUSCA560.conf.age".publicKeys =
     administrators ++ [ (sshHost "lanser") ];
   "headplane_cookie-secret.age".publicKeys =
