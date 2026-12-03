@@ -72,6 +72,8 @@
             profile serve-qbittorrent {
               ${lib.getExe config.services.qbittorrent.package} rix,
               ${config.services.qbittorrent.package}/bin/.qbittorrent-nox-wrapped rix,
+              # The package puts this interpreter on PATH for search plugins.
+              ${lib.getExe pkgs.python3} rix,
               ${builtins.storeDir}/** r,
               # Qt plugins and shared libraries must be mapped executable.
               ${builtins.storeDir}/**/lib/** mr,

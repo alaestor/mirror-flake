@@ -369,9 +369,12 @@ explicit workspace paths, and temporary storage. Use the same workspace paths
 for host namespace bind mounts. On shared storage, these paths allow access
 regardless of file ownership as reported to AppArmor; filesystem permissions
 still apply. The VPN namespace remains the network boundary; AppArmor
-does not replace it. The unit refuses to start without active AppArmor or its
-loaded profile. Test a normal download, seeding, Web UI access, and VPN recovery
-after activation. Check the process label and kernel audit log. Restart an
+does not replace it. The packaged Python interpreter runs search plugins under
+the same AppArmor profile and VPN namespace. Install only trusted plugins:
+they are code and can access files and networks available to qBittorrent.
+The unit refuses to start without active AppArmor or its loaded profile.
+After activation, test a normal download, seeding, plugin search, Web UI access,
+and VPN recovery. Check the process label and kernel audit log. Restart an
 already running unconfined service to apply the profile.
 
 ### Tuwunel AppArmor policy
