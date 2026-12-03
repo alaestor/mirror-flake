@@ -118,8 +118,14 @@
     configFile."mimeapps.list".force = true;
     mimeApps = {
       enable = true;
+      associations.added = {
+        "application/xml" = "org.kde.kate.desktop";
+        "text/xml" = "org.kde.kate.desktop";
+      };
       defaultApplications = {
+        "application/xml" = "org.kde.kate.desktop";
         "text/html" = "librewolf.desktop";
+        "text/xml" = "org.kde.kate.desktop";
         "x-scheme-handler/http" = "librewolf.desktop";
         "x-scheme-handler/https" = "librewolf.desktop";
         "x-scheme-handler/about" = "librewolf.desktop";
