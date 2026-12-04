@@ -37,6 +37,7 @@
       ssh = 22;
       ssh-initrd = 2222;
       tailscale = 41641;
+      inference = 8080;
 
       # Loopback only.
       alloy-http = 12345;

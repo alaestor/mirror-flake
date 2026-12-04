@@ -81,6 +81,17 @@
     };
     url = "github:nix-community/impermanence";
   };
+  inferenix = {
+    inputs = {
+      flake-parts = {
+        follows = "flake-parts";
+      };
+      nixpkgs = {
+        follows = "nixpkgs";
+      };
+    };
+    url = "git+https://git.0x04.cc/alaestor/inferenix.git";
+  };
   microvm = {
     inputs = {
       nixpkgs = {

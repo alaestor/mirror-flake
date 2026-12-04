@@ -31,6 +31,7 @@ in
       auto-login
       crypto
       hifi-audio
+      inference
       jellium-desktop
       local-cache
       nas

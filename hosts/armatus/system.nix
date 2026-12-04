@@ -1,9 +1,31 @@
 { inputs, ports }:
-{ config, ... }:
+{ config, pkgs, ... }:
 let
   username = config.hostIdentity.primaryUser;
 in
 {
+  inference.qwen38 = {
+    enable = true;
+    backend = "cuda";
+    gpuArch = "61";
+    cudaPackages = pkgs.cudaPackages_12_8;
+    experimentalSm60 = true;
+    host = "0.0.0.0";
+    port = ports.inference;
+    openFirewallInterface = "tailscale0";
+    modelPath = "/home/${username}/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+    preparedDir = "/home/${username}/.local/share/unbiased-strata/swift-1.5-qwen38-iq3s";
+    mmprojPath = "/home/${username}/Downloads/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf";
+    ctx = 180224;
+    ramCapGib = 46;
+    memoryMax = "54G";
+    vramReserveMib = 2048;
+    pleIo = "direct";
+    environment = {
+      STRATA_DENSE_F32 = "1";
+    };
+  };
+
   ssh-host = {
     port = ports.ssh;
     allowUsers = [ username ];

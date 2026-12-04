@@ -175,6 +175,29 @@
         "type": "github"
       }
     },
+    "inferenix": {
+      "inputs": {
+        "flake-parts": [
+          "flake-parts"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796410721,
+        "narHash": "sha256-FQpIczbjUj8J9e431SX1QD0/XAy5r6KmlsIRsrvkjtw=",
+        "ref": "refs/heads/main",
+        "rev": "9f5550f0e17adf18fa451761c2d3b2ad3af494da",
+        "revCount": 9,
+        "type": "git",
+        "url": "https://git.0x04.cc/alaestor/inferenix.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.0x04.cc/alaestor/inferenix.git"
+      }
+    },
     "microvm": {
       "inputs": {
         "nixpkgs": [
@@ -410,6 +433,7 @@
         "disko": "disko",
         "flake-parts": "flake-parts",
         "impermanence": "impermanence",
+        "inferenix": "inferenix",
         "microvm": "microvm",
         "mpv-copyPasteTime": "mpv-copyPasteTime",
         "nix-on-droid": "nix-on-droid",
