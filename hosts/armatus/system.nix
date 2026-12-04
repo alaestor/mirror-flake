@@ -4,25 +4,52 @@ let
   username = config.hostIdentity.primaryUser;
 in
 {
-  inference.qwen38 = {
-    enable = true;
-    backend = "cuda";
-    gpuArch = "61";
-    cudaPackages = pkgs.cudaPackages_12_8;
-    experimentalSm60 = true;
-    host = "0.0.0.0";
-    port = ports.inference;
-    openFirewallInterface = "tailscale0";
-    modelPath = "/home/${username}/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
-    preparedDir = "/home/${username}/.local/share/unbiased-strata/swift-1.5-qwen38-iq3s";
-    mmprojPath = "/home/${username}/Downloads/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf";
-    ctx = 180224;
-    ramCapGib = 46;
-    memoryMax = "54G";
-    vramReserveMib = 2048;
-    pleIo = "direct";
-    environment = {
-      STRATA_DENSE_F32 = "1";
+  inference = {
+    defaultModel = "qwen4";
+
+    qwen4 = {
+      enable = true;
+      backend = "cuda";
+      gpuArch = "61";
+      cudaPackages = pkgs.cudaPackages_12_8;
+      experimentalSm60 = true;
+      host = "0.0.0.0";
+      port = ports.inference;
+      openFirewallInterface = "tailscale0";
+      modelPath = "/home/${username}/Downloads/qwen4/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf";
+      preparedDir = "/home/${username}/.local/share/inferenix/qwen4-ud-q6kxl";
+      mmprojPath = "/home/${username}/Downloads/qwen4/mmproj-BF16.gguf";
+      visionThreads = 4;
+      ctx = 180224;
+      kv = "int8";
+      prefill = 2048;
+      vramReserveMib = 1024;
+      pleIo = "direct";
+      spec = 4;
+      useMtp = false;
+      memoryMax = "48G";
+    };
+
+    qwen38 = {
+      enable = true;
+      backend = "cuda";
+      gpuArch = "61";
+      cudaPackages = pkgs.cudaPackages_12_8;
+      experimentalSm60 = true;
+      host = "0.0.0.0";
+      port = ports.inference;
+      openFirewallInterface = "tailscale0";
+      modelPath = "/home/${username}/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+      preparedDir = "/home/${username}/.local/share/unbiased-strata/swift-1.5-qwen38-iq3s";
+      mmprojPath = "/home/${username}/Downloads/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf";
+      ctx = 180224;
+      ramCapGib = 46;
+      memoryMax = "54G";
+      vramReserveMib = 2048;
+      pleIo = "direct";
+      environment = {
+        STRATA_DENSE_F32 = "1";
+      };
     };
   };
 
@@ -49,7 +76,7 @@ in
     # INTENTIONAL/TEMPORARY: disabled while this host is still being set up;
     # confirmed with the owner, not an oversight. Re-enable (`true`) once
     # armatus's install is finished.
-    enable = false; #true;
+    enable = false; # true;
     persist.users.${username}.directories = [ ".ssh" ];
   };
 
