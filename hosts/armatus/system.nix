@@ -16,6 +16,7 @@ in
       host = "0.0.0.0";
       port = ports.inference;
       openFirewallInterface = "tailscale0";
+      allowedHosts = [ "armatus.tailnet.0x04.cc" ];
       modelPath = "/home/${username}/Downloads/qwen4/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf";
       preparedDir = "/home/${username}/.local/share/inferenix/qwen4-ud-q6kxl";
       mmprojPath = "/home/${username}/Downloads/qwen4/mmproj-BF16.gguf";

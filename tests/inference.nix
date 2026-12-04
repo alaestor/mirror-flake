@@ -46,6 +46,10 @@ let
             host = "0.0.0.0";
             port = 8080;
             openFirewallInterface = "tailscale0";
+            allowedHosts = [
+              "armatus.tailnet.0x04.cc"
+              "inference.local"
+            ];
             modelPath = "/models/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf";
             preparedDir = "/packs/qwen4";
             mmprojPath = "/models/mmproj-BF16.gguf";
@@ -180,6 +184,7 @@ pkgs.runCommand "inference-test"
     grep -Fx 'INFERENIX_KV_QWEN4=int8' ${q4EnvFile}
     grep -Fx 'INFERENIX_MMPROJ_QWEN4=/models/mmproj-BF16.gguf' ${q4EnvFile}
     grep -Fx 'INFERENIX_USE_MTP_QWEN4=0' ${q4EnvFile}
+    grep -Fx 'INFERENIX_ALLOWED_HOSTS_QWEN4=armatus.tailnet.0x04.cc,inference.local' ${q4EnvFile}
 
     # Default model is qwen4 when both are enabled; single-model host falls back to qwen38
     [[ "$(${inferenceBin}/bin/inference env)" == "${q4EnvFile}" ]]

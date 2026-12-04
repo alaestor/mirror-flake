@@ -471,6 +471,12 @@
               default = null;
               description = "Optional model ID advertised by `/v1/models` and `/health` (`INFERENIX_MODEL_NAME_QWEN4`).";
             };
+
+            allowedHosts = lib.mkOption {
+              type = lib.types.listOf lib.types.nonEmptyStr;
+              default = [ ];
+              description = "Additional HTTP `Host` header names accepted by Strata's DNS-rebinding check (`INFERENIX_ALLOWED_HOSTS_QWEN4`), such as a tailnet FQDN.";
+            };
           };
       };
 
@@ -581,6 +587,9 @@
           }
           // lib.optionalAttrs (q4.modelName != null) {
             INFERENIX_MODEL_NAME_QWEN4 = q4.modelName;
+          }
+          // lib.optionalAttrs (q4.allowedHosts != [ ]) {
+            INFERENIX_ALLOWED_HOSTS_QWEN4 = lib.concatStringsSep "," q4.allowedHosts;
           }
           // q4.extraSettings;
         };
