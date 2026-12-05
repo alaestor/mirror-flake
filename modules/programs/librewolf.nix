@@ -197,6 +197,8 @@ in
       };
 
       SSLVersionMin = "tls1.2";                     # LibreWolf default; do not allow older TLS.
+      PostQuantumKeyAgreementEnabled = true;        # Prefer X25519MLKEM768 hybrid key exchange (TLS, HTTP/3, WebRTC).
+      CNSA2KeyAgreementEnabled = true;              # LibreWolf default; enable ML-KEM-1024 key agreement.
       # Leave certificate revocation to LibreWolf's CRLite and OCSP defaults.
       # Keep TLS 1.3 and TLS 1.2 ECDHE with AEAD. Disable CBC and static RSA.
       DisabledCiphers = {

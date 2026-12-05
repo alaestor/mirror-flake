@@ -59,6 +59,16 @@ def serving(source):
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         servers = config["apps"]["http"]["servers"]
+        for srv_name, entry in servers.items():
+            sni_policies = [
+                policy for policy in entry.get("tls_connection_policies", [])
+                if "match" in policy and "sni" in policy["match"]
+            ]
+            assert sni_policies, f"Expected SNI TLS policies on {srv_name}"
+            for policy in sni_policies:
+                assert policy.get("curves") == ["x25519mlkem768", "x25519", "secp384r1"], (
+                    srv_name, policy
+                )
         # The primary HTTPS listener has every domain; the separate federation
         # listener repeats only Matrix. Adapt both, run the full route set.
         server = max(servers.values(), key=lambda entry: len(entry.get("routes", [])))

@@ -4,6 +4,8 @@
   The filesystem is read-only outside Caddy's state, logs, private runtime
   directory, and temporary storage. Hosts own additional storage boundaries.
   NixOS reloads use a private administrative Unix socket, not a TCP listener.
+  HTTPS virtual hosts default to X25519MLKEM768, X25519, and P-384 key
+  exchange, excluding P-256.
 */
 { self, ... }:
 {
@@ -41,6 +43,45 @@
           default = [ ];
           description = "Host-selected content roots readable by Caddy's AppArmor profile.";
         };
+        tlsCurves = lib.mkOption {
+          type = lib.types.listOf (lib.types.enum [
+            "x25519mlkem768"
+            "x25519"
+            "secp256r1"
+            "secp384r1"
+            "secp521r1"
+          ]);
+          default = [
+            "x25519mlkem768"
+            "x25519"
+            "secp384r1"
+          ];
+          description = "Ordered TLS key-exchange curves applied to HTTPS Caddy virtual hosts.";
+        };
+      };
+
+      options.services.caddy.virtualHosts = lib.mkOption {
+        type = lib.types.attrsOf (lib.types.submodule ({ config, ... }:
+          let
+            addresses =
+              (map lib.trim (lib.splitString "," config.hostName))
+              ++ config.serverAliases;
+            isPlainHttpAddress = addr:
+              lib.hasPrefix "http://" addr
+              || lib.hasPrefix ":" addr
+              || lib.hasSuffix ":${toString ports.caddy-http}" addr;
+            isPlainHttp = addresses != [ ] && lib.all isPlainHttpAddress addresses;
+          in
+          {
+            config = lib.mkIf (cfg.enable && cfg.tlsCurves != [ ] && !isPlainHttp) {
+              extraConfig = lib.mkBefore ''
+                tls {
+                  curves ${lib.concatStringsSep " " cfg.tlsCurves}
+                }
+              '';
+            };
+          }
+        ));
       };
 
       config = lib.mkIf cfg.enable {

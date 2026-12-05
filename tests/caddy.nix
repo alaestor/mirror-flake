@@ -162,6 +162,17 @@ pkgs.testers.runNixOSTest {
         machine.succeed(f"test \"$(cat /proc/{pid}/attr/current)\" = 'serve-caddy (enforce)'")
         machine.succeed(f"test $(grep -Ec '^Cap(Amb|Bnd):[[:space:]]+0000000000000400$' /proc/{pid}/status) = 2")
 
+    with subtest("TLS prefers X25519MLKEM768 and rejects P-256 key exchange"):
+        handshake = "openssl s_client -connect 127.0.0.1:443 -servername fixture.test -CAfile /tmp/pebble-root.pem -verify_return_error -brief"
+        # Prefer the hybrid even when classical curves are listed first by the client.
+        negotiated = machine.succeed(f"echo | {handshake} -groups secp256r1:x25519:X25519MLKEM768 2>&1")
+        assert "X25519MLKEM768" in negotiated, negotiated
+        x25519 = machine.succeed(f"echo | {handshake} -groups x25519 2>&1")
+        assert "X25519" in x25519, x25519
+        p384 = machine.succeed(f"echo | {handshake} -groups secp384r1 2>&1")
+        assert "secp384r1" in p384, p384
+        machine.fail(f"echo | {handshake} -groups secp256r1 2>&1")
+
     with subtest("sandbox permits state and logs, denies unrelated writes and NAS reads"):
         machine.succeed("touch /tmp/host-private; systemctl start caddy-probe")
         machine.succeed("test -e /var/lib/caddy/probe-state; test -e /var/log/caddy/probe-log; test ! -e /tmp/caddy-private")

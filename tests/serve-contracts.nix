@@ -151,6 +151,19 @@ let
     }
   ];
 
+  caddyTlsCurves = enabled: harness.evaluate [
+    nixos.serve-caddy
+    {
+      serve.caddy.enable = enabled;
+      services.caddy.virtualHosts = {
+        "https.example".extraConfig = "respond ok";
+        "http://plain.example".extraConfig = "respond ok";
+      };
+    }
+  ];
+  caddyTlsCurvesEnabled = caddyTlsCurves true;
+  caddyTlsCurvesDisabled = caddyTlsCurves false;
+
   # A service whose data root can sit on a network share must order itself
   # against that mount, or shutdown tries to unmount the share out from under
   # a service still holding files open on it.
@@ -185,6 +198,11 @@ let
           && AmbientCapabilities == [ "" "CAP_NET_BIND_SERVICE" ]
           && CapabilityBoundingSet == [ "CAP_NET_BIND_SERVICE" ];
         message = "Caddy must restrict filesystem writes and retain only low-port binding capability";
+      }) (config: {
+        assertion =
+          config.serve.caddy.tlsCurves == [ "x25519mlkem768" "x25519" "secp384r1" ]
+          && !(builtins.elem "secp256r1" config.serve.caddy.tlsCurves);
+        message = "Caddy must prefer X25519MLKEM768 and exclude P-256 from its default TLS curves";
       }) ];
     }
     {
@@ -579,6 +597,16 @@ let
     {
       assertion = remotehostEnabled.networking.firewall.allowedTCPPorts == [ 80 443 44344 ];
       message = "domain-remotehost ingress differs from ports 80, 443, and 44344";
+    }
+    {
+      assertion =
+        lib.hasInfix "curves x25519mlkem768 x25519 secp384r1"
+          caddyTlsCurvesEnabled.services.caddy.virtualHosts."https.example".extraConfig
+        && !(lib.hasInfix "curves"
+          caddyTlsCurvesEnabled.services.caddy.virtualHosts."http://plain.example".extraConfig)
+        && !(lib.hasInfix "curves"
+          caddyTlsCurvesDisabled.services.caddy.virtualHosts."https.example".extraConfig);
+      message = "serve-caddy must inject TLS curves only on HTTPS vhosts when enabled";
     }
   ];
 
