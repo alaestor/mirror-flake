@@ -5,7 +5,7 @@
   directory, and temporary storage. Hosts own additional storage boundaries.
   NixOS reloads use a private administrative Unix socket, not a TCP listener.
   HTTPS virtual hosts default to X25519MLKEM768, X25519, and P-384 key
-  exchange, excluding P-256.
+  exchange, excluding P-256, with P-384 ACME certificate keys.
 */
 { self, ... }:
 {
@@ -164,7 +164,7 @@
               title "Cerberus Challenge"
               mail "${cfg.contact}"
             }
-            key_type rsa4096
+            key_type p384
           '';
         };
 

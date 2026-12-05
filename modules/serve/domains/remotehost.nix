@@ -53,9 +53,6 @@
       // lib.optionalAttrs jellyfinEnabled {
         "jellyfin.${domain.primary}, jellyfin.${domain.primary}:${jellyfinAltPort}, ${domain.secondary}, ${domain.secondary}:${jellyfinAltPort}" = {
           extraConfig = ''
-            tls {
-              key_type rsa4096
-            }
             reverse_proxy localhost:${toString jellyfin.port}
           '';
         };

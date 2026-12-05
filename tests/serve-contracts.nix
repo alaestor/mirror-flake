@@ -201,8 +201,9 @@ let
       }) (config: {
         assertion =
           config.serve.caddy.tlsCurves == [ "x25519mlkem768" "x25519" "secp384r1" ]
-          && !(builtins.elem "secp256r1" config.serve.caddy.tlsCurves);
-        message = "Caddy must prefer X25519MLKEM768 and exclude P-256 from its default TLS curves";
+          && !(builtins.elem "secp256r1" config.serve.caddy.tlsCurves)
+          && lib.hasInfix "key_type p384" config.services.caddy.globalConfig;
+        message = "Caddy must prefer X25519MLKEM768, exclude P-256 curves, and use P-384 ACME keys";
       }) ];
     }
     {

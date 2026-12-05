@@ -172,6 +172,8 @@ pkgs.testers.runNixOSTest {
         p384 = machine.succeed(f"echo | {handshake} -groups secp384r1 2>&1")
         assert "secp384r1" in p384, p384
         machine.fail(f"echo | {handshake} -groups secp256r1 2>&1")
+        cert = machine.succeed("echo | openssl s_client -connect 127.0.0.1:443 -servername fixture.test 2>/dev/null | openssl x509 -noout -text")
+        assert "ASN1 OID: secp384r1" in cert, cert
 
     with subtest("sandbox permits state and logs, denies unrelated writes and NAS reads"):
         machine.succeed("touch /tmp/host-private; systemctl start caddy-probe")
