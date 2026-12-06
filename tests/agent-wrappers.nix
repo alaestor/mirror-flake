@@ -11,9 +11,10 @@ let
         exit 0
       fi
       printf '%s\n' "$@" > "$AGENT_TEST_ARGS"
-      printf 'base_url=%s\ncontext_limit=%s\ntool_search=%s\nguard=%s\n' \
+      printf 'base_url=%s\ncontext_limit=%s\ntool_search=%s\nguard=%s\nagy_auto_compact=%s\n' \
         "''${ANTHROPIC_BASE_URL:-}" "''${CC_CONTEXT_LIMIT:-}" \
-        "''${ENABLE_TOOL_SEARCH:-}" "''${AGENT_CONTEXT_GUARD:-}" > "$AGENT_TEST_URL"
+        "''${ENABLE_TOOL_SEARCH:-}" "''${AGENT_CONTEXT_GUARD:-}" \
+        "''${AGY_CLI_AUTO_COMPACT_OVERRIDE:-}" > "$AGENT_TEST_URL"
       if [[ ${pkgs.lib.escapeShellArg name} == codex ]]; then
         printf '%s\n' "''${AGENT_DIRECTIVES_BIN:-}" > "$AGENT_TEST_DIRECTIVES"
       fi
@@ -159,6 +160,9 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   ag_home="$PWD/ag-guest"
   mkdir "$ag_home"
   HOME="$ag_home" AGENT_VM_GUEST=1 ${wrapper "ag-native"}/bin/ag-native hi -- 'literal prompt'
+  # Only the presence of the auto-compact override is asserted, not its
+  # value: the wrapper may make the threshold user-specifiable.
+  grep -Eq '^agy_auto_compact=.+$' "$AGENT_TEST_URL"
   python3 - "$AGENT_TEST_ARGS" "$ag_home" <<'PY'
   import json, pathlib, sys
   args = pathlib.Path(sys.argv[1]).read_text().splitlines()

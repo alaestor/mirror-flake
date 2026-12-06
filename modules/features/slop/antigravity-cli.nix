@@ -94,6 +94,9 @@
         nativeText = ''
           export BASH_ENV=${agents.findGuardBashEnv pkgs}
           export AGENT_DIRECTIVES_ANTIGRAVITY=1
+          # Lower agy's auto-compaction threshold; the vendor variable takes a
+          # token count, K/M shorthand, or a percentage of the context window.
+          export AGY_CLI_AUTO_COMPACT_OVERRIDE=250K
           ${agents.gitEnvironmentText config}
 
           if [[ "''${AGENT_VM_GUEST:-}" == 1 ]]; then
