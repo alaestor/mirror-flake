@@ -6,9 +6,99 @@
   # told about — the page renders and then nothing works. The bind address
   # is decided by `agent-vm.forwardPorts`, so this list has to name the same
   # port the firewall admits on `tailscale0`.
-  deepseek-harness.trustedHosts = [
-    "apc.${tailnet.dnsSuffix}:${toString inputs.self.lib.agents.webPorts.deepseek}"
-  ];
+  deepseek-harness = {
+    trustedHosts = [
+      "apc.${tailnet.dnsSuffix}:${toString inputs.self.lib.agents.webPorts.deepseek}"
+    ];
+
+    profiles.web.patch = [
+      {
+        id = "llm-pi-ai";
+        name = "@deepseek-ai/dsh-llm-pi-ai";
+        config.providers = {
+          local-strata = {
+            displayName = "Strata (local)";
+            api = "openai-completions";
+            baseURL = "http://127.0.0.1:${toString inputs.self.fleet.ports.armatus.inference}/v1";
+            apiKeyEnv = "LOCAL_STRATA_API_KEY";
+            models = [
+              {
+                id = "/home/user/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+                name = "Local: Q3.8-FN Swift IQ3S";
+                contextWindow = 163840;
+                input = [
+                  "text"
+                  "image"
+                ];
+              }
+              {
+                id = "inkling-2-mini";
+                name = "Local: inkling2mini";
+                contextWindow = 182272;
+                maxTokens = 32768;
+                input = [
+                  "text"
+                  "image"
+                ];
+                reasoningEfforts = {
+                  off = null;
+                  low = "0.1";
+                  medium = "0.2";
+                  high = "0.35";
+                  xhigh = "0.5";
+                  max = "0.7";
+                };
+              }
+            ];
+          };
+          strata-armatus = {
+            displayName = "Strata (armatus)";
+            api = "openai-completions";
+            baseURL = "http://armatus.${tailnet.dnsSuffix}:${toString inputs.self.fleet.ports.armatus.inference}/v1";
+            apiKeyEnv = "STRATA_ARMATUS_API_KEY";
+            models = [
+              {
+                id = "/home/user/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf";
+                name = "Armatus: Q3.8-FN Q3XXS";
+                contextWindow = 32768;
+                maxTokens = 8192;
+                input = [
+                  "text"
+                  "image"
+                ];
+              }
+              {
+                id = "qwen4-35b-a3b";
+                name = "Armatus: Q4-35BA3B Q6KXL";
+                contextWindow = 180224;
+                maxTokens = 16384;
+                input = [
+                  "text"
+                  "image"
+                ];
+                reasoningEfforts = {
+                  off = null;
+                  low = "low";
+                  medium = "medium";
+                  high = "high";
+                  xhigh = "xhigh";
+                };
+              }
+            ];
+          };
+        };
+      }
+      {
+        id = "agent-default-model";
+        name = "@deepseek-ai/dsh-agent-default-model";
+        config = {
+          provider = "strata-armatus";
+          model = "qwen4-35b-a3b";
+          reasoningEffort = "medium";
+        };
+      }
+    ];
+  };
 
   ssh-client.identityFiles = [
     "~/.ssh/ssh_sk"

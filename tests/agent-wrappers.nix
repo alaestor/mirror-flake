@@ -22,12 +22,6 @@ let
     // {
       version = "2.1.280";
     };
-  deepseek = (import ../modules/features/slop/deepseek-harness.nix {
-    inherit (inputs) self;
-    inputs = inputs // {
-      deepseek-harness.packages.${pkgs.stdenv.hostPlatform.system}.dsh = mockClient "dsh";
-    };
-  }).flake.modules.homeManager.deepseek-harness;
   deepseekPort = toString agents.webPorts.deepseek;
   configuration = inputs.unstable-home-manager.lib.homeManagerConfiguration {
     pkgs = pkgs.extend (_: _: { antigravity-cli = mockClient "agy"; });
@@ -35,7 +29,7 @@ let
       inputs.self.modules.homeManager.claude-code
       inputs.self.modules.homeManager.codex
       inputs.self.modules.homeManager.antigravity-cli
-      deepseek
+      inputs.self.modules.homeManager.deepseek-harness
       {
         home = {
           username = "agent-fixture";
@@ -44,7 +38,10 @@ let
         };
         programs.claude-code.package = mockClient "claude";
         programs.codex.package = mockClient "codex";
-        deepseek-harness.trustedHosts = [ "fixture.example:${deepseekPort}" ];
+        deepseek-harness = {
+          package = mockClient "dsh";
+          trustedHosts = [ "fixture.example:${deepseekPort}" ];
+        };
       }
     ];
   };
@@ -84,6 +81,11 @@ assert cfg.programs.codex.skills == agents.skills;
 assert cfg.programs.claude-code.skills == agents.skills;
 assert builtins.all (path: builtins.pathExists "${path}/SKILL.md") (
   builtins.attrValues agents.skills
+);
+assert builtins.hasAttr "lean-preset" cfg.deepseek-harness.vendoredBundles;
+assert builtins.hasAttr "user-code-blocks" cfg.deepseek-harness.vendoredBundles;
+assert builtins.all (bundle: bundle.passthru.dshBundle or false) (
+  builtins.attrValues cfg.deepseek-harness.vendoredBundles
 );
 assert pkgs.lib.count (path: path == "/home/fixture/.agents/memory") (
   agents.stateDirsFor "/home/fixture" [ "claude" "codex" ]
@@ -180,10 +182,10 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   diff -u <(printf '%s\n' --settings custom.json 'another prompt') "$AGENT_TEST_ARGS"
 
   ${wrapper "ds-native"}/bin/ds-native --port 4321
-  diff -u <(printf '%s\n' --profile web --port ${deepseekPort} --host 127.0.0.1 \
+  diff -u <(printf '%s\n' --profile nix-web --port ${deepseekPort} --host 127.0.0.1 \
     --trusted-host fixture.example:${deepseekPort} --port 4321) "$AGENT_TEST_ARGS"
   AGENT_VM_GUEST=1 ${wrapper "ds-native"}/bin/ds-native
-  diff -u <(printf '%s\n' --profile web --port ${deepseekPort} --host 127.0.0.1 \
+  diff -u <(printf '%s\n' --profile nix-web --port ${deepseekPort} --host 127.0.0.1 \
     --no-open --trusted-host fixture.example:${deepseekPort}) "$AGENT_TEST_ARGS"
 
   ${wrapper "cc-native"}/bin/cc-native sonnet 1m search plan -- 'literal prompt'

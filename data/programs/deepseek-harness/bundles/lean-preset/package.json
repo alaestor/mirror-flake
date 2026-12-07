@@ -1,0 +1,21 @@
+{
+  "name": "@local/dsh-preset-lean",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Agent preset: shell, files, jobs, scheduling, planning, and compaction; no goals, web, subagents, PTC workflows, or skills.",
+  "exports": {
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Lean agent preset",
+    "description": "Adds the \"Lean\" agent preset: shell, file, job, schedule, plan-mode, todo, and compaction plugins, with no goal, web, subagent, PTC workflow, or skill plugins."
+  }
+}

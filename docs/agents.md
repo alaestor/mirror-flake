@@ -262,6 +262,63 @@ false` to restore the upstream package and percentage display. Package
 overrides take precedence over this default. When upgrading Codex, validate
 patch application and the affected TUI behavior before activating it.
 
+## DeepSeek Harness
+
+The `deepseek-harness` Home Manager feature composes declarative profiles through
+the upstream `dsh` package's profile seeder and wraps the resulting runtime as
+`ds` (in the agent VM, forwarding the web UI port) and `ds-native` (on the host).
+`~/.dsh` is shared state so sessions, credentials, and materialized profiles stay
+visible on both sides.
+
+Each entry in `deepseek-harness.profiles.<name>` materializes at
+`$DSH_HOME/profiles/nix-<name>` on Home Manager activation and before `dsh`
+starts. `ds` passes `--profile <defaultProfile>` (defaulting to `nix-web` when
+a `web` profile is declared), while caller arguments come last so an explicit
+`--profile` overrides it. Unmanaged profile directories such as `web` are never
+taken over.
+
+In `managed` mode (the default), Nix keeps `package.json`,
+`pnpm-workspace.yaml`, and `cordis.patch.yml` synchronized with the flake; UI
+edits to those files revert on the next activation or launch. Put portable
+settings in the feature's `profiles.web.patch` and host-specific providers or
+default models in the host-user fragment—`patch` lists merge across modules.
+Use `mode = "mutable"` only when a profile should be seeded once and edited
+imperatively afterward.
+
+### Migrating an imperatively prototyped plugin
+
+Prototype plugins in an unmanaged profile (`ds -- --profile web` or
+`ds-native --profile web`) so runtime edits do not collide with `managed` sync.
+Once a plugin is worth keeping:
+
+1. **Home-made, dependency-free bundle.**
+   - Ensure `package.json` declares `name`, `version`, and `dsh.bundle.patch`
+     (relative `./...` path(s) to its Cordis patch file) with no hardcoded home
+     paths or secrets.
+   - Copy the bundle directory into
+     `data/programs/deepseek-harness/bundles/<dir>/` and stage it in Git so flake
+     evaluation can see it. The feature discovers directories there
+     automatically and packages them as store-backed `dsh` bundles.
+   - Add `localBundles.<dir>` (or `config.deepseek-harness.vendoredBundles.<dir>`
+     from another module) to `deepseek-harness.profiles.<name>.bundles` in the
+     desired Cordis load order.
+2. **External npm or Git bundle.**
+   - Add its pnpm spec string (`"<pkg>@^1.0.0"` or
+     `"<pkg>@github:owner/repo#<rev>"`) to
+     `deepseek-harness.profiles.<name>.bundles`. Home Manager updates the
+     profile manifest; the `dsh` launcher installs external bundles on the next
+     start whenever the declared set changes.
+   - If an external bundle has a build step and needs fully offline store-backed
+     packaging, build it with the upstream input's `mkDshBundle` helper and pass
+     the resulting derivation instead of a spec string.
+3. **Settings and activation.**
+   - Copy any durable plugin settings from the prototype profile's
+     `cordis.patch.yml` into `profiles.<name>.patch` (keeping credentials in
+     `$DSH_HOME/.credentials.yaml` or environment variables, never in the flake).
+   - Validate the composed `dsh` build (its `installCheckPhase` boots each
+     managed profile offline to verify all Nix-built bundles load) and activate
+     Home Manager.
+
 ## The context guard
 
 Normal vendor compaction is the default. The `guard` selector opts a session

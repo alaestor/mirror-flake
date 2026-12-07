@@ -1,0 +1,7 @@
+# Fenced code blocks in user messages: collapse by default.
+# Inserted as a new declaration; the profile keeps its shipped plugins.
+
+- insert:
+    - id: dsh-user-code-blocks
+      name: 'dsh-user-code-blocks'
+      config: {}
