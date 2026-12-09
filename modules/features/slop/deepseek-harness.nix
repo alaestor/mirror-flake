@@ -347,7 +347,7 @@
             localBundles.user-code-blocks
             "dsh-archived-chat-cleanup@^1.0.0"
             "dsh-continue-button@^1.0.0"
-            "dsh-edit-turn@^0.6.6"
+            localBundles.edit-suite
           ];
 
           patch = [

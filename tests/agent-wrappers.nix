@@ -84,6 +84,7 @@ assert builtins.all (path: builtins.pathExists "${path}/SKILL.md") (
 );
 assert builtins.hasAttr "lean-preset" cfg.deepseek-harness.vendoredBundles;
 assert builtins.hasAttr "user-code-blocks" cfg.deepseek-harness.vendoredBundles;
+assert builtins.hasAttr "edit-suite" cfg.deepseek-harness.vendoredBundles;
 assert builtins.all (bundle: bundle.passthru.dshBundle or false) (
   builtins.attrValues cfg.deepseek-harness.vendoredBundles
 );

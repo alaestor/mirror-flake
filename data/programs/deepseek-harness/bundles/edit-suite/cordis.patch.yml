@@ -1,0 +1,16 @@
+# dsh-edit-suite bundle patch: inserts the plugin row into the profile roster.
+#
+# The node half serves the loopback-only /dsh-edit-suite/* routes: the
+# message-editing service (replay splice) and the system-prompt suite (named
+# prompts, per-session overrides, the assembled-prompt view, settings). The
+# browser half (exports "./client") mounts the edit actions, the in-place
+# editor and the suite card on the bundle's own page.
+#
+# The entry name is the BARE package name on purpose: the client-module
+# scanner treats it as a package specifier and resolves `<name>/package.json`,
+# so a subpath entry would be cached as "not a client package" and the browser
+# half would silently never load. (Carried over from dsh-edit-turn 0.6.6.)
+- insert:
+    - id: dsh-edit-suite
+      name: 'dsh-edit-suite'
+      config: {}

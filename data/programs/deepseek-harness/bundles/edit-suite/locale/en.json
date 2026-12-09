@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Edit suite",
+    "description": "Edits messages and replies in place, and edits the system prompt: named global prompts with a selectable default, per-session section overrides, and a session-only extra block, all on one plugin page.",
+    "detail": "docs/DETAIL.md"
+  }
+}

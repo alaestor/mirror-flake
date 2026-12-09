@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" role="img" aria-label="Edit suite">
+  <g fill="none" stroke="#3f8cff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 8.5h15"/>
+    <path d="M7 15h7"/>
+    <path d="M17.7 24.6l8.5-8.5 2.9 2.9-8.5 8.5-3.7.8z"/>
+    <path d="M27.4 14.9l2.9 2.9"/>
+    <path d="M17.1 28.3h13"/>
+  </g>
+</svg>

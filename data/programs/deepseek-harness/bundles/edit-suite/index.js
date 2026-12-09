@@ -1,0 +1,3337 @@
+// dsh-edit-suite - host half.
+//
+// Adapted from dsh-edit-turn 0.6.6 (MIT, (c) DDDMUC), with the in-place patch
+// projection, the replay-mode compatibility switches, and the schemastery
+// Config surface removed: this build depends on nothing outside Node's own
+// modules and the services DSH mounts (`sessions`, `webServer`,
+// `systemPrompt`, `sessionController`, attachment stores), reached by name.
+// Reply edits therefore always take the replay splice - the only path this
+// host exposes, since @deepseek-ai/dsh-session does not export
+// `appendPluginRecord` - which is also the path dsh-edit-turn runs here.
+//
+// On top of the message-editing service it adds the system-prompt suite:
+//
+//   - named global prompts with a selectable default, injected into every
+//     session's assembly through the `system-prompt/assemble` waterfall;
+//   - per-session section overrides plus an extra block, edited and displayed
+//     through the same waterfall;
+//   - loopback-only JSON routes for the store, the assembled view, and the
+//     settings defaults.
+//
+// Message-edit routes (all loopback-only, `auth: 'anonymous'` plus the
+// socket/Host/Origin guard below):
+//
+//   GET  /dsh-edit-suite/state?sessionId=<id>
+//   GET  /dsh-edit-suite/reply?sessionId=<id>&messageId=<id>
+//   GET  /dsh-edit-suite/attachment?sessionId=<id>&seq=<n>&index=<n>
+//   POST /dsh-edit-suite/apply   { sessionId, seq|messageId|turn, text, parts? }
+//   GET  /dsh-edit-suite/debug
+//
+// Prompt-suite routes:
+//
+//   GET  /dsh-edit-suite/prompts            store overview
+//   POST /dsh-edit-suite/prompts            { action, ... } mutations:
+//                                           savePrompt, duplicatePrompt,
+//                                           deletePrompt, setDefault,
+//                                           setSessionPreset (409 once the
+//                                           chat has started: a preset binds at
+//                                           the first assembly), setSessionSection,
+//                                           clearSessionSection, setSessionExtra,
+//                                           clearSession
+//   GET  /dsh-edit-suite/prompt?sessionId=  assembled view for display/edit:
+//                                           sections + rawSections, rendered,
+//                                           vanilla, presets (the built-in
+//                                           `Default` first), bound, binding,
+//                                           boundName, sessionPreset, globalPreset,
+//                                           effectivePreset (the bound name once
+//                                           a chat has started)
+//   GET  /dsh-edit-suite/sessions           picker list
+//   GET  /dsh-edit-suite/settings           defaults
+//   POST /dsh-edit-suite/settings           { markerText?, confirm?, editorStyle? }
+//
+// An edit is two official operations, in order:
+//
+//   1. ROLLBACK - append ONE surface event whose `surfaceOp` is
+//      `{ op: 'replace', startSeq, endSeq }` over the inclusive surface window
+//      "the addressed user message .. the last surface node". The official fold
+//      swaps that whole window for the replacing event, so every event recorded
+//      after the edit point leaves the derived model context while the
+//      append-only log keeps every original byte ("Committed events are never
+//      rewritten"). The window always ends at the last surface node, so an
+//      assistant message (which carries its own tool_use blocks) and the
+//      tool/result it produced are always shadowed together: no call/result
+//      pair can be left dangling.
+//
+//   2. CORRECTION + REPLAY - a revised PROMPT is replaced in place by a
+//      `user/message` carrier carrying the user's block list after the edit; a
+//      revised REPLY cannot be swapped in place (the validator refuses
+//      `sourceEventSeqs` on an `assistant/message`), so a correction is
+//      appended in a fresh turn and everything the window took is replayed back
+//      behind it.
+//
+// A revised PROMPT carries the message itself: the carrier's content is the
+// user's block list after the edit, rebuilt block by block. A block the user
+// did not touch is copied out of the original message verbatim - same object,
+// same fields, same attachment reference - a block the user added is admitted
+// through the platform's attachment store (`ctx.get('attachments')`, the seam
+// dsh-acp uses) and a block the user removed is simply not written. The revised
+// text lands where the original's first text block was, so the layout survives
+// the edit. Nothing in that path names a block shape: the only test in the
+// module is "does this block carry text", which is the editor's own field, so a
+// block type the platform adds later needs no change here.
+//
+// The silent replacement carrier is an EMPTY `developer/message`. Empty content
+// projects to no model message, so the rollback adds nothing the model can see
+// and the derived context after an edit is exactly what it would be had the
+// conversation really stopped at the edit point. `sourceEventSeqs` must list
+// the complete shadowed node set, which is why an `assistant/message` carrier
+// is impossible (it forbids `sourceEventSeqs` outright).
+import { randomBytes, randomUUID } from 'node:crypto'
+import { readFile, mkdir, open, rename, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+/** Plugin id shared by the host and browser halves. */
+export const PLUGIN_ID = 'dsh-edit-suite'
+
+/** Cordis plugin name. */
+export const name = PLUGIN_ID
+
+/** Keep in sync with package.json and client.js. */
+export const PLUGIN_VERSION = '0.3.0'
+
+// A ring of the last few requests, answering "did the browser half even ask, and
+// what did it get?" without needing its console. Read-only diagnostics: the
+// browser half's own state is otherwise invisible from the host side.
+const REQUEST_LOG_LIMIT = 40
+const requestLog = []
+
+/** Record one request for the diagnostic route. */
+export function noteRequest(entry) {
+  requestLog.push({ at: Date.now(), ...entry })
+  if (requestLog.length > REQUEST_LOG_LIMIT) requestLog.shift()
+}
+
+/** The recorded requests, oldest first. */
+export function recentRequests() {
+  return requestLog.slice()
+}
+
+const ROUTE_PREFIX = '/dsh-edit-suite'
+// A session id is an OPAQUE string to DSH: the host's own schema is
+// `z.string().min(1)`, and a named session created in the GUI (`bili-whale`,
+// stored as ~/.dsh/storages/<profile>/sessions/bili-whale.json) is exactly as
+// real as a UUID one. A UUID-only test rejected those with a 400, so the panel
+// answered "状态加载失败" for a session that plainly exists. The character class
+// still refuses everything that could leave a path or a URL: `/`, `\`, `..`
+// (the first character must be alphanumeric, so a leading dot is already out),
+// whitespace and control characters.
+const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const MAX_TEXT = 200_000
+const FLUSH_DEADLINE_MS = 5_000
+
+// A revised block list travels as base64 inside the JSON body, so the body limit
+// IS the upload limit. The platform's own per-image ceiling defaults to 20 MiB
+// (dsh-attachment-local), which base64 carries in ~27 MiB of text; the store
+// enforces its own limit independently, this one only bounds the socket read.
+const MAX_BODY_BYTES = 64 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+// A preview is a courtesy: above this the chip keeps its label and asks for
+// nothing. Never worth streaming a whole file to draw a thumbnail.
+const MAX_PREVIEW_BYTES = 32 * 1024 * 1024
+// One message cannot carry more blocks than this. The cap exists so a malformed
+// or hostile body cannot make the host loop over an unbounded list.
+const MAX_PARTS = 64
+
+/**
+ * Service names the durable attachment store is reachable under.
+ *
+ * `attachments` is the platform's own registration (the `AttachmentStore`
+ * base class in @deepseek-ai/dsh-attachment, and every `ctx.get('attachments')`
+ * consumer such as dsh-acp); the other two are the package names, accepted so a
+ * rename cannot silently cost the feature. Absence is a supported state, never
+ * an error: the edit degrades to the text-only rewrite it was before blocks.
+ */
+const ATTACHMENT_SERVICES = ['attachments', 'attachment', 'attachment-local']
+
+/**
+ * Model-visible text of the replacement carrier.
+ *
+ * A `user/message` carrier always projects into the model context, so the
+ * default states the one fact the revised context cannot express on its own:
+ * earlier turns were deliberately dropped. Keep it short and factual.
+ */
+const DEFAULT_MARKER = '[dsh-edit-suite] The user revised an earlier message. Every turn after that message was rolled back; the revised message follows. Send your reply to the revised message.'
+
+/**
+ * The plugin's own state directory: `DSH_HOME`, then `DSH_PROFILE_DIR`, then
+ * `~/.dsh`, each joined with `dsh-edit-suite`. Holds `prompts.json` (the named
+ * prompt store and per-session overrides) and `settings.json` (the host-side
+ * defaults the browser half reads through `/state`). Both are written atomically
+ * (temporary file + rename, mode 0600) behind a per-file promise queue.
+ */
+const STORE_DIR_NAME = 'dsh-edit-suite'
+const PROMPTS_FILE = 'prompts.json'
+const SETTINGS_FILE = 'settings.json'
+const MAX_SNAPSHOT_SESSIONS = 16
+
+/** Editor presentations the browser half may draw, as offered by the settings route. */
+const EDITOR_STYLES = ['frame', 'bubble', 'center']
+
+function resolveHome() {
+  const env = typeof process !== 'undefined' && process.env ? process.env : {}
+  const base = typeof env.DSH_HOME === 'string' && env.DSH_HOME !== ''
+    ? env.DSH_HOME
+    : typeof env.DSH_PROFILE_DIR === 'string' && env.DSH_PROFILE_DIR !== ''
+      ? env.DSH_PROFILE_DIR
+      : join(homedir(), '.dsh')
+  return join(base, STORE_DIR_NAME)
+}
+
+/**
+ * One JSON file behind a serialized write queue: reads see the last committed
+ * state, writes never interleave, and a failed write leaves the old file in
+ * place (the temporary name is random, so a retry never collides).
+ */
+class JsonStore {
+  /**
+   * @param {string} file - absolute path of the JSON file.
+   * @param {object} fallback - the state handed out until (and unless) the file
+   *   loads; also the shape a missing file produces.
+   */
+  constructor(file, fallback) {
+    this.file = file
+    this.state = fallback
+    this.queue = Promise.resolve()
+    this.loaded = this.#load()
+  }
+
+  async #load() {
+    try {
+      const raw = await readFile(this.file, 'utf8')
+      const parsed = JSON.parse(raw)
+      if (parsed !== null && typeof parsed === 'object') this.state = { ...this.state, ...parsed }
+    } catch (error) {
+      if (error !== null && typeof error === 'object' && error.code !== 'ENOENT') {
+        // A corrupt file must not take the plugin down: keep the fallback and
+        // let the next successful write replace it.
+      }
+    }
+    return this.state
+  }
+
+  /** Current state (a fresh object; mutating it does not corrupt the store). */
+  current() {
+    return { ...this.state }
+  }
+
+  /**
+   * Validate, commit, and hand back the new state. The mutation runs against a
+   * clone, so a rejecting mutator leaves nothing behind.
+   * @param {(draft: object) => void} mutate - edits the draft in place.
+   * @returns {Promise<object>} the committed state.
+   */
+  async mutate(mutate) {
+    const run = async () => {
+      await this.loaded
+      const draft = structuredClone(this.state)
+      mutate(draft)
+      await mkdir(dirname(this.file), { recursive: true })
+      const tmp = `${this.file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+      const handle = await open(tmp, 'w', 0o600)
+      try {
+        await handle.writeFile(`${JSON.stringify(draft, null, 2)}\n`)
+      } finally {
+        await handle.close()
+      }
+      await rename(tmp, this.file)
+      this.state = draft
+      return this.current()
+    }
+    const pending = this.queue.then(run, run)
+    this.queue = pending.catch(() => {})
+    return pending
+  }
+}
+
+/**
+ * The named-prompt store shape:
+ *
+ *   default   the global preset name, or null (append nothing)
+ *   prompts   { name: text } - prompts a user wrote. The built-in `Default` is
+ *             never in here: its text is derived from the client's own defaults
+ *             at read time, so the vanilla strings cannot be lost.
+ *   sessions  { sid: { preset, binding, sections, extra } }
+ *             preset   the CHOICE: null inherit the global default, '' the
+ *                      built-in `Default`, otherwise a name. Meaningful only
+ *                      while the chat has not started.
+ *             binding  { name, text } stamped at the session's first assembly:
+ *                      the prompt it was born with. Every later assembly serves
+ *                      this snapshot, and setSessionPreset is refused (409) for
+ *                      a bound session. clearSession clears it, which is the one
+ *                      way to decide a chat's prompt again.
+ *             sections { sectionName: text } per-section overrides, editable at
+ *                      any time: a text change under a stable section name is
+ *                      the case the host handles with a replacement notice.
+ *             extra    the session-only block appended after everything
+ */
+function emptyPromptStore() {
+  return { version: 1, default: null, prompts: {}, sessions: {} }
+}
+
+/** The settings shape: host-side defaults for the browser half. */
+function emptySettings() {
+  return { version: 1, markerText: DEFAULT_MARKER, confirm: false, editorStyle: 'frame' }
+}
+
+// ---------------------------------------------------------------------------
+// pure session-log logic (no DSH SDK imports; unit-testable under node --test)
+// ---------------------------------------------------------------------------
+
+/** The four event types that may carry `surfaceOp` (official surface contract). */
+const SURFACE_TYPES = new Set([
+  'system/message',
+  'user/message',
+  'assistant/message',
+  'tool/result',
+])
+
+/**
+ * Whether one event participates in the model-visible surface.
+ * @param event - raw session event.
+ * @returns true for a message-producing event type.
+ */
+export function isSurfaceEvent(event) {
+  const type = event && event.type
+  return typeof type === 'string' && SURFACE_TYPES.has(type)
+}
+
+/**
+ * Replay the surface operations of a complete log.
+ *
+ * Mirrors the official fold: `append` pushes the event onto the tail; a
+ * `replace` swaps the inclusive window between its two surface nodes for the
+ * replacing event. Replacements whose anchors are no longer present are skipped
+ * defensively - a corrupt log must not throw inside an HTTP handler.
+ *
+ * @param events - complete contiguous raw event log in seq order.
+ * @returns current surface seqs in model order plus every landed replacement.
+ */
+export function foldSurface(events) {
+  const nodes = []
+  const replacements = []
+  for (const event of events) {
+    const op = event.surfaceOp
+    if (op === undefined) continue
+    if (op === 'append') {
+      nodes.push(event.seq)
+      continue
+    }
+    if (op === null || typeof op !== 'object' || op.op !== 'replace') continue
+    const startIdx = nodes.indexOf(op.startSeq)
+    const endIdx = nodes.indexOf(op.endSeq)
+    if (startIdx === -1 || endIdx === -1 || startIdx > endIdx) continue
+    const shadowed = nodes.slice(startIdx, endIdx + 1)
+    nodes.splice(startIdx, endIdx - startIdx + 1, event.seq)
+    replacements.push({ seq: event.seq, startSeq: op.startSeq, endSeq: op.endSeq, shadowed })
+  }
+  return { nodes, replacements }
+}
+
+/**
+ * Map every event seq to the turn that encloses it.
+ *
+ * Turn brackets are the durable source for user messages (their payload has no
+ * turn field); assistant and tool events carry their own turn and override the
+ * bracket reading.
+ *
+ * @param events - complete contiguous raw event log.
+ * @returns seq -> turn number (undefined outside any turn).
+ */
+export function turnIndex(events) {
+  const turnOf = new Map()
+  let current
+  for (const event of events) {
+    if (event.type === 'turn/start') {
+      current = event.data && event.data.turn
+      turnOf.set(event.seq, current)
+      continue
+    }
+    if (event.type === 'turn/end') {
+      turnOf.set(event.seq, current)
+      current = undefined
+      continue
+    }
+    const data = event.data
+    const explicit =
+      (event.type === 'assistant/message' || event.type === 'tool/result' || event.type === 'tool/call') &&
+      data &&
+      typeof data.turn === 'number'
+        ? data.turn
+        : undefined
+    turnOf.set(event.seq, explicit !== undefined ? explicit : current)
+  }
+  return turnOf
+}
+
+/**
+ * One turn bracket: its number, log range, first prompt and reply count.
+ *
+ * A turn NUMBER is not unique in a log - a replay reuses numbers on fresh
+ * brackets - so planning must locate the bracket that CONTAINS an event rather
+ * than the first bracket carrying its number (the same rule dsh-rerun-turn
+ * learned in 0.1.23; this is the same walk).
+ *
+ * @param events - complete contiguous raw event log.
+ * @returns one entry per `turn/start`, in log order.
+ */
+export function turnSpans(events) {
+  const spans = []
+  let open = null
+  for (const event of events) {
+    if (event.type === 'turn/start') {
+      open = {
+        turn: event.data && event.data.turn,
+        startSeq: event.seq,
+        endSeq: null,
+        promptSeq: null,
+        replies: 0,
+      }
+      spans.push(open)
+      continue
+    }
+    if (open === null) continue
+    if (event.type === 'turn/end') {
+      open.endSeq = event.seq
+      open = null
+      continue
+    }
+    if (event.type === 'user/message' && open.promptSeq === null) open.promptSeq = event.seq
+    if (event.type === 'assistant/message') open.replies += 1
+  }
+  return spans
+}
+
+/** The turn still awaiting its `turn/end`, or null when every turn closed. */
+export function openTurn(events) {
+  let open = null
+  for (const event of events) {
+    if (event.type === 'turn/start') open = event.data && event.data.turn
+    else if (event.type === 'turn/end' && (open === null || event.data.turn === open)) open = null
+  }
+  return open
+}
+
+/** Whether an operation is in flight that will still write the surface. */
+export function isBusy(events) {
+  if (openTurn(events) !== null) return true
+  let compaction = false
+  for (const event of events) {
+    if (event.type === 'compaction/start') compaction = true
+    else if (event.type === 'compaction/end') compaction = false
+  }
+  return compaction
+}
+
+/**
+ * Durable message identity of one surface event.
+ * @param event - raw session event.
+ * @returns the message id, or undefined for an event without one.
+ */
+export function messageIdOf(event) {
+  const data = event.data
+  if (!data || typeof data !== 'object') return undefined
+  if (event.type === 'user/message') return typeof data.id === 'string' ? data.id : undefined
+  if (event.type === 'assistant/message' || event.type === 'tool/result' || event.type === 'system/message') {
+    const message = data.message
+    return message && typeof message.id === 'string' ? message.id : undefined
+  }
+  return undefined
+}
+
+/**
+ * Whether one event is a human-authored prompt.
+ *
+ * Injected context, this plugin's own placeholder and compaction checkpoints
+ * are all `user/message` events too; only `source.kind === 'user'` is a prompt
+ * the user actually typed, so only those are editable.
+ *
+ * @param event - raw session event.
+ * @returns true for a human prompt.
+ */
+export function isEditCarrier(source) {
+  if (!source || typeof source !== 'object') return false
+  // Current shape. `editedBy` is what identifies a carrier now; the prompt carrier
+  // deliberately keeps `kind: 'user'` (see buildCarrier) so the platform still reads
+  // it as the human prompt, and the silent reply carrier keeps a producer-owned kind.
+  if (source.editedBy === PLUGIN_ID) return true
+  // Historical shapes, kept so ledgers and editability stay correct over logs
+  // written by earlier releases: the producer-owned kind without `editedBy`, and
+  // the session-format v3 `{ kind: 'plugin', plugin }`.
+  if (source.kind === `plugin:${PLUGIN_ID}`) return true
+  return source.kind === 'plugin' && source.plugin === PLUGIN_ID
+}
+
+export function isHumanPrompt(event) {
+  if (!event || event.type !== 'user/message') return false
+  const data = event.data
+  if (!data || !data.source) return false
+  // The platform's own test, and the one every consumer applies (`turn-outline`,
+  // the Trajectory view, `ui-chat`, the inbox steering filter, `lastPromptAt`): a
+  // human prompt is a `user/message` whose source kind is `'user'`. A message this
+  // plugin rewrote stands in a human's place and keeps that kind, so it stays
+  // editable (edit it again). Matching a plugin-owned kind instead is what made
+  // the rewrite invisible to the turn outline - the round lost its prompt.
+  if (data.source.kind === 'user') return true
+  // Carriers written before that fix carry a producer-owned kind. Same message -
+  // a `user/message` this plugin rewrote - so it must stay editable, or upgrading
+  // would silently make every earlier edit un-editable.
+  return isEditCarrier(data.source)
+}
+
+/**
+ * Whether an event is a reply the model produced.
+ *
+ * Editing one of these is a different operation from editing a prompt: the
+ * official append contract refuses to let an `assistant/message` carry
+ * `sourceEventSeqs` ("assistant/message embeds its source stream"), so a reply
+ * can never be the replacement carrier of a rollback. The rollback is therefore
+ * followed by appending the corrected text as a new assistant message, and the
+ * model goes on seeing it as its own answer.
+ *
+ * @param event - raw session event.
+ * @returns true for an assistant reply.
+ */
+export function isAssistantReply(event) {
+  return Boolean(event) && event.type === 'assistant/message'
+}
+
+/**
+ * Whether one content block carries the editable text.
+ *
+ * This is the module's ONLY block-shape test, and it is deliberately about the
+ * field the editor owns rather than about a block class. Every other block - a
+ * picture, a file, and whatever type a later platform adds - is carried through
+ * an edit untouched unless the user removed it, so no code below ever has to
+ * learn a new name.
+ *
+ * @param block - one content block.
+ * @returns true when the block holds text the editor prefills.
+ */
+export function isTextBlock(block) {
+  return Boolean(block) && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string'
+}
+
+/**
+ * The content blocks of a message payload, in message order.
+ *
+ * `user/message` carries its message fields on `data`; the other three surface
+ * types nest them under `data.message`, so both shapes read the same way now
+ * that the model's replies are editable too.
+ *
+ * @param event - raw session event.
+ * @returns the block array, or an empty one when the message carries none.
+ */
+export function readMessageBlocks(event) {
+  const data = (event && event.data) || {}
+  const message = data.message && typeof data.message === 'object' ? data.message : data
+  return Array.isArray(message.content) ? message.content : []
+}
+
+/**
+ * Read the plain text of a message payload, plus how many non-text parts it
+ * carries. The count is what tells a reader that a text-only carrier would drop
+ * something, and it stays exactly what it always was.
+ * @param event - raw session event.
+ * @returns `{ text, attachments }`.
+ */
+export function readMessageText(event) {
+  let text = ''
+  let attachments = 0
+  for (const block of readMessageBlocks(event)) {
+    if (!block || typeof block !== 'object') continue
+    if (isTextBlock(block)) text += (text === '' ? '' : '\n') + block.text
+    else attachments += 1
+  }
+  return { text, attachments }
+}
+
+/**
+ * The non-text blocks of a message, described for the editor's chips.
+ *
+ * Read by FIELD PRESENCE, never by type. A block that carries a durable
+ * `attachment` reference is described from that reference (name, media type,
+ * byte length, pixel size) whatever the platform calls the block; a block
+ * without one is described by its own type name alone, which is what a chip can
+ * honestly show. This list is for DRAWING and for offering a delete - it never
+ * decides what an edit writes, and a block the user keeps is copied verbatim
+ * whether or not this function could describe it.
+ *
+ * @param blocks - the message content, in message order.
+ * @param preview - whether the deployment can hand these bytes back for a thumbnail.
+ * @returns one entry per non-text block, in message order.
+ */
+export function blockSummaries(blocks, preview = false) {
+  const out = []
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index]
+    if (!block || typeof block !== 'object' || isTextBlock(block)) continue
+    const raw = block.attachment
+    const attachment = raw && typeof raw === 'object' ? raw : null
+    const summary = {
+      index,
+      type: typeof block.type === 'string' && block.type !== '' ? block.type : 'block',
+      preview: false,
+    }
+    if (attachment !== null) {
+      if (typeof attachment.name === 'string' && attachment.name !== '') summary.name = attachment.name
+      if (typeof attachment.mediaType === 'string' && attachment.mediaType !== '') summary.mediaType = attachment.mediaType
+      if (typeof attachment.bytes === 'number') summary.bytes = attachment.bytes
+      if (typeof attachment.width === 'number') summary.width = attachment.width
+      if (typeof attachment.height === 'number') summary.height = attachment.height
+      summary.preview = preview && typeof attachment.attachmentId === 'string' && attachment.attachmentId !== ''
+    }
+    out.push(summary)
+  }
+  return out
+}
+
+/**
+ * Whether two JSON values are the same value.
+ *
+ * Used to answer "did this edit change anything at all": the rebuilt block list
+ * is compared against the original one, field by field. Key ORDER is not part
+ * of a JSON value - a session reader is free to hand the same object back with
+ * its keys in another order - so this walks the keys instead of comparing
+ * stringified text.
+ *
+ * @param a - first JSON value.
+ * @param b - second JSON value.
+ * @returns true when the two are indistinguishable JSON.
+ */
+export function sameJson(a, b) {
+  if (a === b) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let index = 0; index < a.length; index += 1) {
+      if (!sameJson(a[index], b[index])) return false
+    }
+    return true
+  }
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false
+    if (!sameJson(a[key], b[key])) return false
+  }
+  return true
+}
+
+/**
+ * Normalise one submitted block list.
+ *
+ * The wire vocabulary is exactly two entries:
+ *
+ *   `{ keep: <index> }` - the original block at that index, untouched;
+ *   `{ add: { data, mediaType?, name? } }` - bytes the user just picked.
+ *
+ * Text is never listed: the revised text rides in its own field and the host
+ * puts it back where the original's first text block was. A `keep` that names
+ * a text block is therefore not an error - it is the text, and the text is
+ * already accounted for.
+ *
+ * @param raw - the submitted `parts` array.
+ * @param blockCount - how many blocks the original message carries.
+ * @returns `[{ keep } | { add }]` in submitted order.
+ * @throws {HttpError} 400 `invalid` for anything this vocabulary does not name.
+ */
+export function normalizeParts(raw, blockCount) {
+  if (!Array.isArray(raw)) throw new HttpError(400, 'invalid', 'parts must be an array')
+  if (raw.length > MAX_PARTS) throw new HttpError(400, 'invalid', `a message cannot carry more than ${MAX_PARTS} blocks`)
+  const parts = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new HttpError(400, 'invalid', 'every part must be an object')
+    }
+    if (entry.keep !== undefined) {
+      const index = entry.keep
+      if (!Number.isInteger(index) || index < 0 || index >= blockCount) {
+        throw new HttpError(400, 'invalid', 'a kept block index is out of range')
+      }
+      if (parts.some((part) => part.keep === index)) throw new HttpError(400, 'invalid', 'a block was kept twice')
+      parts.push({ keep: index })
+      continue
+    }
+    const upload = entry.add
+    if (upload && typeof upload === 'object' && typeof upload.data === 'string') {
+      parts.push({
+        add: {
+          data: upload.data,
+          ...(typeof upload.mediaType === 'string' && upload.mediaType !== '' ? { mediaType: upload.mediaType } : {}),
+          ...(typeof upload.name === 'string' && upload.name !== '' ? { name: upload.name } : {}),
+        },
+      })
+      continue
+    }
+    throw new HttpError(400, 'invalid', 'every part is either a kept block or an upload')
+  }
+  return parts
+}
+
+/**
+ * The ordered slots a submitted block list describes, plus where the text goes.
+ *
+ * Layout is the original message's, never a re-invention: the revised text is
+ * placed where the original's FIRST text block stood (the editor holds every
+ * text block at once, so the others merge into it), and the kept blocks keep
+ * their relative order around it. A message with no text block at all - a
+ * picture-only prompt - gets its text appended, which is the only position that
+ * does not move something the user did not touch.
+ *
+ * @param originalBlocks - the message content before the edit.
+ * @param parts - normalised parts (see {@link normalizeParts}).
+ * @returns `{ slots, textAt, added }`; `textAt` indexes `slots`.
+ */
+export function planBlockLayout(originalBlocks, parts) {
+  const slots = []
+  let added = 0
+  for (const part of parts) {
+    if (part.keep !== undefined) {
+      // The text blocks are the editor's own content, carried by `text`.
+      if (isTextBlock(originalBlocks[part.keep])) continue
+      slots.push({ kind: 'original', index: part.keep })
+      continue
+    }
+    slots.push({ kind: 'add', upload: part.add })
+    added += 1
+  }
+  let firstText = -1
+  for (let index = 0; index < originalBlocks.length; index += 1) {
+    if (isTextBlock(originalBlocks[index])) {
+      firstText = index
+      break
+    }
+  }
+  let textAt = slots.length
+  if (firstText >= 0) {
+    // The text stands before the first kept block that came after it in the
+    // original message. When no kept block did - everything after it was
+    // removed, or it was the last block of all - it keeps its own place at the
+    // head of what is left, ahead of the blocks that used to stand before it.
+    let anchored = false
+    for (let index = 0; index < slots.length; index += 1) {
+      const slot = slots[index]
+      if (slot.kind === 'original' && slot.index > firstText) {
+        textAt = index
+        anchored = true
+        break
+      }
+    }
+    if (!anchored) {
+      let before = 0
+      for (const slot of slots) {
+        if (slot.kind === 'original' && slot.index < firstText) before += 1
+      }
+      textAt = before
+    }
+  }
+  return { slots, textAt, added }
+}
+
+/**
+ * Build the carrier content from a layout.
+ *
+ * A kept block is copied out of the original VERBATIM - a structured clone of
+ * the very object the message carries, so an attachment reference, a name, a
+ * dimension and every field a later platform adds cross the edit untouched and
+ * byte-identical. Nothing here inspects what the block is.
+ *
+ * @param originalBlocks - the message content before the edit.
+ * @param layout - the layout from {@link planBlockLayout}.
+ * @param admitted - blocks for the layout's `add` slots, in slot order.
+ * @param text - the revised text.
+ * @returns the block array the carrier is written with.
+ */
+export function assembleBlocks(originalBlocks, layout, admitted, text) {
+  const content = []
+  let next = 0
+  for (let index = 0; index <= layout.slots.length; index += 1) {
+    if (index === layout.textAt) content.push({ type: 'text', text })
+    const slot = layout.slots[index]
+    if (slot === undefined) continue
+    if (slot.kind === 'original') content.push(copyBlock(originalBlocks[slot.index]))
+    else content.push(admitted[next++])
+  }
+  return content
+}
+
+/**
+ * A verbatim copy of one block.
+ *
+ * `structuredClone` is what makes "untouched" literally true rather than
+ * nearly true: the carrier is serialized into the session log, so an identical
+ * copy and the same reference produce identical bytes - the clone only removes
+ * the chance that a later writer mutates the original through it.
+ *
+ * @param block - one content block.
+ * @returns an independent copy of the same JSON value.
+ */
+function copyBlock(block) {
+  try {
+    return structuredClone(block)
+  } catch {
+    // Not clonable (an exotic in-memory block): the block itself is still the
+    // verbatim value, which is what this function promises.
+    return block
+  }
+}
+
+/**
+ * Rebuild this plugin's rollback ledger from the log alone.
+ *
+ * Every rollback is one replacement event whose message source carries this
+ * plugin's marker (`{ editedBy: 'dsh-edit-turn' }`; see {@link isEditCarrier}).
+ * A replacement landed by any other producer - compaction, for instance - is
+ * ignored.
+ *
+ * @param events - complete contiguous raw event log.
+ * @returns `{ hidden, edits }`: one hidden entry per shadowed seq, and one
+ *   record per landed rollback.
+ */
+export function rollbackLedger(events, options = {}) {
+  // A caller that already folded the surface (the state route does) hands it in:
+  // folding twice over a long session is the single most expensive thing this
+  // route did - 31k events, and every fold walks all of them.
+  const folded = options.folded ?? foldSurface(events)
+  const bySeq = options.bySeq ?? new Map(events.map((event) => [event.seq, event]))
+  const turnOf = options.turnOf ?? turnIndex(events)
+  const hidden = []
+  const edits = []
+  for (const replacement of folded.replacements) {
+    const event = bySeq.get(replacement.seq)
+    const data = event && event.data
+    const source = data && (data.source || (data.message && data.message.source))
+    if (!isEditCarrier(source)) continue
+    for (const seq of replacement.shadowed) {
+      const turn = turnOf.get(seq)
+      hidden.push({ seq, turn: typeof turn === 'number' ? turn : null, replacement: replacement.seq })
+    }
+    edits.push({
+      replacementSeq: replacement.seq,
+      startSeq: replacement.startSeq,
+      endSeq: replacement.endSeq,
+      shadowed: replacement.shadowed,
+    })
+  }
+  return { hidden, edits }
+}
+
+/** The turn number the format expects next: the last one opened, plus one. */
+export function nextTurnOf(events) {
+  let last = 0
+  for (const event of events) {
+    const turn = event.data && event.data.turn
+    if (typeof turn === 'number' && turn > last) last = turn
+  }
+  return last + 1
+}
+
+/** Highest turn number recorded in the log, or undefined for an empty log. */
+export function lastTurnOf(events) {
+  let last
+  for (const event of events) {
+    const turn = event.data && event.data.turn
+    if (typeof turn === 'number' && (last === undefined || turn > last)) last = turn
+  }
+  return last
+}
+
+/** Planner rejection with a machine code the HTTP layer forwards verbatim. */
+export class EditPlanError extends Error {
+  constructor(code, message) {
+    super(message)
+    this.name = 'EditPlanError'
+    this.code = code
+  }
+}
+
+/**
+ * Resolve one editing target inside a log.
+ * @param events - complete contiguous raw event log.
+ * @param request - `{ seq?, messageId?, turn? }`.
+ * @returns the target event.
+ * @throws {EditPlanError} with `not-editable` when no unique target exists.
+ */
+function resolveTarget(events, request) {
+  let targetSeq = typeof request.seq === 'number' ? request.seq : undefined
+  if (targetSeq === undefined && typeof request.messageId === 'string' && request.messageId !== '') {
+    for (const event of events) {
+      if (messageIdOf(event) === request.messageId) {
+        targetSeq = event.seq
+        break
+      }
+    }
+  }
+  if (targetSeq === undefined && typeof request.turn === 'number') {
+    for (const event of events) {
+      if (!isHumanPrompt(event)) continue
+      if (turnIndex(events).get(event.seq) !== request.turn) continue
+      targetSeq = event.seq
+      break
+    }
+  }
+  if (targetSeq === undefined) throw new EditPlanError('not-editable', 'no editing target was found')
+  const target = events.find((event) => event.seq === targetSeq)
+  if (!target) throw new EditPlanError('not-editable', 'the target event does not exist')
+  return target
+}
+
+/**
+ * Turn one UI target into the canonical rollback window plus, for a reply, the
+ * replay range that puts the later turns back after the correction.
+ *
+ * A revised PROMPT is replaced in place: its window is the message alone, so
+ * the reply under it and everything after stay exactly where they were.
+ *
+ * A revised REPLY cannot be swapped in place - the format refuses
+ * `sourceEventSeqs` on an `assistant/message`, so a new reply can only be
+ * APPENDED. The window therefore runs from the addressed reply to the last
+ * surface node, and the correction is appended in a fresh turn. Everything the
+ * window took is replayed back behind the correction by
+ * {@link buildReplayWrites}: the same infix splice dsh-rerun-turn performs, with
+ * the user's text instead of a regenerated answer.
+ *
+ * @param events - complete contiguous raw event log.
+ * @param surfaceNodes - current surface seqs in model order.
+ * @param request - `{ seq?, messageId?, turn? }` (`turn` addresses a prompt only).
+ * @returns `{ targetSeq, messageId, startSeq, endSeq, shadowed, mode, turn, step, provider, model, original, attachments, replayFrom, logTo, turnStart, turnEnd }`.
+ * @throws {EditPlanError} with a stable code when the target cannot be planned.
+ */
+export function planRollback(events, surfaceNodes, request, options = {}) {
+  const nodeIndex = new Map(surfaceNodes.map((seq, index) => [seq, index]))
+  const turnOf = turnIndex(events)
+  const target = resolveTarget(events, request, turnOf)
+  if (!nodeIndex.has(target.seq)) {
+    throw new EditPlanError('already-rolled-back', 'this message is no longer on the current surface')
+  }
+  // Surface node 0 is the system prompt head: the official append contract only
+  // lets a system/message rewrite exactly that node, and no UI row targets it.
+  if (target.seq === surfaceNodes[0]) {
+    throw new EditPlanError('not-editable', 'the system prompt head cannot be edited')
+  }
+  // Two editable kinds. A prompt is rewritten in place and the conversation
+  // continues; a reply is replaced by an appended correction and a replay,
+  // because the format refuses `sourceEventSeqs` on an `assistant/message`.
+  const mode = isHumanPrompt(target) ? 'prompt' : isAssistantReply(target) ? 'reply' : null
+  if (mode === null) {
+    throw new EditPlanError('not-editable', 'only your own messages and the model replies can be edited')
+  }
+  const turn = turnOf.get(target.seq)
+  const data = target.data && typeof target.data === 'object' ? target.data : {}
+  const message = data.message && typeof data.message === 'object' ? data.message : data
+  const source = message.source && typeof message.source === 'object' ? message.source : null
+  const step = typeof data.step === 'number' ? data.step : 1
+  const contentBlocks = readMessageBlocks(target)
+
+  const startIdx = nodeIndex.get(target.seq)
+  // Two different windows, because the two edits mean different things.
+  //
+  // A revised PROMPT is replaced in place: only the message itself leaves the
+  // surface, so the reply under it and everything after stay exactly where they
+  // were - edit the wording, keep the conversation.
+  //
+  // A revised REPLY cannot be a replacement carrier (the format refuses
+  // `sourceEventSeqs` on an assistant message), so the correction is appended
+  // at the tail and everything from the addressed reply to the end must leave
+  // the surface first. `buildReplayWrites` then puts every later turn back,
+  // event by event, with fresh turn numbers and message ids - the model reads
+  // prefix + corrected reply + the same later turns, in order.
+  const shadowed = mode === 'prompt' ? [target.seq] : surfaceNodes.slice(startIdx)
+  if (shadowed.length === 0 || shadowed[0] !== target.seq) {
+    throw new EditPlanError('not-editable', 'the target does not open a rollback window')
+  }
+  // The replay range: the log range the shadow covers, and the bracket where
+  // the later turns start. A reply in the last turn has neither, and the edit
+  // degenerates to the old tail-less rollback (there is nothing to replay).
+  let replayFrom = null
+  let logTo = null
+  let turnStart = null
+  let turnEnd = null
+  if (mode === 'reply') {
+    const spans = turnSpans(events)
+    // A closed bracket that CONTAINS the reply. The fallback (the last bracket
+    // that starts before it) only matters for a malformed log with a bracket
+    // that never closed; a valid log always takes the containment branch.
+    const owning = spans.find(
+      (entry) => entry.endSeq !== null && entry.startSeq <= target.seq && target.seq <= entry.endSeq,
+    ) ?? spans.filter((entry) => entry.startSeq <= target.seq).at(-1)
+    if (owning !== undefined) {
+      turnStart = owning.startSeq
+      turnEnd = owning.endSeq
+    }
+    const lastShadowed = shadowed[shadowed.length - 1]
+    const bySeq = new Map(events.map((event) => [event.seq, event]))
+    logTo = lastShadowed
+    for (let seq = lastShadowed + 1; ; seq += 1) {
+      const event = bySeq.get(seq)
+      if (event === undefined) break
+      // The window already ends on the last surface node: only log-only events
+      // (step/turn closing records) can follow it.
+      if (isSurfaceEvent(event)) break
+      logTo = seq
+      if (event.type === 'turn/end') break
+    }
+    const owningIndex = owning === undefined ? -1 : spans.indexOf(owning)
+    const nextSpan = owningIndex >= 0 ? spans[owningIndex + 1] : undefined
+    if (nextSpan !== undefined && nextSpan.startSeq <= logTo) replayFrom = nextSpan.startSeq
+  }
+  const { text, attachments } = readMessageText(target)
+  // The blocks themselves travel with the plan: the carrier is rebuilt from
+  // them, so no caller has to re-read the message to know what it carries.
+  const blocks = contentBlocks
+  return {
+    targetSeq: target.seq,
+    messageId: messageIdOf(target),
+    startSeq: shadowed[0],
+    endSeq: shadowed[shadowed.length - 1],
+    shadowed,
+    mode,
+    turn: typeof turn === 'number' ? turn : null,
+    // The appended correction is keyed by turn:step in the client's reducer, so a
+    // missing step would make two corrections collide on "undefined:undefined".
+    step,
+    provider: source && typeof source.provider === 'string' ? source.provider : null,
+    model: source && typeof source.model === 'string' ? source.model : null,
+    original: text,
+    attachments,
+    blocks,
+    // Reply-only replay range. `replayFrom` is the next turn's bracket (null when
+    // the edited reply is in the last turn); `logTo` is the end of the last turn
+    // the window shadowed. Both are computed from the ORIGINAL log and stay valid
+    // while the correction is appended after it.
+    replayFrom,
+    logTo,
+    turnStart,
+    turnEnd,
+  }
+}
+
+// --- reply replay -----------------------------------------------------------
+//
+// A reply edit lands exactly like a rerun's infix splice: the shadow takes the
+// old answer and every later turn off the surface, the correction is appended in
+// a fresh turn, and this walk puts the later turns back as fresh copies. The
+// algorithm is the one dsh-rerun-turn ships (`buildReplayWrites` there); keep the
+// two in step - `test/replay-parity.test.js` compares their output on one log
+// when the sibling repository is checked out.
+
+/** Marker written into every replayed event's source. */
+export const REPLAY_MARKER = PLUGIN_ID
+
+/** Text that carries nothing a model could read (spaces, zero-width glue). */
+const INVISIBLE_TEXT_RE = /^[\s\u200b-\u200f\u2060\ufeff]*$/
+
+/**
+ * Whether content blocks carry anything readable.
+ * @param content - the `content` array of a message.
+ * @returns true when at least one block is not invisible text.
+ */
+export function hasReadableContent(content) {
+  if (!Array.isArray(content)) return false
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    if (block.type !== 'text') return true
+    if (typeof block.text !== 'string' || !INVISIBLE_TEXT_RE.test(block.text)) return true
+  }
+  return false
+}
+
+/**
+ * Whether an event is a plugin's silent surface carrier rather than conversation.
+ *
+ * `dsh-delete-turn` writes one for a deletion and `dsh-rerun-turn` for a rerun's
+ * shadow - a `user/message` whose source kind is `plugin:<id>` and whose content
+ * is empty or invisible. A replay must retire it without a copy: it projects to
+ * no model message, so copying it would resurrect an empty user node.
+ *
+ * A rewritten prompt is NOT this shape: `dsh-edit-turn` keeps `kind: 'user'` and
+ * carries the user's wording, so it stays a real prompt and is copied.
+ *
+ * @param event - raw session event.
+ * @returns true for a text-free plugin replacement.
+ */
+export function isSilentPluginCarrier(event) {
+  if (!event || event.type !== 'user/message') return false
+  const data = event.data || {}
+  const source = data.source
+  if (!source || typeof source.kind !== 'string' || !source.kind.startsWith('plugin:')) return false
+  return !hasReadableContent(data.content)
+}
+
+/** Stamp one copied event's source with this plugin's replay markers. */
+function replaySource(source, replayId, originalSeq) {
+  return {
+    ...(source && typeof source === 'object' ? source : {}),
+    replayBy: REPLAY_MARKER,
+    replayId,
+    originalSeq,
+  }
+}
+
+/**
+ * Build the replay writes for a reply edit's shadowed tail.
+ *
+ * Every shadowed event after the edited reply is copied verbatim except for:
+ * fresh turn numbers (the log requires them contiguous), fresh message ids,
+ * remapped `sourceEventSeqs` on tool results, dropped usage numbers and embedded
+ * streams, and the replay marker in each message source. System, developer and
+ * every log-only record are skipped: they describe the original run, not the
+ * conversation.
+ *
+ * Tool calls are copied only as complete pairs. A call whose result never landed
+ * (an interrupted turn) is dropped along with its advertisement in the copied
+ * assistant content, because the format refuses a turn that closes with an
+ * unresolved call. The inverse repair shape - a `TOOL_NOT_STARTED` result with no
+ * call event - is copied as-is and keeps its absent `sourceEventSeqs`: the
+ * validator accepts that repair only without one.
+ *
+ * @param events - complete contiguous raw event log (the pre-edit snapshot).
+ * @param plan - the planned window (`shadowed`, `replayFrom`, `logTo`).
+ * @param baseTurn - the first fresh turn number the replay may use.
+ * @param replayId - the operation identity recorded on every copy.
+ * @param startSeq - the seq the first write will land at (writes are appended
+ *   back to back, so each predicted seq is `startSeq` + its offset).
+ * @param promptCopied - parity with dsh-rerun-turn's builder: when true, the
+ *   plan's `promptSeq` is replayed too. A reply edit never shadows the prompt,
+ *   so its own plans leave this false.
+ * @returns an ordered `{ type, data, surfaceOp?, sourceEventSeqs? }` write list.
+ */
+export function buildReplayWrites(events, plan, baseTurn, replayId, startSeq, promptCopied = false) {
+  const shadowedSet = new Set(plan.shadowed)
+  const bySeq = new Map(events.map((event) => [event.seq, event]))
+  const turnOf = turnIndex(events)
+  const shadowedTurns = new Set()
+  for (const seq of plan.shadowed) {
+    const turn = turnOf.get(seq)
+    if (typeof turn === 'number') shadowedTurns.add(turn)
+  }
+  const included = (event) => {
+    if (isSurfaceEvent(event)) return shadowedSet.has(event.seq)
+    if (
+      event.type === 'turn/start' ||
+      event.type === 'turn/end' ||
+      event.type === 'step/start' ||
+      event.type === 'step/end' ||
+      event.type === 'tool/call'
+    ) {
+      return typeof event.data.turn === 'number' && shadowedTurns.has(event.data.turn)
+    }
+    return false
+  }
+  const range = []
+  // `replayFrom` is this plugin's plan field; `logFrom` is the name the sibling
+  // builder uses, accepted here so the parity test can feed one plan object.
+  const walkFrom = typeof plan.replayFrom === 'number' ? plan.replayFrom : plan.logFrom
+  for (let seq = walkFrom; seq <= plan.logTo; seq += 1) {
+    const event = bySeq.get(seq)
+    if (event === undefined) continue
+    if (included(event)) range.push(event)
+  }
+  // Tool pairing facts for the whole range, so assistant content can be
+  // corrected before anything is written.
+  const calledIds = new Set()
+  const resultIds = new Set()
+  const repairIds = new Set()
+  for (const event of range) {
+    if (event.type === 'tool/call') calledIds.add(event.data.callId)
+    else if (event.type === 'tool/result') {
+      resultIds.add(event.data.message && event.data.message.source ? event.data.message.source.callId : event.data.callId)
+      const error = event.data.error
+      if (error && error.name === 'ToolNotStartedError' && error.code === 'TOOL_NOT_STARTED' && event.sourceEventSeqs === undefined) {
+        repairIds.add(event.data.message && event.data.message.source ? event.data.message.source.callId : event.data.callId)
+      }
+    }
+  }
+  const healthyIds = new Set()
+  for (const id of calledIds) if (resultIds.has(id)) healthyIds.add(id)
+  for (const id of repairIds) if (!calledIds.has(id)) healthyIds.add(id)
+  const pairedResultIds = new Set()
+  for (const id of calledIds) if (resultIds.has(id)) pairedResultIds.add(id)
+  for (const id of repairIds) if (!calledIds.has(id)) pairedResultIds.add(id)
+
+  const writes = []
+  let predicted = startSeq
+  let nextTurn = baseTurn
+  const turnMap = new Map()
+  const assistantSeqById = new Map()
+  let lastAssistantSeq = null
+  const seqOf = () => {
+    const seq = predicted
+    predicted += 1
+    return seq
+  }
+  for (const event of range) {
+    const data = event.data || {}
+    if (event.type === 'turn/start') {
+      turnMap.set(data.turn, nextTurn)
+      writes.push({ type: 'turn/start', data: { turn: nextTurn } })
+      seqOf()
+      continue
+    }
+    if (event.type === 'turn/end') {
+      writes.push({ type: 'turn/end', data: { turn: turnMap.get(data.turn), reason: data.reason } })
+      seqOf()
+      nextTurn += 1
+      continue
+    }
+    if (event.type === 'step/start' || event.type === 'step/end') {
+      writes.push({ type: event.type, data: { turn: turnMap.get(data.turn), step: data.step } })
+      seqOf()
+      continue
+    }
+    if (event.type === 'user/message') {
+      if (event.seq === plan.promptSeq && promptCopied !== true) continue
+      // A silent carrier standing where a prompt was is bookkeeping, not
+      // conversation: retire it without a copy, exactly as rerun does.
+      if (isSilentPluginCarrier(event)) continue
+      writes.push({
+        type: 'user/message',
+        surfaceOp: 'append',
+        data: {
+          id: randomUUID(),
+          role: 'user',
+          content: data.content,
+          source: replaySource(data.source, replayId, event.seq),
+        },
+      })
+      seqOf()
+      continue
+    }
+    if (event.type === 'assistant/message') {
+      const message = data.message || {}
+      const source = { ...(message.source || {}) }
+      delete source.replayState
+      const content = Array.isArray(message.content)
+        ? message.content.filter((block) => !(block && block.type === 'tool-call' && !healthyIds.has(block.id)))
+        : []
+      writes.push({
+        type: 'assistant/message',
+        surfaceOp: 'append',
+        data: {
+          turn: turnMap.get(data.turn),
+          step: data.step,
+          message: {
+            id: randomUUID(),
+            role: 'assistant',
+            content,
+            source: replaySource(source, replayId, event.seq),
+          },
+          stream: [],
+          ...(data.interrupted === true ? { interrupted: true } : {}),
+        },
+      })
+      assistantSeqById.set(event.seq, predicted)
+      lastAssistantSeq = predicted
+      seqOf()
+      continue
+    }
+    if (event.type === 'tool/call') {
+      if (!pairedResultIds.has(data.callId)) continue
+      writes.push({
+        type: 'tool/call',
+        data: { turn: turnMap.get(data.turn), step: data.step, callId: data.callId, name: data.name, arguments: data.arguments },
+      })
+      seqOf()
+      continue
+    }
+    if (event.type === 'tool/result') {
+      const callId = data.message && data.message.source ? data.message.source.callId : data.callId
+      if (!pairedResultIds.has(callId)) continue
+      const message = data.message
+      const source = replaySource(message && message.source, replayId, event.seq)
+      // The TOOL_NOT_STARTED repair is accepted only without sourceEventSeqs;
+      // ordinary results remap theirs onto the copied assistant message.
+      let sourceEventSeqs
+      if (!repairIds.has(callId)) {
+        const remapped = Array.isArray(event.sourceEventSeqs)
+          ? event.sourceEventSeqs.map((seq) => assistantSeqById.get(seq)).filter((seq) => typeof seq === 'number')
+          : []
+        if (remapped.length > 0) sourceEventSeqs = remapped
+        else if (typeof lastAssistantSeq === 'number') sourceEventSeqs = [lastAssistantSeq]
+      }
+      const originalMessage = message || {}
+      const rest = { ...originalMessage }
+      delete rest.id
+      delete rest.content
+      delete rest.source
+      // The interrupted-repair carrier must keep its contract-shaped id
+      // (`interrupted-tool-result-<callId>-<n>`): the validator refuses a repair
+      // whose id does not match, and a random id breaks it. The suffix is the
+      // copy's own predicted seq, so the identity stays self-describing.
+      const messageId = repairIds.has(callId) ? `interrupted-tool-result-${callId}-${predicted}` : randomUUID()
+      writes.push({
+        type: 'tool/result',
+        surfaceOp: 'append',
+        ...(sourceEventSeqs === undefined ? {} : { sourceEventSeqs }),
+        data: {
+          turn: turnMap.get(data.turn),
+          step: data.step,
+          message: {
+            ...rest,
+            id: messageId,
+            content: originalMessage.content ?? [],
+            source,
+          },
+          ...(data.error === undefined ? {} : { error: data.error }),
+          ...(data.meta === undefined ? {} : { meta: data.meta }),
+        },
+      })
+      seqOf()
+      continue
+    }
+    // system/message, developer/message and every log-only record are skipped.
+  }
+  return writes
+}
+
+/**
+ * Every human prompt that can currently be edited.
+ *
+ * A prompt that already left the surface (an earlier rollback shadowed it, or a
+ * compaction consumed it) keeps its transcript row on purpose, so it must not
+ * be offered again.
+ *
+ * @param events - complete contiguous raw event log.
+ * @param surfaceNodes - current surface seqs in model order.
+ * @param options - `{ preview }`: whether the deployment can hand attachment
+ *   bytes back, which decides if a chip may offer a thumbnail.
+ * @returns one entry per editable prompt, in conversation order.
+ */
+export function editableTurns(events, surfaceNodes, options = {}) {
+  const eventBySeq = options.bySeq ?? new Map(events.map((event) => [event.seq, event]))
+  const turnOf = options.turnOf ?? turnIndex(events)
+  const head = surfaceNodes[0]
+  const out = []
+  // Surface order, not log order: a prompt rewritten in place travels as a
+  // replace-carrier, which is APPENDED at the end of the log while standing at
+  // the surface position of the wording it replaced. Walking `events` would
+  // report the revision as the newest message in the conversation.
+  for (const seq of surfaceNodes) {
+    const event = eventBySeq.get(seq)
+    if (!event || !isHumanPrompt(event)) continue
+    if (seq === head) continue
+    const { text, attachments } = readMessageText(event)
+    // A replacement carrier is appended after its original turn's bracket has
+    // closed, so turnIndex cannot name its turn. It still stands at that
+    // prompt's position in the conversation: inherit the turn from the event
+    // it replaced, or the editor's turn list loses the row (turn: null).
+    let turn = turnOf.get(seq)
+    if (typeof turn !== 'number' && Array.isArray(event.sourceEventSeqs)) {
+      for (const source of event.sourceEventSeqs) {
+        const inherited = turnOf.get(source)
+        if (typeof inherited === 'number') {
+          turn = inherited
+          break
+        }
+      }
+    }
+    out.push({
+      seq,
+      turn: typeof turn === 'number' ? turn : null,
+      messageId: messageIdOf(event) ?? null,
+      text,
+      attachments,
+      // What the editor draws beside the text: one chip per non-text block,
+      // described by field presence only (see blockSummaries).
+      blocks: blockSummaries(readMessageBlocks(event), options.preview === true),
+    })
+  }
+  return out
+}
+
+/**
+ * The editable text of one content block, plus which field carries it.
+ *
+ * A platform is free to name the reasoning payload `text`, `reasoning` or
+ * `thinking`; the editor reads all three and writes back to the field it read,
+ * so a shape this build has not seen before is still editable.
+ *
+ * @param block - one content block.
+ * @returns `{ kind, text }`, or null when the block carries no editable text.
+ */
+function blockField(block) {
+  if (!block || typeof block !== 'object') return null
+  if (block.type === 'text' && typeof block.text === 'string') return { kind: 'text', text: block.text }
+  if (block.type === 'reasoning' || block.type === 'thinking') {
+    for (const field of ['text', 'reasoning', 'thinking']) {
+      if (typeof block[field] === 'string') return { kind: 'reasoning', text: block[field] }
+    }
+  }
+  return null
+}
+
+/**
+ * Every block of a message an editor may target, in message order.
+ * @param message - a message payload with a `content` array.
+ * @returns `[{ index, kind, text, original, patched }]`.
+ */
+function editableBlocksOf(message) {
+  const content = message && Array.isArray(message.content) ? message.content : []
+  const out = []
+  for (let index = 0; index < content.length; index += 1) {
+    const found = blockField(content[index])
+    if (found === null) continue
+    out.push({ index, kind: found.kind, text: found.text, original: found.text, patched: false })
+  }
+  return out
+}
+
+/**
+ * Every model reply that can currently be rewritten.
+ *
+ * A reply is offered when it carries editable text (output text or a
+ * reasoning/thinking block); a reply without text is skipped. The edit itself
+ * replaces the whole reply through the replay splice.
+ *
+ * @param events - complete contiguous raw event log.
+ * @param surfaceNodes - current surface seqs in model order.
+ * @param options - `{ light, turnOf }`: whether identities only travel (the
+ *   `/state` payload), and a precomputed turn map.
+ * @returns one entry per editable reply, in conversation order.
+ */
+export function editableReplies(events, surfaceNodes, options = {}) {
+  const nodeIndex = new Map(surfaceNodes.map((seq, index) => [seq, index]))
+  const turnOf = options.turnOf ?? turnIndex(events)
+  const head = surfaceNodes[0]
+  // `/state` publishes identities only, so the blocks never leave this function.
+  // Skipping them keeps the per-reply work linear.
+  const light = options.light === true
+  const out = []
+  for (const event of events) {
+    if (!isAssistantReply(event)) continue
+    if (!nodeIndex.has(event.seq)) continue
+    if (event.seq === head) continue
+    const data = event.data && typeof event.data === 'object' ? event.data : {}
+    const message = data.message && typeof data.message === 'object' ? data.message : data
+    const blocks = editableBlocksOf(message)
+    if (blocks.length === 0) continue
+    const text = blocks.filter((block) => block.kind === 'text').map((block) => block.text).join('\n')
+    if (text.trim() === '') continue
+    const turn = turnOf.get(event.seq)
+    let listed = blocks.map((block) => ({ ...block, seq: event.seq }))
+    out.push({
+      ...(light ? {} : { blocks: listed }),
+      seq: event.seq,
+      turn: typeof turn === 'number' ? turn : null,
+      messageId: messageIdOf(event) ?? null,
+      text,
+      // For a reply these are the blocks a text-only rewrite would drop:
+      // tool calls and any other non-editable content.
+      attachments: readMessageBlocks(event).filter((block) => !isTextBlock(block)).length,
+      patched: false,
+    })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// host service plumbing
+// ---------------------------------------------------------------------------
+
+class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message)
+    this.name = 'HttpError'
+    this.status = status
+    this.code = code
+  }
+}
+
+// A session id travels in two spellings: the raw uuid and `session-<uuid>`.
+// The store, the persistence directories and the workspace rows disagree about
+// which one they hold, so every lookup tries both.
+function idVariants(sessionId) {
+  const out = new Set([sessionId])
+  if (sessionId.startsWith('session-')) out.add(sessionId.slice('session-'.length))
+  else out.add(`session-${sessionId}`)
+  return [...out]
+}
+
+function findLiveSession(ctx, sessionId) {
+  const sessions = ctx.get('sessions')
+  if (!sessions || typeof sessions.get !== 'function') return undefined
+  for (const variant of idVariants(sessionId)) {
+    const found = sessions.get(variant)
+    if (found) return found
+  }
+  return undefined
+}
+
+// Resolve the live Session that owns the append. An already-open session is
+// used directly; a cold one is resumed through the official controller, which
+// is exactly what the web UI does when the user opens it.
+/**
+ * The live agent whose loop owns this session's turn counter, when one exists.
+ * @param ctx - plugin context.
+ * @param sessionId - session to resolve.
+ * @returns the agent, or undefined (cold session, or no controller mounted).
+ */
+async function resolveLoopAgent(ctx, sessionId) {
+  const controller = ctx.get('sessionController')
+  if (!controller || typeof controller.resolveAgent !== 'function') return undefined
+  try {
+    const result = await controller.resolveAgent(sessionId)
+    return result && result.agent ? result.agent : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function resolveSession(ctx, sessionId) {
+  const live = findLiveSession(ctx, sessionId)
+  if (live) return live
+  const controller = ctx.get('sessionController')
+  if (controller && typeof controller.resolveAgent === 'function') {
+    try {
+      const result = await controller.resolveAgent(sessionId)
+      if (result && result.agent && result.agent.session) return result.agent.session
+    } catch {
+      // fall through to the explicit failure below
+    }
+  }
+  return undefined
+}
+
+/**
+ * Make the live agent loop agree with a turn this plugin opened in the log.
+ *
+ * The loop keeps its own counter in an idle-phase field (`phase.lastTurn`): it
+ * is seeded when the loop is constructed from the projection and advanced only
+ * by turns the loop itself opens. A reply edit has to open a turn - the read
+ * path admits an `assistant/message` only inside an open turn and step - so
+ * afterwards that field still names the turn this plugin consumed, and the
+ * loop's next run would open the same number. That collides: both turn/start
+ * events claim one number and the log fails its next load
+ * (`turn/start does not open the expected turn`), which is the corruption this
+ * plugin already shipped once and repaired.
+ *
+ * The shape guard is deliberate and the failure is soft: if the loop is not
+ * idle, or its shape is not what this expects, nothing is touched and the
+ * caller records why. The sibling plugin dsh-rerun-turn solves the same
+ * problem the same way (`syncLoopTurn`); there is no official seam for it.
+ *
+ * @param agent - the live loop agent, when one exists.
+ * @param maxTurn - the highest turn now in the log.
+ * @returns `'synced' | 'already-current' | 'unavailable'`.
+ */
+export function syncLoopTurn(agent, maxTurn) {
+  try {
+    const phase = agent && agent.phase
+    if (!phase || typeof phase !== 'object' || phase.kind !== 'idle' || typeof phase.lastTurn !== 'number') {
+      return 'unavailable'
+    }
+    if (maxTurn > phase.lastTurn) {
+      phase.lastTurn = maxTurn
+      return 'synced'
+    }
+    return 'already-current'
+  } catch {
+    return 'unavailable'
+  }
+}
+
+function eventsFromLive(session) {
+  if (session && typeof session.snapshotEvents === 'function') {
+    try {
+      const events = session.snapshotEvents()
+      if (Array.isArray(events)) return events
+    } catch {
+      // fall through to the query service
+    }
+  }
+  return undefined
+}
+
+// Live-preferred read through the public query service; the live session's own
+// snapshot is the fallback when the service is absent.
+async function readEvents(ctx, sessionId) {
+  // A session the host has open answers from memory. Going through the query
+  // service instead makes the route re-decode the whole log from disk first:
+  // measured 1.4 s for a 15 MB log, while every computation this route does on
+  // top of it adds up to a few tens of milliseconds. That read was the entire
+  // reason the edit entry took seconds to appear.
+  const live = eventsFromLive(findLiveSession(ctx, sessionId))
+  if (live !== undefined && live.length > 0) return live
+  const query = ctx.get('sessionQuery')
+  if (query && typeof query.readSession === 'function') {
+    try {
+      const snapshot = await query.readSession(sessionId)
+      if (snapshot && Array.isArray(snapshot.events)) return snapshot.events
+    } catch {
+      // fall through to the live snapshot
+    }
+  }
+  const events = eventsFromLive(findLiveSession(ctx, sessionId))
+  return events ?? null
+}
+
+function surfaceOf(ctx, sessionId, events) {
+  const live = findLiveSession(ctx, sessionId)
+  const nodes = live && live.surface && Array.isArray(live.surface.nodes) ? live.surface.nodes : undefined
+  return nodes ?? foldSurface(events).nodes
+}
+
+// The append is committed in memory the moment `session.append` returns; the
+// persistence writer buffers asynchronously. Await the official durability
+// checkpoint so a reload or a DSH restart still sees the rollback.
+async function flushSession(ctx, session) {
+  const errors = []
+  const sessions = ctx.get('sessions')
+  if (sessions && typeof sessions.flush === 'function') {
+    try {
+      await Promise.race([sessions.flush(session), new Promise((resolve) => setTimeout(resolve, FLUSH_DEADLINE_MS))])
+      return { flushed: true }
+    } catch (error) {
+      errors.push(String((error && error.message) || error))
+    }
+  } else {
+    errors.push('sessions.flush unavailable')
+  }
+  const persistence = ctx.get('sessionPersistence')
+  if (persistence && typeof persistence.flush === 'function') {
+    try {
+      await Promise.race([persistence.flush(), new Promise((resolve) => setTimeout(resolve, FLUSH_DEADLINE_MS))])
+      return { flushed: true }
+    } catch (error) {
+      errors.push(String((error && error.message) || error))
+    }
+  } else {
+    errors.push('sessionPersistence.flush unavailable')
+  }
+  return { flushed: false, flushError: errors.join(' | ') }
+}
+
+// --- attachment admission ----------------------------------------------------
+//
+// The platform's durable store is the only path by which bytes become a
+// reference a session may cite (@deepseek-ai/dsh-attachment's `AttachmentStore`;
+// the local backend is @deepseek-ai/dsh-attachment-local). It is resolved at
+// REQUEST time, never assumed: a deployment that mounts none must keep working
+// exactly as this plugin did before blocks travelled at all - text only, with
+// the editor saying so - and one that mounts a store later starts working with
+// no restart.
+
+/**
+ * The durable attachment store this deployment mounts, when it has one.
+ *
+ * Candidate names are probed the way the platform's own consumers reach it
+ * (`ctx.get('attachments')`, e.g. dsh-acp). An object is only accepted when it
+ * can actually admit something: a service that merely shares the name must not
+ * make the editor promise to keep a block the host cannot store.
+ *
+ * @param ctx - plugin context.
+ * @returns the store, or null when the deployment mounts none.
+ */
+export function resolveAttachmentStore(ctx) {
+  if (!ctx || typeof ctx.get !== 'function') return null
+  for (const name of ATTACHMENT_SERVICES) {
+    let store
+    try {
+      store = ctx.get(name)
+    } catch {
+      store = null
+    }
+    if (!store || typeof store !== 'object') continue
+    if (typeof store.saveImage === 'function' || typeof store.saveFile === 'function') return store
+  }
+  return null
+}
+
+/**
+ * Whether this deployment can hand attachment bytes back for a chip thumbnail.
+ * @param store - the resolved store, or null.
+ * @returns true when a read path exists.
+ */
+export function canPreviewAttachments(store) {
+  return Boolean(store) && (typeof store.readImage === 'function' || typeof store.fileHostPath === 'function')
+}
+
+/**
+ * Decode one upload exactly the way the platform's wire admission does.
+ *
+ * Canonical base64 only (the platform's `admission.js` test): a payload whose
+ * re-encoding differs is refused rather than silently decoded into different
+ * bytes than the browser meant to send.
+ *
+ * @param data - base64 text.
+ * @returns the decoded bytes.
+ * @throws {HttpError} 400 `invalid` for anything but bounded canonical base64.
+ */
+function decodeUpload(data) {
+  if (typeof data !== 'string' || data === '') throw new HttpError(400, 'invalid', 'an upload carried no data')
+  if (data.length > MAX_UPLOAD_BYTES * 2) throw new HttpError(400, 'invalid', 'an upload is too large')
+  const decoded = Buffer.from(data, 'base64')
+  if (decoded.toString('base64') !== data) throw new HttpError(400, 'invalid', 'an upload is not canonical base64')
+  if (decoded.byteLength > MAX_UPLOAD_BYTES) throw new HttpError(400, 'invalid', 'an upload is too large')
+  return new Uint8Array(decoded)
+}
+
+/**
+ * Admit one uploaded payload and hand back the block that cites it.
+ *
+ * The STORE decides the shape, not this plugin: bytes it accepts as an image
+ * become the platform's image block, anything else is stored verbatim as a file
+ * block. That is the platform's own vocabulary (`AttachmentStore.saveImage` /
+ * `saveFile`, and `admitPromptContent` builds the same two shapes), and it is
+ * the only place a block type is named in the whole edit path - a block the
+ * user did not touch never passes through here at all.
+ *
+ * @param store - the resolved attachment store.
+ * @param upload - `{ data, mediaType?, name? }`.
+ * @returns the content block citing the durable reference.
+ * @throws {HttpError} 400 `attachment-refused` when the store refuses it.
+ */
+export async function admitUpload(store, upload) {
+  const data = decodeUpload(upload.data)
+  const name = typeof upload.name === 'string' && upload.name !== '' ? upload.name : undefined
+  const mediaType = typeof upload.mediaType === 'string' && upload.mediaType !== '' ? upload.mediaType : undefined
+  // The store's own advertised media types decide whether it can take this as
+  // an image; without that list, the declared type family is the only signal.
+  const imageTypes = store.imageLimits && Array.isArray(store.imageLimits.mediaTypes) ? store.imageLimits.mediaTypes : null
+  const asImage = mediaType !== undefined && typeof store.saveImage === 'function' &&
+    (imageTypes === null ? mediaType.startsWith('image/') : imageTypes.includes(mediaType))
+  try {
+    if (asImage) {
+      const ref = await store.saveImage(name === undefined ? { data, mediaType } : { data, mediaType, name })
+      return { type: 'image', attachment: ref }
+    }
+    if (typeof store.saveFile !== 'function') {
+      throw new HttpError(400, 'attachment-refused', 'this deployment can only store images')
+    }
+    const ref = await store.saveFile(name === undefined ? { data } : { data, name })
+    return { type: 'file', attachment: ref }
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    // The store's own refusal (too many images, wrong bytes, an unwritable
+    // root) is reported as-is and NOTHING is written: admission runs before the
+    // first append, so a refused upload can never leave a half-built carrier.
+    const detail = String((error && error.message) || error)
+    throw new HttpError(400, 'attachment-refused', detail)
+  }
+}
+
+/**
+ * The bytes of one block's attachment, for a chip's thumbnail.
+ *
+ * A display-only read, deliberately kept out of the edit path. It answers from
+ * whatever read seam the mounted store offers - an image reader, or the host
+ * path of a verbatim file - and gives up quietly when neither exists, because a
+ * chip without a picture is still a usable chip. The block is located by the
+ * seq of the message and its index inside that message's content, and the only
+ * authorization is that the session's own log really does cite it: the same bar
+ * the platform's attachment RPC applies before handing bytes over.
+ *
+ * @param ctx - plugin context.
+ * @param sessionId - the session whose log owns the block.
+ * @param seq - seq of the message event.
+ * @param index - the block's index in that message's content.
+ * @returns `{ data, mediaType }`, or null when there is nothing to serve.
+ */
+export async function attachmentBytes(ctx, sessionId, seq, index) {
+  const events = await readEvents(ctx, sessionId)
+  if (!events) return null
+  const event = events.find((item) => item && item.seq === seq)
+  if (!event) return null
+  const block = readMessageBlocks(event)[index]
+  if (!block || typeof block !== 'object') return null
+  const ref = block.attachment
+  if (!ref || typeof ref !== 'object' || typeof ref.attachmentId !== 'string' || ref.attachmentId === '') return null
+  if (typeof ref.bytes === 'number' && ref.bytes > MAX_PREVIEW_BYTES) return null
+  const store = resolveAttachmentStore(ctx)
+  if (store === null) return null
+  if (typeof store.readImage === 'function') {
+    try {
+      const stored = await store.readImage(ref)
+      if (stored && stored.data) {
+        const mediaType = stored.ref && typeof stored.ref.mediaType === 'string' ? stored.ref.mediaType : ref.mediaType
+        return { data: Buffer.from(stored.data), mediaType: typeof mediaType === 'string' ? mediaType : undefined }
+      }
+    } catch {
+      // Not an image reference; a stored file is read below.
+    }
+  }
+  if (typeof store.fileHostPath === 'function') {
+    try {
+      const path = store.fileHostPath(ref)
+      if (typeof path === 'string' && path !== '') return { data: await readFile(path), mediaType: undefined }
+    } catch {
+      // The reference resolves to nothing this deployment can serve.
+    }
+  }
+  return null
+}
+
+// --- operations --------------------------------------------------------------
+
+/**
+ * A reply's identity, without its words.
+ *
+ * One reply carries every reasoning and answer block of its **turn**, so a long
+ * session's reply list is tens of megabytes: measured 291 replies = 27.9 MB, and
+ * a single `/state` took 13 seconds - long enough that the browser showed no edit
+ * entry, and slow enough to look like the plugin had not loaded at all. The words
+ * are fetched when the user actually wants them (`/reply`).
+ *
+ * @param {object} entry - one entry from `editableReplies`.
+ * @returns {object} the identity-only projection.
+ */
+export function lightReply(entry) {
+  return {
+    seq: entry.seq,
+    turn: entry.turn,
+    messageId: entry.messageId,
+    attachments: entry.attachments,
+    textLength: typeof entry.text === 'string' ? entry.text.length : 0,
+    blockCount: Array.isArray(entry.blocks) ? entry.blocks.length : 0,
+  }
+}
+
+/**
+ * One reply's full wording and blocks, for a copy press or an opened editor.
+ *
+ * @param ctx - plugin context.
+ * @param {string} sessionId - the session.
+ * @param {object} config - resolved config.
+ * @param {string} messageId - the reply's message id.
+ * @returns {Promise<object|null>} `{ text, blocks, attachments }`, or null.
+ */
+async function replyOf(ctx, sessionId, config, messageId) {
+  const events = await readEvents(ctx, sessionId)
+  if (!events) return null
+  const folded = foldSurface(events)
+  const entry = editableReplies(events, folded.nodes).find((candidate) => candidate.messageId === messageId)
+  if (entry === undefined) return null
+  return { text: entry.text, blocks: entry.blocks, attachments: entry.attachments }
+}
+
+// --- /state 的缓存与单飞 ------------------------------------------------------
+//
+// `/state` 每次都要 `foldSurface` + rollbackLedger + editableTurns +
+// editableReplies，全是整份事件的线性扫描。轮询、行增长、多个面板同时问时
+// 这些计算会重复很多遍 —— 2026-11-23 宿主被占满（234 连接 / 2.4G RSS）就是
+// 这类路径叠出来的。日志只追加，所以 `事件数 + 最后 seq` 就是它的指纹；
+// 指纹没变直接返回上次的 payload，一次计算都不做。
+// 同一会话的并发请求共享同一个 Promise（单飞），不做各算各的。
+const STATE_CACHE_LIMIT = 8
+const stateCache = new Map()
+const stateInflight = new Map()
+
+/**
+ * `config` 决定 payload 的形状（editorStyle、confirm 会随 /state 发布），
+ * 同一条日志在不同配置下 payload 不同，缓存键必须把它带上。
+ * @param {object} config - 已解析的配置。
+ * @returns {string} 指纹。
+ */
+function configSignature(config) {
+  return [config.editorStyle ?? '', config.confirm === true ? 'c' : '-'].join('|')
+}
+
+/**
+ * 同一会话的并发请求共享一次计算。
+ * @param {string} sessionId - 会话 id。
+ * @param {() => Promise<object>} compute - 计算函数。
+ * @returns {Promise<object>} payload。
+ */
+function singleFlight(sessionId, compute) {
+  const running = stateInflight.get(sessionId)
+  if (running !== undefined) return running
+  const pending = compute().finally(() => {
+    stateInflight.delete(sessionId)
+  })
+  stateInflight.set(sessionId, pending)
+  return pending
+}
+
+async function stateOf(ctx, sessionId, config) {
+  return singleFlight(sessionId, () => computeState(ctx, sessionId, config))
+}
+
+async function computeState(ctx, sessionId, config) {
+  const events = await readEvents(ctx, sessionId)
+  if (!events) {
+    // A named session with nothing in it yet is an EMPTY session, not a failed
+    // one: the editor opens with nothing to edit, and the next refresh picks the
+    // log up once it exists. Answering 404 here is what the panel printed as
+    // "状态加载失败，稍后重试。". The capability probe still runs, because "what
+    // can this deployment do" does not depend on the log.
+    noteRequest({ kind: 'state', sessionId, ok: true, code: 'session-empty' })
+    const store = resolveAttachmentStore(ctx)
+    return {
+      hidden: [],
+      edits: 0,
+      revisions: [],
+      surface: [],
+      turns: [],
+      replies: [],
+      mode: 'replay',
+      live: false,
+      busy: false,
+      lastSeq: -1,
+      capabilities: { attachments: store !== null, preview: canPreviewAttachments(store) },
+      config: {
+        confirm: config.confirm,
+        editorStyle: config.editorStyle,
+      },
+      version: PLUGIN_VERSION,
+    }
+  }
+  const configKey = configSignature(config)
+  const cachedHit = stateCache.get(sessionId)
+  // 命中条件是**事件数组引用相同**，不是内容指纹。
+  //
+  // 指纹（事件数 + 末 seq）会撞：不同会话、或同一会话被重置后重新开始，
+  // 都可能有相同的长度与末 seq，于是拿到别人的 payload（实测测试套件里
+  // 同一 SESSION_ID 的两个 harness 就撞了）。引用相等不会撞 —— 宿主
+  // `append` 之后 `snapshotEvents()` 返回的是新数组，必然重算；同一份没变的
+  // 日志则返回同一个对象，正是要省的那次计算。
+  if (cachedHit !== undefined && cachedHit.eventsRef === events && cachedHit.configKey === configKey) {
+    // 命中的只是"重活"那部分（folded / ledger / turns / replies / patches）。
+    // `live`、`busy`、`capabilities` 必须**每次现算**：它们读的是这一刻的宿主
+    // 状态（会话是否挂着、附件 store 是否 mount），拿旧值会让编辑器承诺它做不到的事
+    // （实测：附件 store 后挂载，缓存把 capabilities 冻结在 attachments:false）。
+    const storeHit = resolveAttachmentStore(ctx)
+    return {
+      ...cachedHit.value,
+      live: Boolean(findLiveSession(ctx, sessionId)),
+      busy: isBusy(events),
+      capabilities: { attachments: storeHit !== null, preview: canPreviewAttachments(storeHit) },
+    }
+  }
+  const folded = foldSurface(events)
+  const bySeq = new Map(events.map((event) => [event.seq, event]))
+  const turnOf = turnIndex(events)
+  const ledger = rollbackLedger(events, { folded, bySeq, turnOf })
+  const live = findLiveSession(ctx, sessionId)
+  // Probed per request: the editor offers what THIS deployment can do right
+  // now, so a store that is unmounted (or not yet mounted) cannot leave the
+  // editor promising to keep blocks the host would have to drop.
+  const store = resolveAttachmentStore(ctx)
+  const turns = editableTurns(events, folded.nodes, { preview: canPreviewAttachments(store), bySeq, turnOf })
+  const replies = editableReplies(events, folded.nodes, { light: true, bySeq, turnOf }).map(lightReply)
+  noteRequest({
+    kind: 'state',
+    sessionId,
+    ok: true,
+    events: events.length,
+    turns: turns.length,
+    replies: replies.length,
+    hidden: ledger.hidden.length,
+    live: Boolean(live),
+  })
+  const payload = {
+    hidden: ledger.hidden,
+    edits: ledger.edits.length,
+    // The window record behind every hidden entry, with the same field names the
+    // apply response uses (`replacementSeq`, `shadowed`, plus the window bounds).
+    // Published so a sibling plugin can follow a rewritten message to its live
+    // node without re-deriving the ledger from the log itself.
+    revisions: ledger.edits,
+    surface: folded.nodes,
+    turns,
+    replies,
+    // The deployment always runs the replay splice: the host's session API does
+    // not expose the in-place projection, so a reply edit appends a correction
+    // and replays the later turns. Published so the browser half never guesses.
+    mode: 'replay',
+    live: Boolean(live),
+    busy: isBusy(events),
+    lastSeq: events.length > 0 ? events[events.length - 1].seq : -1,
+    // What this deployment can do with a block list. `attachments` is the
+    // admission path (a chip the editor may keep) and `preview` is the read
+    // path (a chip that may draw its own thumbnail); both are answered from a
+    // live service probe, so the editor never promises what the host cannot do.
+    capabilities: { attachments: store !== null, preview: canPreviewAttachments(store) },
+    config: {
+      confirm: config.confirm,
+      editorStyle: config.editorStyle,
+    },
+    version: PLUGIN_VERSION,
+  }
+  stateCache.set(sessionId, { eventsRef: events, configKey, value: payload })
+  if (stateCache.size > STATE_CACHE_LIMIT) stateCache.delete(stateCache.keys().next().value)
+  return payload
+}
+
+/**
+ * Build the event that carries one rollback replacement.
+ *
+ * @param plan - the planned window.
+ * @param lastTurn - highest turn number in the log, for a coherent bracket.
+ * @param config - the resolved tunables. `config.carrier` is an internal
+ *   policy field, not a user setting: the prompt-edit call site overrides it
+ *   to `'user/message'` so a revised prompt stands in the human's place, and
+ *   every other caller gets the silent reply carrier.
+ * @param content - the block list the revised prompt carries. Omitted, the
+ *   carrier falls back to the marker text alone, which is what every caller
+ *   that predates block-preserving edits (and the silent developer carrier)
+ *   still asks for.
+ * @returns `{ type, data }` for `session.append`.
+ */
+export function buildCarrier(plan, lastTurn, config, content) {
+  const silent = config.carrier !== 'user/message'
+  if (silent) {
+    // The silent carrier is an empty message that projects to no model message.
+    // It has to be a `developer/message`: the format admits only system-prompt
+    // sources on `system/message`, so an empty plugin-owned system node (what
+    // this used to append) made every session that contained one unreadable -
+    // `SessionFormatError` on load, after a perfectly accepted append. An empty
+    // developer message is legal, dormant, and a replacement never gets a row
+    // of its own (rows are built for append events only), so it is invisible in
+    // the transcript too.
+    return {
+      type: 'developer/message',
+      data: {
+        turn: typeof lastTurn === 'number' ? lastTurn : 0,
+        step: 1,
+        message: {
+          id: randomUUID(),
+          role: 'developer',
+          content: [],
+          source: { kind: `plugin:${PLUGIN_ID}`, editedBy: PLUGIN_ID },
+        },
+      },
+    }
+  }
+  return {
+    type: 'user/message',
+    data: {
+      id: randomUUID(),
+      role: 'user',
+      content: Array.isArray(content) && content.length > 0 ? content : [{ type: 'text', text: config.markerText }],
+      // `kind: 'user'`, NOT a plugin-owned kind. This carrier stands in a human's
+      // place - it IS the wording the user is asking with now - and the platform
+      // owns that judgement: a human prompt is exactly a `user/message` whose
+      // `source.kind` is `'user'`. Writing anything else here made the turn's
+      // prompt unrecognisable to every consumer that tests it -
+      // `dsh-session-turn-outline` (the turn rail and the Trajectory view),
+      // `dsh-client-ui-trajectory`, `dsh-client-ui-chat`, the inbox steering
+      // filter, and `lastPromptAt` on the session list - so an edited turn
+      // showed no prompt at all and `turnOutline` reported `prompt: ""`. The
+      // format's producer-owned kind (`plugin:<id>`) is for messages a plugin
+      // authors in its own voice; a prompt it merely rewrote is not one.
+      // `editedBy` below carries the provenance that `kind` used to.
+      source: { kind: 'user', editedBy: PLUGIN_ID },
+    },
+  }
+}
+
+/**
+ * The new assistant message that carries an edited reply.
+ *
+ * A reply cannot be swapped in place - the validator refuses `sourceEventSeqs`
+ * on an `assistant/message` - so the correction is appended as a fresh reply.
+ * `turn`/`step` are always set because the client keys a reply node by
+ * `turn:step`; leaving them out would make two corrections collide.
+ *
+ * `source.kind` stays `model` so the entry renders and projects exactly like an
+ * ordinary reply, while `editedBy` records honestly that the text was written by
+ * the plugin and not produced by the model.
+ *
+ * @param plan - the planned window, for the original's provider/model.
+ * @param text - the replacement text.
+ * @param turn - the turn the correction lands in (the freshly opened one).
+ * @param step - the step the correction lands in.
+ * @returns `{ type, data }` for `session.append`, to be marked `surfaceOp: 'append'`.
+ */
+export function buildCorrection(plan, text, turn, step) {
+  const source = { kind: 'model', editedBy: PLUGIN_ID }
+  if (typeof plan.provider === 'string' && plan.provider !== '') source.provider = plan.provider
+  if (typeof plan.model === 'string' && plan.model !== '') source.model = plan.model
+  return {
+    type: 'assistant/message',
+    data: {
+      turn: typeof turn === 'number' ? turn : 0,
+      step: typeof step === 'number' ? step : 1,
+      message: {
+        id: randomUUID(),
+        role: 'assistant',
+        content: [{ type: 'text', text }],
+        source,
+      },
+      stream: [],
+    },
+  }
+}
+
+async function applyEdit(ctx, sessionId, body, config) {
+  const text = typeof body.text === 'string' ? body.text : ''
+  if (text.trim() === '') throw new HttpError(400, 'invalid', 'the revised message cannot be empty')
+  if (text.length > MAX_TEXT) throw new HttpError(400, 'invalid', 'the revised message is too long')
+
+  const session = await resolveSession(ctx, sessionId)
+  if (!session || typeof session.append !== 'function') {
+    throw new HttpError(409, 'session-not-active', 'the session is not open in DSH')
+  }
+  const events = await readEvents(ctx, sessionId)
+  if (!events) throw new HttpError(404, 'session-not-found', 'no session log for this id')
+  const busy = isBusy(events)
+
+  const surfaceNodes = surfaceOf(ctx, sessionId, events)
+  const request = {
+    // A block from another step of the same turn names its own seq; that is
+    // the message the projection has to patch.
+    seq: typeof body.targetSeq === 'number' ? body.targetSeq : typeof body.seq === 'number' ? body.seq : undefined,
+    messageId: typeof body.messageId === 'string' ? body.messageId : undefined,
+    turn: typeof body.turn === 'number' ? body.turn : undefined,
+    blockIndex: typeof body.blockIndex === 'number' ? body.blockIndex : undefined,
+    kind: typeof body.kind === 'string' ? body.kind : undefined,
+  }
+  let plan
+  try {
+    plan = planRollback(events, surfaceNodes, request, {})
+  } catch (error) {
+    if (error instanceof EditPlanError) {
+      const status = error.code === 'not-editable' ? 400 : 409
+      throw new HttpError(status, error.code, error.message)
+    }
+    throw error
+  }
+
+  // A running turn is a hard stop for every path that moves the surface: the
+  // prompt rewrite shadows a message the turn may still be reading, and the
+  // replay splice shadows a window and regenerates the tail.
+  if (busy) throw new HttpError(409, 'busy', 'the session is still working')
+
+  // The live surface is the append authority; a node that vanished between the
+  // read and this check means another writer landed first.
+  for (const seq of plan.shadowed) {
+    if (!surfaceNodes.includes(seq)) throw new HttpError(409, 'stale', 'the session changed, retry')
+  }
+
+  // The submitted block list, when the browser half sent one: which of the
+  // message's blocks the user kept, in order, plus anything they just picked.
+  // A caller that sends `text` only is a client from before blocks travelled -
+  // a supported caller, not a broken one: it gets exactly the text-only carrier
+  // this plugin has always written, and the answer says what that cost.
+  let parts = plan.mode === 'prompt' && Array.isArray(body.parts) ? normalizeParts(body.parts, plan.blocks.length) : null
+  let layout = parts === null ? null : planBlockLayout(plan.blocks, parts)
+  // What this deployment can admit, probed NOW rather than remembered: with no
+  // store mounted, nothing can be uploaded and no block may be promised, so the
+  // edit degrades to the text-only carrier - the exact behaviour every release
+  // before this one had - and the answer reports the blocks it had to leave
+  // behind instead of writing a reference nothing can resolve.
+  const store = plan.mode === 'prompt' ? resolveAttachmentStore(ctx) : null
+  if (layout !== null && store === null) {
+    parts = null
+    layout = null
+  }
+
+  // Nothing to write when the revision changes nothing.
+  //
+  // The editor opens prefilled with exactly this text - it comes from
+  // `readMessageText`, the same parse behind `/state`'s `turns[].text` and
+  // `replies[].text` - so "open the editor and save without typing" arrives here
+  // as an exact string match. It must not write: every write is a replacement
+  // event (and, for a reply, a synthetic turn plus a fresh answer), so an
+  // unchanged save used to add a revision with no revision behind it and a whole
+  // turn to the rail while the conversation had not moved at all.
+  //
+  // Since blocks travel, the same question is asked of the whole message: the
+  // carrier is rebuilt from the submitted list and compared against the original
+  // block for block (see sameJson), so a save that keeps every block where it was
+  // writes nothing either. A caller that sends text only keeps the original,
+  // narrower test - its carrier IS text-only by construction, and comparing that
+  // against a message with a picture in it would turn "I changed nothing" into a
+  // write that drops the picture.
+  //
+  // Compared verbatim, deliberately, which is the same caliber the editor was
+  // filled with: a trailing space is a real difference and keeps the old
+  // behaviour, and nothing here trims (the only trim in this function is the
+  // emptiness check above, which is about validity, not equality).
+  //
+  // The answer is a FLAG, not a refusal: the editor's "re-run" button saves
+  // first and re-runs regardless, and its whole point is that the user wants the
+  // turn regenerated even when the wording is what it already was. So the caller
+  // decides what happens next, and this returns before anything is appended.
+  const keepsEveryBlock = parts !== null && layout !== null && layout.added === 0 &&
+    sameJson(assembleBlocks(plan.blocks, layout, [], text), plan.blocks)
+  if (text === plan.original && (parts === null || keepsEveryBlock)) {
+    return {
+      kind: plan.mode,
+      applied: false,
+      unchanged: true,
+      // Nothing left the surface, so nothing is shadowed: the caller must not
+      // hide a row on account of this answer.
+      shadowed: [],
+      original: plan.original,
+      // Nothing was written, so nothing was left behind either - and the
+      // message's blocks are the ones it already had.
+      dropped: false,
+      blocks: blockSummaries(plan.blocks, canPreviewAttachments(store)),
+    }
+  }
+
+  // Admission happens here, BEFORE the first append and outside the try blocks
+  // below: a refused upload must not be able to leave a rollback (or a synthetic
+  // turn) behind in the log. The blocks come back in slot order, which is the
+  // order the layout put them in.
+  const admitted = []
+  if (layout !== null) {
+    for (const slot of layout.slots) {
+      if (slot.kind === 'add') admitted.push(await admitUpload(store, slot.upload))
+    }
+  }
+  const content = layout === null ? [{ type: 'text', text }] : assembleBlocks(plan.blocks, layout, admitted, text)
+  // Whether this save left non-text blocks behind, told to the caller instead of
+  // being discovered later: true for a reply (its tool calls and reasoning
+  // cannot survive a replacement) and true for a message rewritten without its
+  // blocks. False whenever the carrier really did carry them.
+  const dropped = layout === null && plan.blocks.some((block) => !isTextBlock(block))
+
+  // A revised prompt has to (a) replace the old wording in the model context and
+  // (b) NOT be answered. The platform answers any user message it finds on the
+  // surface, so the revision cannot be *appended* - appending one made the loop
+  // answer it, and the next save added another copy (three "你好" bubbles). It
+  // travels as the rollback's replacement instead: a replace-type carrier, which
+  // removes the old prompt and stands in its place, in one event.
+  // A reply edit needs somewhere to land: `assistant/message` (and any message
+  // with a step coordinate) is only readable inside an OPEN turn and step, and
+  // opening one in the log is what advances the runtime's own turn counter too
+  // (it projects `lastTurn` from every turn/start it observes). A prompt edit
+  // does not: `user/message` carries the revision and needs no turn.
+  const editTurn = plan.mode === 'reply' ? nextTurnOf(events) : lastTurnOf(events)
+  // One identity for the whole reply splice: every copy the replay appends
+  // carries it, so a later reader (or a sibling plugin) can tell a replayed turn
+  // from the one it retired without re-deriving anything.
+  const replayId = plan.mode === 'reply' ? randomUUID() : null
+  // Resolved BEFORE the appends so the loop counter can be re-pointed in the
+  // same tick as the writes, not after an await that lets the loop start.
+  const loopAgent = plan.mode === 'reply' ? await resolveLoopAgent(ctx, sessionId) : undefined
+  const carrier = buildCarrier(plan, editTurn, plan.mode === 'prompt' ? { ...config, carrier: 'user/message', markerText: text } : config, content)
+  if (plan.mode === 'reply') {
+    try {
+      session.append('turn/start', { turn: editTurn })
+      session.append('step/start', { turn: editTurn, step: 1 })
+    } catch (error) {
+      return {
+        kind: 'reply',
+        applied: false,
+        applyError: `could not open a turn for the correction: ${String((error && error.message) || error)}`,
+        shadowed: plan.shadowed,
+        dropped,
+      }
+    }
+  }
+  let replacement
+  try {
+    // A replacement carrier has to be a surface event with non-empty
+    // `sourceEventSeqs` coverage of the whole shadowed window. An assistant
+    // message forbids `sourceEventSeqs` outright, so the carrier is either an
+    // empty `developer/message` (default: dormant, invisible to the model, and
+    // never given a row of its own because rows are built for appends) or a
+    // short `user/message` marker.
+    replacement = session.append(carrier.type, carrier.data, {
+      surfaceOp: { op: 'replace', startSeq: plan.startSeq, endSeq: plan.endSeq },
+      sourceEventSeqs: plan.shadowed,
+    })
+  } catch (error) {
+    throw new HttpError(409, 'stale', `the surface refused the rollback: ${String((error && error.message) || error)}`)
+  }
+
+  // A prompt edit saved here: the carrier that replaced the window IS the
+  // revised prompt, so the model reads it as the user's wording from here on.
+  // Nothing is prompted and nothing else needs writing.
+  if (plan.mode === 'prompt') {
+    const flush = await flushSession(ctx, session)
+    return {
+      kind: 'prompt',
+      replacementSeq: replacement.seq,
+      applied: true,
+      shadowed: plan.shadowed,
+      dropped,
+      // What the carrier now carries, described exactly the way /state describes
+      // it. The browser half adopts this for the row it re-draws before its own
+      // refresh lands - without it a second save could not know which blocks are
+      // still there and would rewrite the message text-only.
+      blocks: blockSummaries(content, canPreviewAttachments(store)),
+      ...flush,
+    }
+  }
+
+  // Step two of a reply edit: the correction itself, inside the turn just
+  // opened. An `assistant/message` may never carry `sourceEventSeqs`, so it can
+  // never be a replacement carrier (checked against the real validator, not
+  // assumed); it is appended in the same shape the agent loop records a reply,
+  // and the model goes on seeing the edited text as its own answer.
+  const correction = buildCorrection(plan, text, editTurn, 1)
+  let appended
+  try {
+    appended = session.append(correction.type, correction.data, { surfaceOp: 'append' })
+    // Close the step and the turn behind the corrected reply: the host anchors
+    // a turn's tail (duration, action strip) at its last `turn/end`, and the
+    // format only reads a step message inside an open turn and step.
+    session.append('step/end', { turn: editTurn, step: 1 })
+    session.append('turn/end', { turn: editTurn, reason: { kind: 'completed' } })
+  } catch (error) {
+    const failedFlush = await flushSession(ctx, session)
+    return {
+      kind: 'reply',
+      replacementSeq: replacement.seq,
+      applied: false,
+      applyError: `the corrected reply was refused: ${String((error && error.message) || error)}`,
+      shadowed: plan.shadowed,
+      dropped,
+      ...failedFlush,
+    }
+  }
+
+  // Step three: put every later turn back behind the correction, as fresh
+  // copies. This is the same infix splice dsh-rerun-turn performs after a
+  // regenerated answer - shadow the tail, write the new reply, replay what
+  // followed - with the user's text taking the place of the model call.
+  let replay = null
+  if (typeof plan.replayFrom === 'number' && typeof plan.logTo === 'number') {
+    const writes = buildReplayWrites(events, plan, editTurn + 1, replayId, session.seq)
+    let replayed = 0
+    let replayError = null
+    try {
+      for (const write of writes) {
+        const options = {}
+        if (write.surfaceOp !== undefined) options.surfaceOp = write.surfaceOp
+        if (write.sourceEventSeqs !== undefined) options.sourceEventSeqs = write.sourceEventSeqs
+        session.append(write.type, write.data, options)
+        replayed += 1
+      }
+    } catch (error) {
+      replayError = String((error && error.message) || error)
+    }
+    const playedMax = writes.reduce((max, write) => {
+      const turn = write.data && typeof write.data.turn === 'number' ? write.data.turn : 0
+      return turn > max ? turn : max
+    }, 0)
+    replay = {
+      id: replayId,
+      replayed,
+      total: writes.length,
+      turns: writes.reduce((count, write) => count + (write.type === 'turn/start' ? 1 : 0), 0),
+      ...(replayError === null ? {} : { error: replayError }),
+    }
+    // The replayed turns are closed in the log but were never opened by the
+    // live loop: re-point its idle counter at the highest one, synchronously.
+    const loopTurn = syncLoopTurn(loopAgent, playedMax > editTurn ? playedMax : editTurn)
+    if (loopTurn === 'unavailable') {
+      noteRequest({ kind: 'reply', sessionId, ok: replayError === null, loopTurn, turn: editTurn, replayId, replayed })
+    }
+    const corrected = await flushSession(ctx, session)
+    return {
+      kind: 'reply',
+      replacementSeq: replacement.seq,
+      appendedSeq: appended.seq,
+      applied: true,
+      loopTurn,
+      replay,
+      shadowed: plan.shadowed,
+      dropped,
+      ...corrected,
+    }
+  }
+
+  // No later turn to replay: the correction is the last answer in the log.
+  // The synthetic turn still moved the loop's counter; sync it the same way.
+  const loopTurn = syncLoopTurn(loopAgent, editTurn)
+  if (loopTurn === 'unavailable') {
+    noteRequest({ kind: 'reply', sessionId, ok: true, loopTurn, turn: editTurn, replayId })
+  }
+  const corrected = await flushSession(ctx, session)
+  return {
+    kind: 'reply',
+    replacementSeq: replacement.seq,
+    appendedSeq: appended.seq,
+    applied: true,
+    loopTurn,
+    replay: null,
+    shadowed: plan.shadowed,
+    dropped,
+    ...corrected,
+  }
+}
+
+// --- tool --------------------------------------------------------------------
+
+/**
+ * Session id the calling agent runs in, when the tool context exposes one.
+ * @param exec - tool execution context.
+ * @returns the session id, or undefined when the caller has no agent.
+ */
+function sessionIdFromExec(exec) {
+  const agent = exec && exec.agent
+  const session = agent && agent.session
+  if (session && typeof session.id === 'string' && session.id !== '') return session.id
+  if (agent && typeof agent.sessionId === 'string' && agent.sessionId !== '') return agent.sessionId
+  if (exec && typeof exec.sessionId === 'string' && exec.sessionId !== '') return exec.sessionId
+  return undefined
+}
+
+// --- http --------------------------------------------------------------------
+
+function isLoopbackAddress(address) {
+  if (typeof address !== 'string' || address.length === 0) return false
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1' || address.startsWith('127.')
+}
+
+function isLocalHostHeader(host) {
+  if (typeof host !== 'string' || host.length === 0) return false
+  const trimmed = host.trim().toLowerCase()
+  // A bracketed IPv6 literal keeps its colons, so the port can only be split
+  // off after the closing bracket, and nothing but an optional port may follow.
+  if (trimmed.startsWith('[')) {
+    const end = trimmed.indexOf(']')
+    if (end === -1) return false
+    const rest = trimmed.slice(end + 1)
+    if (rest !== '' && !/^:[0-9]+$/.test(rest)) return false
+    return trimmed.slice(1, end) === '::1'
+  }
+  const match = /^([^:]*)(?::([0-9]+))?$/.exec(trimmed)
+  if (match === null) return false
+  // Exact matches only: a name like `127.0.0.1.evil.test` must not pass.
+  return match[1] === 'localhost' || match[1] === '127.0.0.1' || match[1] === '::1'
+}
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+  })
+  res.end(payload)
+}
+
+// The body limit is the upload limit: a revised message with blocks arrives as
+// base64 inside this JSON, so /apply asks for a larger ceiling than the tiny
+// default. The read is refused rather than truncated, and the socket keeps
+// draining so the refusal can still be answered.
+function readBody(req, limit = 1e6) {
+  return new Promise((resolve, reject) => {
+    let data = ''
+    let refused = false
+    req.on('data', (chunk) => {
+      if (refused) return
+      data += chunk
+      if (data.length > limit) {
+        refused = true
+        data = ''
+        reject(new HttpError(413, 'invalid', 'the request body is too large'))
+      }
+    })
+    req.on('end', () => {
+      if (!refused) resolve(data)
+    })
+    req.on('error', (error) => {
+      if (!refused) reject(error)
+    })
+    req.on('aborted', () => {
+      if (!refused) reject(new Error('aborted'))
+    })
+  })
+}
+
+// Rewriting the derived context is destructive for the model, so every route
+// demands a loopback socket, a loopback Host header, and a same-origin check
+// when the browser sends Origin.
+function guard(req, res) {
+  if (!isLoopbackAddress(req.socket && req.socket.remoteAddress)) {
+    sendJson(res, 403, { ok: false, code: 'forbidden', error: 'loopback only' })
+    return false
+  }
+  const host = req.headers.host
+  if (!isLocalHostHeader(host)) {
+    sendJson(res, 403, { ok: false, code: 'forbidden', error: 'unexpected host' })
+    return false
+  }
+  const origin = req.headers.origin
+  if (typeof origin === 'string' && origin.length > 0) {
+    let originHost = null
+    try {
+      originHost = new URL(origin).host
+    } catch {
+      originHost = null
+    }
+    if (originHost !== host) {
+      sendJson(res, 403, { ok: false, code: 'forbidden', error: 'cross-origin request' })
+      return false
+    }
+  }
+  return true
+}
+
+function sessionIdFromQuery(url) {
+  try {
+    return (new URL(url, 'http://localhost').searchParams.get('sessionId') || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+function requireSessionId(value) {
+  if (!value) throw new HttpError(400, 'invalid', 'sessionId required')
+  if (!SESSION_ID_RE.test(value)) throw new HttpError(400, 'invalid', 'invalid session id')
+  return value
+}
+
+/** A prompt name: 1-120 characters, no control characters, trimmed. */
+function cleanPromptName(value) {
+  if (typeof value !== 'string') throw new HttpError(400, 'invalid', 'name must be a string')
+  const name = value.trim()
+  if (name === '' || name.length > 120) throw new HttpError(400, 'invalid', 'name must be 1-120 characters')
+  if (/[\u0000-\u001f\u007f]/.test(name)) throw new HttpError(400, 'invalid', 'name cannot contain control characters')
+  return name
+}
+
+/** The largest single prompt/override/extra text this plugin accepts. */
+const PROMPT_TEXT_LIMIT = 200000
+
+/**
+ * The built-in baseline preset, named `Default`.
+ *
+ * It is not stored. Its text is derived at read time from the host's own
+ * assembly for the session being viewed - the sections the client ships with,
+ * with none of this plugin's edits - so the vanilla strings can never be
+ * edited away, renamed, or deleted: they are what every session starts from.
+ * A user may copy it into an editable prompt; writing over the name is
+ * refused, which is what keeps the baseline recoverable forever.
+ */
+const BUILTIN_PRESET = 'Default'
+
+/** Case-insensitive match against the reserved built-in name. */
+function isBuiltinPresetName(value) {
+  return typeof value === 'string' && value.trim().toLowerCase() === BUILTIN_PRESET.toLowerCase()
+}
+
+/**
+ * One preset selection, normalized to the stored shape:
+ *   `null` - inherit the global default;
+ *   `''`   - the built-in `Default`: the vanilla prompt only, nothing appended;
+ *   name   - append that named prompt.
+ * `Default`, in any case, is the second form.
+ */
+function normalizePresetSelection(value) {
+  if (value === null || value === undefined) return null
+  if (isBuiltinPresetName(value)) return ''
+  if (typeof value === 'string' && value.trim() === '') return ''
+  return cleanPromptName(value)
+}
+
+/** The prompt text a selection resolves to, `''` when it appends nothing. */
+function presetTextOf(store, name) {
+  if (typeof name !== 'string' || name === '') return ''
+  return store !== null && typeof store === 'object' && store.prompts !== null && typeof store.prompts === 'object'
+    && typeof store.prompts[name] === 'string'
+    ? store.prompts[name]
+    : ''
+}
+
+/** The sections joined the way the model-facing render joins them. */
+function joinSections(sections) {
+  return (Array.isArray(sections) ? sections : [])
+    .map((section) => (section !== null && typeof section === 'object' && typeof section.text === 'string' ? section.text.trim() : ''))
+    .filter((text) => text !== '')
+    .join('\n\n')
+}
+
+/** The wire shape of one assembly section: the fields a prompt editor needs. */
+function promptSectionOf(section) {
+  if (section === null || typeof section !== 'object') return { name: '', order: 0, text: '', interpolate: false }
+  return {
+    name: typeof section.name === 'string' ? section.name : '',
+    order: typeof section.order === 'number' && Number.isFinite(section.order) ? section.order : 0,
+    text: typeof section.text === 'string' ? section.text : '',
+    interpolate: section.interpolate === true,
+  }
+}
+
+function failure(res, error) {
+  const status = error instanceof HttpError ? error.status : 500
+  const code = error instanceof HttpError ? error.code : 'internal'
+  // An unexpected throw is the only case the client cannot explain; leave the
+  // stack in the host log so a report can name the cause.
+  if (!(error instanceof HttpError)) console.error('[dsh-edit-suite] internal error', error)
+  sendJson(res, status, { ok: false, code, error: String((error && error.message) || error) })
+}
+
+// --- plugin ------------------------------------------------------------------
+
+export function apply(ctx) {
+  // The plugin's own state lives in its JSON store: `prompts.json` (named
+  // prompts, the selected default, per-session overrides) and `settings.json`
+  // (the host-side defaults the browser half reads through `/settings`). Both
+  // are written atomically under `~/.dsh/dsh-edit-suite` (DSH_HOME or
+  // DSH_PROFILE_DIR override the base). This build imports no schema package:
+  // the tunables are settings of the plugin, not deployment config.
+  const home = resolveHome()
+  const prompts = new JsonStore(join(home, PROMPTS_FILE), emptyPromptStore())
+  const settings = new JsonStore(join(home, SETTINGS_FILE), emptySettings())
+
+  /** The tunables as they are now, every field defaulted. */
+  const configNow = () => {
+    const stored = settings.current()
+    return {
+      markerText: typeof stored.markerText === 'string' && stored.markerText.trim() !== '' ? stored.markerText : DEFAULT_MARKER,
+      confirm: stored.confirm === true,
+      editorStyle: EDITOR_STYLES.includes(stored.editorStyle) ? stored.editorStyle : 'frame',
+    }
+  }
+
+  // --- system-prompt suite ---------------------------------------------------
+  //
+  // The suite never registers a section: it sits on the
+  // `system-prompt/assemble` waterfall - the same seam dsh-working-directory
+  // uses - and rewrites the assembly after every other provider has spoken:
+  //
+  //   1. the selected global default prompt is inserted as one literal section
+  //      past every existing one;
+  //   2. per-session overrides replace the text of same-named sections in
+  //      place;
+  //   3. the session's extra block is appended as one literal section.
+  //
+  // Every section this plugin writes is `interpolate: false`: prompt text is
+  // user prose, and a `{{...}}` inside it must never throw an assembly. The
+  // service's own post-waterfall sort (by `order`) places the result; a
+  // `complete` section elsewhere in the assembly still wins over everything,
+  // as the service documents.
+
+  /**
+   * A session's preset is decided ONCE, at its first assembly - the moment its
+   * first message is sent - and then never moves. That is the host's own
+   * constraint, not a preference: admissions are append-only
+   * (dsh-system-prompt README:133 and :171). A text change appends new
+   * instructions with a replacement notice on top of the old ones, and a
+   * section that is merely omitted leaves its committed text in force. So a
+   * session that switched presets twice ends up obeying a STACK of prompts,
+   * cleaned up only by a compaction rebuild. Binding at birth means the prompt
+   * a chat runs with is exactly the prompt it was born with, and a named prompt
+   * becomes a template: editing it later changes the next chat, never a live one.
+   *
+   * The map is the process-side memo; the store is the truth. A binding is
+   * `{ name, text }` - the resolved name and the resolved text, `text: ''`
+   * meaning "this chat appends nothing" (the built-in `Default`).
+   */
+  const bindings = new Map()
+
+  /** The binding of one session: `{name,text}` when it has started, else null. */
+  const bindingOf = (sessionId) => {
+    if (!bindings.has(sessionId)) {
+      const store = prompts.current()
+      const entry = store.sessions !== null && typeof store.sessions === 'object' && typeof store.sessions[sessionId] === 'object'
+        ? store.sessions[sessionId]
+        : undefined
+      const raw = entry !== undefined && entry.binding !== null && typeof entry.binding === 'object' ? entry.binding : null
+      bindings.set(
+        sessionId,
+        raw !== null && typeof raw.text === 'string'
+          ? { name: typeof raw.name === 'string' ? raw.name : null, text: raw.text }
+          : null,
+      )
+    }
+    return bindings.get(sessionId)
+  }
+
+  /**
+   * Stamp a binding, off the assembly's critical path: a prompt assembly must
+   * not wait on a file write. One write per session; a failed write drops the
+   * memo so the next assembly tries again.
+   */
+  const stampBinding = (sessionId, name, text) => {
+    bindings.set(sessionId, { name, text })
+    void prompts
+      .mutate((draft) => {
+        if (draft.sessions === null || typeof draft.sessions !== 'object' || Array.isArray(draft.sessions)) draft.sessions = {}
+        const entry = draft.sessions[sessionId] !== null && typeof draft.sessions[sessionId] === 'object' ? draft.sessions[sessionId] : {}
+        entry.binding = { name, text }
+        draft.sessions[sessionId] = entry
+      })
+      .catch(() => {
+        bindings.delete(sessionId)
+      })
+  }
+
+  /**
+   * Apply the store's edits to one assembly. Pure: it mutates only the
+   * assembly it is handed.
+   *
+   * @param assembly - the post-waterfall assembly object.
+   * @param sessionId - the session being assembled, when known.
+   * @param readOnly - true for a display-only assembly (the plugin's own
+   *   preview route): it must not stamp a binding, because opening a page is
+   *   not the same event as sending the first message.
+   * @returns the assembly, edited or not.
+   */
+  const applyPromptEdits = (assembly, sessionId, readOnly) => {
+    if (assembly === null || typeof assembly !== 'object' || !Array.isArray(assembly.sections)) return assembly
+    const store = prompts.current()
+    const sessionEntry = typeof sessionId === 'string' && store.sessions && typeof store.sessions[sessionId] === 'object'
+      ? store.sessions[sessionId]
+      : undefined
+    const overrides = sessionEntry && sessionEntry.sections && typeof sessionEntry.sections === 'object' ? sessionEntry.sections : {}
+    const overrideNames = Object.keys(overrides).filter((name) => typeof overrides[name] === 'string')
+    const extra = sessionEntry && typeof sessionEntry.extra === 'string' ? sessionEntry.extra : ''
+    // Which named prompt, if any, hangs off the end of THIS session: a
+    // per-session preset wins over the global default, and the stored empty
+    // string is the built-in `Default` - the vanilla prompt, nothing appended.
+    const sessionPreset = sessionEntry && typeof sessionEntry.preset === 'string' ? sessionEntry.preset : null
+    let defaultName = sessionPreset === null
+      ? (typeof store.default === 'string' && store.default !== '' ? store.default : null)
+      : sessionPreset
+    let defaultText = presetTextOf(store.prompts, defaultName)
+    // Bind at birth: the first assembly of a session fixes the name AND the
+    // text it appends, and every later assembly of that session serves the
+    // snapshot - not whatever the named prompt says today.
+    if (typeof sessionId === 'string' && sessionId !== '') {
+      const bound = bindingOf(sessionId)
+      if (bound !== null) {
+        defaultName = bound.name
+        defaultText = bound.text
+      } else if (readOnly !== true) {
+        stampBinding(sessionId, defaultName, defaultText)
+      }
+    }
+    if (defaultText.trim() === '' && overrideNames.length === 0 && extra.trim() === '') return assembly
+
+    // Fresh orders past every existing section, so the suite's text lands at
+    // the end of the prompt and the extra block lands after the default. The
+    // base only matters for an assembly with no sections at all.
+    let highest = 10200
+    for (const section of assembly.sections) {
+      if (section !== null && typeof section === 'object' && Number.isFinite(section.order) && section.order > highest) highest = section.order
+    }
+    const sections = assembly.sections.filter((section) => section !== null && typeof section === 'object')
+    const next = sections.map((section) =>
+      overrideNames.includes(section.name) ? { ...section, text: overrides[section.name], interpolate: false } : section,
+    )
+    if (defaultName !== null && defaultText.trim() !== '') {
+      next.push({ name: 'dsh-edit-suite:default', order: highest + 10, text: defaultText, interpolate: false })
+    }
+    if (extra.trim() !== '') {
+      next.push({ name: 'dsh-edit-suite:session', order: highest + 20, text: extra, interpolate: false })
+    }
+    return { ...assembly, sections: next }
+  }
+
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    const assembly = await next()
+    // The display route asks for the untouched assembly: no edits, no snapshot.
+    if (context !== null && typeof context === 'object' && context.__dshEditSuiteRaw === true) return assembly
+    const session = context !== null && typeof context === 'object' && context.session !== undefined && context.session !== null
+      ? context.session
+      : context !== null && typeof context === 'object' && context.agent !== undefined && context.agent !== null
+        ? context.agent.session
+        : undefined
+    const sessionId = session !== undefined && session !== null && typeof session.id === 'string' && session.id !== '' ? session.id : undefined
+    try {
+      return applyPromptEdits(assembly, sessionId, context !== null && typeof context === 'object' && context.__dshEditSuiteNoBind === true)
+    } catch {
+      // A prompt edit must never take an assembly down.
+      return assembly
+    }
+  }, { prepend: true })
+
+  /**
+   * One named-prompt store mutation, validated and committed atomically. The
+   * action set is deliberately small: save, copy and delete prompts, pick the
+   * global default or one session's own preset, and the per-session
+   * override/extra trio. The built-in `Default` preset is not in the store, so
+   * the reserved name is refused by every write and the vanilla strings can
+   * never be lost. A mutator that throws leaves the store untouched (the write
+   * happens only after the mutation succeeds).
+   *
+   * @param {object} body - the parsed request body.
+   * @returns {Promise<object>} the committed store.
+   */
+  const applyPromptAction = async (body) => {
+    const action = typeof body.action === 'string' ? body.action : ''
+    if (action === 'savePrompt') {
+      const name = cleanPromptName(body.name)
+      if (isBuiltinPresetName(name)) throw new HttpError(400, 'invalid', 'the name Default is reserved for the built-in prompt')
+      const text = typeof body.text === 'string' ? body.text : ''
+      if (text.length > PROMPT_TEXT_LIMIT) throw new HttpError(400, 'invalid', 'the prompt text is too long')
+      return prompts.mutate((draft) => {
+        if (draft.prompts === null || typeof draft.prompts !== 'object' || Array.isArray(draft.prompts)) draft.prompts = {}
+        draft.prompts[name] = text
+      })
+    }
+    if (action === 'duplicatePrompt') {
+      // Copy, never edit. The built-in `Default` is not in the store, so a copy
+      // of it carries the text the client just read from /prompt; a copy of a
+      // stored prompt is read here, so the browser never round-trips the text.
+      const from = cleanPromptName(body.from)
+      const name = cleanPromptName(body.name)
+      if (isBuiltinPresetName(name)) throw new HttpError(400, 'invalid', 'the name Default is reserved for the built-in prompt')
+      const current = prompts.current()
+      const stored = current.prompts !== null && typeof current.prompts === 'object' ? current.prompts : {}
+      // A copy lands on a NEW name. Overwriting an existing prompt through a
+      // Copy button would silently edit something the user did not ask to
+      // touch, so the target name has to be free.
+      if (typeof stored[name] === 'string') throw new HttpError(409, 'exists', 'a prompt with that name already exists')
+      let text
+      if (isBuiltinPresetName(from)) {
+        // The built-in is not in the store: the copy carries the text the client
+        // just read from /prompt, which is this session's vanilla assembly.
+        text = typeof body.text === 'string' ? body.text : ''
+      } else {
+        if (typeof stored[from] !== 'string') throw new HttpError(404, 'not-found', 'no prompt with that name')
+        text = stored[from]
+      }
+      if (text.length > PROMPT_TEXT_LIMIT) throw new HttpError(400, 'invalid', 'the prompt text is too long')
+      return prompts.mutate((draft) => {
+        if (draft.prompts === null || typeof draft.prompts !== 'object' || Array.isArray(draft.prompts)) draft.prompts = {}
+        draft.prompts[name] = text
+      })
+    }
+    if (action === 'deletePrompt') {
+      const name = cleanPromptName(body.name)
+      if (isBuiltinPresetName(name)) throw new HttpError(400, 'invalid', 'the built-in Default prompt cannot be deleted')
+      return prompts.mutate((draft) => {
+        if (draft.prompts !== null && typeof draft.prompts === 'object') delete draft.prompts[name]
+        if (draft.default === name) draft.default = null
+        // A session pinned to a prompt that no longer exists would show a
+        // dangling label in its own chat bar, so the pin goes with the prompt.
+        if (draft.sessions !== null && typeof draft.sessions === 'object') {
+          for (const key of Object.keys(draft.sessions)) {
+            const entry = draft.sessions[key]
+            if (entry !== null && typeof entry === 'object' && entry.preset === name) entry.preset = null
+          }
+        }
+      })
+    }
+    if (action === 'setDefault') {
+      // `Default` is the baseline: choosing it globally means "append nothing",
+      // which is what a cleared default already is.
+      const name = body.name === null || body.name === undefined || body.name === '' || isBuiltinPresetName(body.name)
+        ? null
+        : cleanPromptName(body.name)
+      if (name !== null) {
+        const store = prompts.current()
+        if (store.prompts === null || typeof store.prompts !== 'object' || typeof store.prompts[name] !== 'string') {
+          throw new HttpError(404, 'not-found', 'no prompt with this name')
+        }
+      }
+      return prompts.mutate((draft) => {
+        draft.default = name
+      })
+    }
+    if (action === 'setSessionPreset') {
+      // One session's own preset pick, made from that session's chat window.
+      // Stored shape: null inherit the global default, '' the built-in
+      // `Default` (vanilla prompt, nothing appended), otherwise the name.
+      const sessionId = requireSessionId(typeof body.sessionId === 'string' ? body.sessionId.trim() : '')
+      // Only a chat that has not started may choose. Once its first message has
+      // been sent the preset is bound, and switching would leave the model
+      // obeying the old text plus the new one (append-only admissions).
+      if (bindingOf(sessionId) !== null) {
+        throw new HttpError(409, 'locked', 'the prompt of this session was fixed when the chat started')
+      }
+      const name = normalizePresetSelection(body.name)
+      if (name !== null && name !== '') {
+        const store = prompts.current()
+        if (store.prompts === null || typeof store.prompts !== 'object' || typeof store.prompts[name] !== 'string') {
+          throw new HttpError(404, 'not-found', 'no prompt with this name')
+        }
+      }
+      return prompts.mutate((draft) => {
+        if (draft.sessions === null || typeof draft.sessions !== 'object' || Array.isArray(draft.sessions)) draft.sessions = {}
+        const entry = draft.sessions[sessionId] !== null && typeof draft.sessions[sessionId] === 'object' ? draft.sessions[sessionId] : {}
+        entry.preset = name
+        draft.sessions[sessionId] = entry
+      })
+    }
+    if (action === 'setSessionSection') {
+      const sessionId = requireSessionId(typeof body.sessionId === 'string' ? body.sessionId.trim() : '')
+      const name = cleanPromptName(body.name)
+      const text = typeof body.text === 'string' ? body.text : ''
+      if (text.length > PROMPT_TEXT_LIMIT) throw new HttpError(400, 'invalid', 'the override text is too long')
+      return prompts.mutate((draft) => {
+        if (draft.sessions === null || typeof draft.sessions !== 'object' || Array.isArray(draft.sessions)) draft.sessions = {}
+        const entry = draft.sessions[sessionId] !== null && typeof draft.sessions[sessionId] === 'object' ? draft.sessions[sessionId] : {}
+        if (entry.sections === null || typeof entry.sections !== 'object' || Array.isArray(entry.sections)) entry.sections = {}
+        entry.sections[name] = text
+        draft.sessions[sessionId] = entry
+      })
+    }
+    if (action === 'clearSessionSection') {
+      const sessionId = requireSessionId(typeof body.sessionId === 'string' ? body.sessionId.trim() : '')
+      const name = cleanPromptName(body.name)
+      return prompts.mutate((draft) => {
+        const entry = draft.sessions !== null && typeof draft.sessions === 'object' ? draft.sessions[sessionId] : undefined
+        if (entry !== null && typeof entry === 'object' && entry.sections !== null && typeof entry.sections === 'object') delete entry.sections[name]
+      })
+    }
+    if (action === 'setSessionExtra') {
+      const sessionId = requireSessionId(typeof body.sessionId === 'string' ? body.sessionId.trim() : '')
+      const extra = typeof body.extra === 'string' ? body.extra : ''
+      if (extra.length > PROMPT_TEXT_LIMIT) throw new HttpError(400, 'invalid', 'the extra text is too long')
+      return prompts.mutate((draft) => {
+        if (draft.sessions === null || typeof draft.sessions !== 'object' || Array.isArray(draft.sessions)) draft.sessions = {}
+        const entry = draft.sessions[sessionId] !== null && typeof draft.sessions[sessionId] === 'object' ? draft.sessions[sessionId] : {}
+        entry.extra = extra
+        draft.sessions[sessionId] = entry
+      })
+    }
+    if (action === 'clearSession') {
+      const sessionId = requireSessionId(typeof body.sessionId === 'string' ? body.sessionId.trim() : '')
+      // The one deliberate door out of a binding: clearing every edit of a
+      // session, including the binding, lets its prompt be decided again.
+      return prompts.mutate((draft) => {
+        if (draft.sessions !== null && typeof draft.sessions === 'object') delete draft.sessions[sessionId]
+      }).then((store) => {
+        bindings.delete(sessionId)
+        return store
+      })
+    }
+    throw new HttpError(400, 'invalid', action === '' ? 'action required' : `unknown action "${action}"`)
+  }
+
+  const registerRoutes = (webServer, fiber) => {
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/state`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'GET') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+            return
+          }
+          try {
+            const sessionId = requireSessionId(sessionIdFromQuery(req.url))
+            sendJson(res, 200, { ok: true, ...(await stateOf(ctx, sessionId, configNow())) })
+          } catch (error) {
+            failure(res, error)
+          }
+        },
+      }),
+    )
+
+    // One reply's wording and blocks, on demand: `/state` publishes identities
+    // only, because a reply can carry a whole turn's worth of text.
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/reply`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'GET') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+            return
+          }
+          try {
+            const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+            const sessionId = requireSessionId(url.searchParams.get('sessionId') ?? '')
+            const messageId = String(url.searchParams.get('messageId') ?? '').trim()
+            if (messageId === '') throw new HttpError(400, 'invalid', 'messageId required')
+            const body = await replyOf(ctx, sessionId, configNow(), messageId)
+            if (body === null) throw new HttpError(404, 'reply-not-found', 'this reply is not editable')
+            sendJson(res, 200, { ok: true, messageId, ...body })
+          } catch (error) {
+            failure(res, error)
+          }
+        },
+      }),
+    )
+
+    // The bytes behind one block, for the editor's chips. Read-only, loopback
+    // and same-origin like everything else here, and answered only for a block
+    // the session's own log cites.
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/attachment`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'GET') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+            return
+          }
+          try {
+            const url = new URL(req.url, 'http://localhost')
+            const sessionId = requireSessionId((url.searchParams.get('sessionId') || '').trim())
+            const seq = Number(url.searchParams.get('seq'))
+            const index = Number(url.searchParams.get('index'))
+            if (!Number.isInteger(seq) || seq < 0 || !Number.isInteger(index) || index < 0) {
+              throw new HttpError(400, 'invalid', 'seq and index must be whole numbers')
+            }
+            const found = await attachmentBytes(ctx, sessionId, seq, index)
+            if (found === null) {
+              // Deliberately without a code: the editor translates codes into
+              // sentences, and "this chip has no picture" is not one the user
+              // needs to read - the chip simply draws its label.
+              sendJson(res, 404, { ok: false, error: 'no attachment bytes for this block' })
+              return
+            }
+            res.writeHead(200, {
+              'content-type': typeof found.mediaType === 'string' && found.mediaType !== '' ? found.mediaType : 'application/octet-stream',
+              'content-length': found.data.byteLength,
+              // The stored object is immutable and content-addressed.
+              'cache-control': 'private, max-age=600',
+            })
+            res.end(found.data)
+          } catch (error) {
+            failure(res, error)
+          }
+        },
+      }),
+    )
+
+    // Read-only diagnostics. The browser half's own state cannot be observed
+    // from here, so the next best thing is an honest record of what its requests
+    // asked for and what they got back.
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/debug`,
+        auth: 'anonymous',
+        handler: (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'GET') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+            return
+          }
+          sendJson(res, 200, {
+            ok: true,
+            version: PLUGIN_VERSION,
+            // A reply edit always lands through the replay splice: the host's
+            // session API does not expose the in-place plugin-record path.
+            mode: 'replay',
+            systemPrompt: ctx.get('systemPrompt') !== undefined && ctx.get('systemPrompt') !== null,
+            requests: recentRequests(),
+          })
+        },
+      }),
+    )
+
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/apply`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'POST') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'POST only' })
+            return
+          }
+          let raw
+          try {
+            // A block list travels as base64 inside this body, so the ceiling is
+            // the upload ceiling (see MAX_BODY_BYTES) - and an oversized body is
+            // reported as such instead of being read as far as it goes.
+            raw = await readBody(req, MAX_BODY_BYTES)
+          } catch (error) {
+            const status = error instanceof HttpError ? error.status : 400
+            const detail = error instanceof HttpError ? error.message : 'malformed JSON body'
+            sendJson(res, status, { ok: false, code: 'invalid', error: detail })
+            return
+          }
+          let body = {}
+          try {
+            if (raw) body = JSON.parse(raw)
+          } catch {
+            sendJson(res, 400, { ok: false, code: 'invalid', error: 'malformed JSON body' })
+            return
+          }
+          try {
+            const sessionId = requireSessionId(typeof body.sessionId === 'string' ? body.sessionId.trim() : '')
+            const result = await applyEdit(ctx, sessionId, body, configNow())
+            // Recorded so the next "the button does nothing" can be answered
+            // from here: an apply that never appears was never sent - the click
+            // was lost in the browser half, not refused by this one.
+            noteRequest({
+              kind: 'apply',
+              sessionId,
+              ok: true,
+              edit: result.kind,
+              seq: typeof body.seq === 'number' ? body.seq : null,
+              replacement: typeof result.replacementSeq === 'number' ? result.replacementSeq : null,
+              // A save the host did not write because the text was already the
+              // live text. Worth distinguishing from a landed edit here: the log
+              // shows nothing for it, so this ring is the only place that records
+              // "the user pressed save and nothing needed saving".
+              unchanged: result.unchanged === true,
+              // Whether non-text blocks were left behind by this save (see
+              // applyEdit). The log cannot show this: the carrier is one event
+              // either way.
+              dropped: result.dropped === true,
+            })
+            sendJson(res, 200, { ok: true, ...result })
+          } catch (error) {
+            noteRequest({
+              kind: 'apply',
+              sessionId: typeof body.sessionId === 'string' ? body.sessionId.trim() : null,
+              ok: false,
+              code: error && error.code ? String(error.code) : 'internal',
+            })
+            failure(res, error)
+          }
+        },
+      }),
+    )
+
+    // --- system-prompt suite routes ----------------------------------------
+
+    // The whole named-prompt store: `{ default, prompts, sessions }`. POST
+    // carries one action; see applyPromptAction for the set.
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/prompts`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method === 'GET') {
+            sendJson(res, 200, { ok: true, store: prompts.current() })
+            return
+          }
+          if (req.method !== 'POST') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'GET or POST only' })
+            return
+          }
+          let raw
+          try {
+            raw = await readBody(req, MAX_BODY_BYTES)
+          } catch (error) {
+            const status = error instanceof HttpError ? error.status : 400
+            const detail = error instanceof HttpError ? error.message : 'malformed JSON body'
+            sendJson(res, status, { ok: false, code: 'invalid', error: detail })
+            return
+          }
+          let body = {}
+          try {
+            if (raw) body = JSON.parse(raw)
+          } catch {
+            sendJson(res, 400, { ok: false, code: 'invalid', error: 'malformed JSON body' })
+            return
+          }
+          try {
+            const store = await applyPromptAction(body)
+            sendJson(res, 200, { ok: true, store })
+          } catch (error) {
+            failure(res, error)
+          }
+        },
+      }),
+    )
+
+    // The assembled prompt for one session: what the model would see now, what
+    // it would see without this plugin's edits, and the store's own state for
+    // the editor. A cold session is resumed through the official controller,
+    // exactly the way the web UI opens it, so the assembly matches what the
+    // user sees.
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/prompt`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'GET') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+            return
+          }
+          try {
+            const systemPrompt = ctx.get('systemPrompt')
+            if (systemPrompt === undefined || systemPrompt === null || typeof systemPrompt.assemble !== 'function') {
+              throw new HttpError(503, 'unavailable', 'the system prompt service is not mounted')
+            }
+            const sessionId = requireSessionId(sessionIdFromQuery(req.url))
+            const agent = await resolveLoopAgent(ctx, sessionId)
+            let assemblyContext
+            if (agent !== undefined && agent !== null && agent.session !== undefined && agent.session !== null) {
+              assemblyContext = { agent, session: agent.session, scope: agent }
+            } else {
+              const session = await resolveSession(ctx, sessionId)
+              if (!session) throw new HttpError(404, 'session-not-found', 'no session for this id')
+              assemblyContext = { session }
+            }
+            // Two assemblies: one flagged raw so the waterfall listener passes
+            // it through untouched, one normally carrying this plugin's edits.
+            const raw = await systemPrompt.assemble({ ...assemblyContext, __dshEditSuiteRaw: true })
+            // Display-only: flagged so the waterfall edits it but does not bind
+            // it. Opening the prompt page must not decide a chat's prompt.
+            const edited = await systemPrompt.assemble({ ...assemblyContext, __dshEditSuiteNoBind: true })
+            const store = prompts.current()
+            const entry = store.sessions !== null && typeof store.sessions === 'object' && typeof store.sessions[sessionId] === 'object'
+              ? store.sessions[sessionId]
+              : undefined
+            const sections = Array.isArray(edited.sections) ? edited.sections : []
+            const rawSections = Array.isArray(raw.sections) ? raw.sections : []
+            const namedPrompts = store.prompts !== null && typeof store.prompts === 'object' ? store.prompts : {}
+            // The baseline this session starts from: the host's own sections
+            // with none of this plugin's edits. That join is the text of the
+            // built-in `Default` preset, and it is never stored - which is why
+            // the vanilla strings survive every edit made from this UI.
+            const vanilla = joinSections(rawSections.map(promptSectionOf))
+            const presets = [
+              { name: BUILTIN_PRESET, builtin: true, editable: false, chars: vanilla.length, text: vanilla },
+              ...Object.keys(namedPrompts)
+                .filter((name) => typeof namedPrompts[name] === 'string' && !isBuiltinPresetName(name))
+                .sort()
+                .map((name) => ({ name, builtin: false, editable: true, chars: namedPrompts[name].length, text: namedPrompts[name] })),
+            ]
+            // The dropdown's state for this session: null inherit the global
+            // default, '' the built-in `Default` (vanilla prompt, nothing
+            // appended), a name that prompt. `effectivePreset` is what the
+            // assembly is doing right now ('' = nothing appended).
+            const sessionPreset = entry !== undefined && typeof entry.preset === 'string' ? entry.preset : null
+            const globalPreset = typeof store.default === 'string' && store.default !== '' ? store.default : null
+            // The snapshot this session was born with. `null` means it has not
+            // started: its preset is still a free choice.
+            const binding = entry !== undefined && entry.binding !== null && typeof entry.binding === 'object' && typeof entry.binding.text === 'string'
+              ? { name: typeof entry.binding.name === 'string' ? entry.binding.name : null, text: entry.binding.text }
+              : null
+            sendJson(res, 200, {
+              ok: true,
+              sessionId,
+              live: Boolean(findLiveSession(ctx, sessionId)),
+              sections: sections.map(promptSectionOf),
+              rawSections: rawSections.map(promptSectionOf),
+              contextCount: Array.isArray(edited.contexts) ? edited.contexts.length : 0,
+              // A plain join for display; the model-facing render trims and
+              // drops empty sections the same way.
+              rendered: joinSections(sections.map(promptSectionOf)),
+              vanilla,
+              presets,
+              bound: binding !== null,
+              binding,
+              boundName: binding !== null ? (binding.name === null ? BUILTIN_PRESET : binding.name) : null,
+              boundChars: binding !== null ? binding.text.length : null,
+              sessionPreset,
+              globalPreset,
+              effectivePreset: binding !== null ? binding.name : (sessionPreset === null ? globalPreset : sessionPreset),
+              default: typeof store.default === 'string' && store.default !== '' ? store.default : null,
+              prompts: store.prompts !== null && typeof store.prompts === 'object' ? store.prompts : {},
+              sessionOverrides: entry !== undefined && entry.sections !== null && typeof entry.sections === 'object' ? entry.sections : {},
+              sessionExtra: entry !== undefined && typeof entry.extra === 'string' ? entry.extra : '',
+            })
+          } catch (error) {
+            failure(res, error)
+          }
+        },
+      }),
+    )
+
+    // The live sessions, for the picker. A cold session needs no list entry:
+    // the editor works from a session id the user already has in hand.
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/sessions`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'GET') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'GET only' })
+            return
+          }
+          try {
+            const sessions = ctx.get('sessions')
+            const list = sessions !== undefined && sessions !== null && typeof sessions.list === 'function' ? sessions.list() : []
+            sendJson(res, 200, {
+              ok: true,
+              sessions: (Array.isArray(list) ? list : [])
+                .map((session) => ({
+                  id: session !== null && typeof session === 'object' && typeof session.id === 'string' ? session.id : '',
+                  title: session !== null && typeof session === 'object' && typeof session.title === 'string' ? session.title : '',
+                }))
+                .filter((session) => session.id !== ''),
+            })
+          } catch (error) {
+            failure(res, error)
+          }
+        },
+      }),
+    )
+
+    // The host-side tunables: marker text, save confirmation, editor style.
+    // The browser half keeps style/placement/height in localStorage; only the
+    // shared ones live here.
+    fiber.effect(() =>
+      webServer.register({
+        kind: 'exact',
+        path: `${ROUTE_PREFIX}/settings`,
+        auth: 'anonymous',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method === 'GET') {
+            // `defaults` is what a field's Cancel button resets to: the shipped
+            // value, not the stored one. The client needs it to offer the reset
+            // without hard-coding the marker text a second time.
+            sendJson(res, 200, {
+              ok: true,
+              settings: configNow(),
+              defaults: { markerText: DEFAULT_MARKER, confirm: false, editorStyle: 'frame' },
+              styles: EDITOR_STYLES,
+            })
+            return
+          }
+          if (req.method !== 'POST') {
+            sendJson(res, 405, { ok: false, code: 'method', error: 'GET or POST only' })
+            return
+          }
+          let raw
+          try {
+            raw = await readBody(req, MAX_BODY_BYTES)
+          } catch (error) {
+            const status = error instanceof HttpError ? error.status : 400
+            const detail = error instanceof HttpError ? error.message : 'malformed JSON body'
+            sendJson(res, status, { ok: false, code: 'invalid', error: detail })
+            return
+          }
+          let body = {}
+          try {
+            if (raw) body = JSON.parse(raw)
+          } catch {
+            sendJson(res, 400, { ok: false, code: 'invalid', error: 'malformed JSON body' })
+            return
+          }
+          try {
+            await settings.mutate((draft) => {
+              if (body.markerText !== undefined) {
+                if (typeof body.markerText !== 'string') throw new HttpError(400, 'invalid', 'markerText must be a string')
+                const text = body.markerText.trim()
+                if (text === '' || text.length > PROMPT_TEXT_LIMIT) {
+                  throw new HttpError(400, 'invalid', 'markerText must be 1-200000 characters')
+                }
+                draft.markerText = text
+              }
+              if (body.confirm !== undefined) {
+                if (typeof body.confirm !== 'boolean') throw new HttpError(400, 'invalid', 'confirm must be a boolean')
+                draft.confirm = body.confirm
+              }
+              if (body.editorStyle !== undefined) {
+                if (!EDITOR_STYLES.includes(body.editorStyle)) {
+                  throw new HttpError(400, 'invalid', `editorStyle must be one of: ${EDITOR_STYLES.join(', ')}`)
+                }
+                draft.editorStyle = body.editorStyle
+              }
+            })
+            sendJson(res, 200, { ok: true, settings: configNow() })
+          } catch (error) {
+            failure(res, error)
+          }
+        },
+      }),
+    )
+  }
+
+  const webServer = ctx.get('webServer')
+  if (webServer) {
+    registerRoutes(webServer, ctx)
+  } else {
+    ctx.inject(['webServer'], (sub) => registerRoutes(sub.webServer, sub))
+  }
+
+}
+
+export default apply
