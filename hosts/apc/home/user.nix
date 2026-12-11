@@ -23,7 +23,7 @@
             apiKeyEnv = "LOCAL_STRATA_API_KEY";
             models = [
               {
-                id = "/home/user/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+                id = "/home/user/Documents/llm/qwen38/ukisai/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
                 name = "Local: Q3.8-FN Swift IQ3S";
                 contextWindow = 163840;
                 input = [
@@ -68,8 +68,8 @@
                 ];
               }
               {
-                id = "qwen4-35b-a3b";
-                name = "Armatus: Q4-35BA3B Q6KXL";
+                id = "swift-qwen4-35b-a3b-iq3s";
+                name = "Armatus: Swift Q4-35BA3B IQ3S";
                 contextWindow = 180224;
                 maxTokens = 16384;
                 input = [

@@ -17,17 +17,24 @@ in
       port = ports.inference;
       openFirewallInterface = "tailscale0";
       allowedHosts = [ "armatus.tailnet.0x04.cc" ];
-      modelPath = "/home/${username}/Downloads/qwen4/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf";
-      preparedDir = "/home/${username}/.local/share/inferenix/qwen4-ud-q6kxl";
-      mmprojPath = "/home/${username}/Downloads/qwen4/mmproj-BF16.gguf";
+      modelPath = "/home/${username}/Documents/llm/qwen4/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+      pleModelPath = "/home/${username}/Documents/llm/qwen4/ISTA-DASLab/Qwen4-35B-A3B-ngram-BF16.gguf";
+      preparedDir = "/home/${username}/.local/share/inferenix/swift-qwen4-iq3s";
+      mmprojPath = "/home/${username}/Documents/llm/qwen4/ukisai/mmproj-Qwen4-35B-A3B-BF16.gguf";
+      mtpSource = "/home/${username}/Documents/llm/qwen4/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+      modelName = "swift-qwen4-35b-a3b-iq3s";
       visionThreads = 4;
       ctx = 180224;
       kv = "int8";
-      prefill = 2048;
+      prefill = 4096;
       vramReserveMib = 1024;
       pleIo = "direct";
-      spec = 4;
-      useMtp = false;
+      spec = 3;
+      useMtp = true;
+      extraSettings = {
+        INFERENIX_SPEC_MIN_P_QWEN4 = "0.5";
+        INFERENIX_SPEC_COST_QWEN4 = 1;
+      };
       memoryMax = "48G";
     };
 
@@ -40,9 +47,9 @@ in
       host = "0.0.0.0";
       port = ports.inference;
       openFirewallInterface = "tailscale0";
-      modelPath = "/home/${username}/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+      modelPath = "/home/${username}/Documents/llm/qwen38/ukisai/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
       preparedDir = "/home/${username}/.local/share/unbiased-strata/swift-1.5-qwen38-iq3s";
-      mmprojPath = "/home/${username}/Downloads/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf";
+      mmprojPath = "/home/${username}/Documents/llm/qwen38/ukisai/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf";
       ctx = 180224;
       ramCapGib = 46;
       memoryMax = "54G";
