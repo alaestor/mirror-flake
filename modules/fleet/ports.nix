@@ -23,6 +23,7 @@
       tailscale = 41641;
       nix-cache = 5000;
       soulseek = 2234;
+      inference = 8080;
 
       # Loopback only.
       agent-vm-ssh = 2222;
@@ -59,6 +60,7 @@
       headplane = 3000;
       headscale = 8092;
       jellyfin = 8096;
+      llm-gateway = 8088;
       loki = 3101;
       matrix = 6167;
       node-exporter = 19100;

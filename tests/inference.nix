@@ -60,6 +60,7 @@ let
             pleIo = "direct";
             spec = 4;
             useMtp = false;
+            modelName = "qwen4-35b-a3b-q6kxl";
             memoryMax = "48G";
           };
           qwen38 = {
@@ -75,6 +76,7 @@ let
             memoryMax = "54G";
             vramReserveMib = 2048;
             pleIo = "direct";
+            modelName = "qwen38-flash-iq3s";
             environment.STRATA_DENSE_F32 = "1";
           };
         };
@@ -180,10 +182,12 @@ pkgs.runCommand "inference-test"
     fi
     grep -Fx 'INFERENIX_HOST_QWEN38=0.0.0.0' ${q38EnvFile}
     grep -Fx 'INFERENIX_PLE_IO_QWEN38=direct' ${q38EnvFile}
+    grep -Fx 'INFERENIX_MODEL_NAME_QWEN38=qwen38-flash-iq3s' ${q38EnvFile}
     grep -Fx 'INFERENIX_HOST_QWEN4=0.0.0.0' ${q4EnvFile}
     grep -Fx 'INFERENIX_KV_QWEN4=int8' ${q4EnvFile}
     grep -Fx 'INFERENIX_MMPROJ_QWEN4=/models/mmproj-BF16.gguf' ${q4EnvFile}
     grep -Fx 'INFERENIX_USE_MTP_QWEN4=0' ${q4EnvFile}
+    grep -Fx 'INFERENIX_MODEL_NAME_QWEN4=qwen4-35b-a3b-q6kxl' ${q4EnvFile}
     grep -Fx 'INFERENIX_ALLOWED_HOSTS_QWEN4=armatus.tailnet.0x04.cc,inference.local' ${q4EnvFile}
 
     # Default model is qwen4 when both are enabled; single-model host falls back to qwen38

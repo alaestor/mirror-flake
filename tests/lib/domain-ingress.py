@@ -142,6 +142,14 @@ try:
                 assert status == 200 and json.loads(body) == {"m.server": "matrix.0x04.cc:8448"}
                 status, body = request(port, "0x04.cc", "/.well-known/matrix/client")
                 assert status == 200 and json.loads(body)["m.homeserver"]["base_url"] == "https://matrix.0x04.cc"
+                for path, method in [
+                    ("/v1/models", "GET"),
+                    ("/v1/chat/completions", "POST"),
+                ]:
+                    assert request(port, "llm.0x04.cc", path, method) == (200, f"backend:{method}:{path}"), path
+                for path in ["/", "/healthz", "/metrics"]:
+                    status, body = request(port, "llm.0x04.cc", path)
+                    assert status == 404 and not body.startswith("backend:"), (path, status, body)
             print(f"PASS: production domain routes, admin allowlist={name}")
 finally:
     backend.shutdown()

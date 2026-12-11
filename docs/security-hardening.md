@@ -386,6 +386,23 @@ AppArmor and the loaded profile; the unit fails closed if either is absent.
 After activation, restart Tuwunel, verify a client endpoint and its process
 label, and inspect the audit log for denied normal operations.
 
+### LLM gateway AppArmor policy
+
+`serve-llm-gateway` runs as a dedicated, stateless system account with zero
+capabilities, a strict read-only filesystem (`ProtectSystem=strict` and
+read-only `/run`), `MemoryDenyWriteExecute=true`, and no persistent writable
+directories. Its API keys file is delivered by PID 1 through `LoadCredential`
+so the underlying secret remains root-owned (`0400`).
+
+Enabling `serve-llm-gateway` enables AppArmor and attaches the
+`serve-llm-gateway` profile with `AssertSecurity=apparmor` so the unit fails
+closed if AppArmor or the profile is unavailable. The profile grants read/exec
+access to the gateway binary, read access to its generated configuration, its
+runtime credential path, and system DNS/TLS files, plus IPv4/IPv6 sockets for
+loopback serving and backend polling; it grants no general filesystem writes.
+Hosts with NAS mounts should still mask `/mnt` on the unit and attach
+`restartTriggers` to the encrypted keys file.
+
 ## Desktop applications
 
 Desktop app modules keep the AppArmor policy next to the Home Manager program

@@ -1,4 +1,4 @@
-{ inputs, tailnet, lan, ports, sharedPorts }:
+{ inputs, tailnet, lan, ports, sharedPorts, apcInferencePort, armatusInferencePort }:
 {
   config,
   lib,
@@ -26,6 +26,10 @@ in
       };
       lanser-dufs-auth = {
         file = secretPath "dufs-auth.env.age";
+        mode = "0400";
+      };
+      lanser-llm-gateway-keys = {
+        file = secretPath "llm-gateway-keys.json.age";
         mode = "0400";
       };
     };
@@ -131,6 +135,25 @@ in
       port = ports.jellyfin;
       libraryBuilder.source = "${config.nas.vault.mountpoint}/Media";
     };
+    llm-gateway = {
+      enable = true;
+      port = ports.llm-gateway;
+      keysFile = config.age.secrets.lanser-llm-gateway-keys.path;
+      backends = {
+        armatus = {
+          url = "http://armatus.${tailnet.dnsSuffix}:${toString armatusInferencePort}";
+          hostHeader = "armatus.${tailnet.dnsSuffix}";
+          priority = 100;
+          maxConcurrent = 1;
+        };
+        apc = {
+          url = "http://apc.${tailnet.dnsSuffix}:${toString apcInferencePort}";
+          hostHeader = "apc.${tailnet.dnsSuffix}";
+          priority = 200;
+          maxConcurrent = 2;
+        };
+      };
+    };
     matrix = { enable = true; port = ports.matrix; };
     static-site-0x04 = {
       enable = true;
@@ -173,6 +196,13 @@ in
       after = [ "agenix.service" "nas-detach.service" ];
       # EnvironmentFile is loaded on start, not on credential rotation.
       restartTriggers = [ (builtins.hashFile "sha256" (secretPath "dufs-auth.env.age")) ];
+    };
+    llm-gateway = lib.mkIf config.serve.llm-gateway.enable {
+      after = [ "agenix.service" "tailscaled.service" ];
+      # LoadCredential is read at service start, not on credential rotation.
+      restartTriggers = [ (builtins.hashFile "sha256" (secretPath "llm-gateway-keys.json.age")) ];
+      # The gateway has no reason to inspect the host's NAS shares.
+      serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
     };
     # Hide the NAS mount tree, then expose only each workload's data. Bind at
     # the original paths so Jellyfin's local alias symlinks continue to work.

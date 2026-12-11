@@ -1,0 +1,1180 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	defaultListen          = "127.0.0.1:8088"
+	defaultPollInterval    = 10 * time.Second
+	defaultProbeTimeout    = 2 * time.Second
+	defaultUpstreamTimeout = 10 * time.Minute
+	defaultRefreshCooldown = 2 * time.Second
+	defaultMaxRequestBytes = 32 << 20 // 32 MiB
+	defaultKeyConcurrent   = 2
+	defaultKeyRPM          = 60
+	minRawTokenLength      = 24
+	maxProbeBodyBytes      = 4 << 20 // 4 MiB
+)
+
+var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+type Config struct {
+	Listen          string          `json:"listen"`
+	PollInterval    string          `json:"pollInterval"`
+	ProbeTimeout    string          `json:"probeTimeout"`
+	UpstreamTimeout string          `json:"upstreamTimeout"`
+	MaxRequestBytes int64           `json:"maxRequestBytes"`
+	Backends        []BackendConfig `json:"backends"`
+}
+
+type BackendConfig struct {
+	Name          string `json:"name"`
+	URL           string `json:"url"`
+	HostHeader    string `json:"hostHeader"`
+	Priority      int    `json:"priority"`
+	MaxConcurrent int    `json:"maxConcurrent"`
+}
+
+type ParsedConfig struct {
+	Listen          string
+	PollInterval    time.Duration
+	ProbeTimeout    time.Duration
+	UpstreamTimeout time.Duration
+	RefreshCooldown time.Duration
+	MaxRequestBytes int64
+	Backends        []*Backend
+}
+
+type Backend struct {
+	Name          string
+	URL           *url.URL
+	HostHeader    string
+	Priority      int
+	MaxConcurrent int
+	sem           chan struct{}
+}
+
+type KeysFile struct {
+	Keys []KeyConfig `json:"keys"`
+}
+
+type KeyConfig struct {
+	Name          string   `json:"name"`
+	Token         string   `json:"token"`
+	TokenSHA256   string   `json:"tokenSha256"`
+	Models        []string `json:"models"`
+	Backends      []string `json:"backends"`
+	MaxConcurrent *int     `json:"maxConcurrent"`
+	RPM           *int     `json:"rpm"`
+}
+
+type APIKey struct {
+	Name          string
+	Digest        [sha256.Size]byte
+	Models        []string
+	Backends      []string
+	MaxConcurrent int
+	RPM           int
+
+	sem chan struct{}
+
+	rpmMu      sync.Mutex
+	timestamps []time.Time
+}
+
+func (k *APIKey) AllowModel(model string) bool {
+	return matchAny(k.Models, model)
+}
+
+func (k *APIKey) AllowBackend(backend string) bool {
+	return matchAny(k.Backends, backend)
+}
+
+func (k *APIKey) TryAcquireConcurrency() bool {
+	select {
+	case k.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (k *APIKey) ReleaseConcurrency() {
+	<-k.sem
+}
+
+func (k *APIKey) InFlight() int {
+	return len(k.sem)
+}
+
+// AllowRPM checks and records a request against the 60-second sliding window.
+// Returns (allowed, retryAfterSeconds).
+func (k *APIKey) AllowRPM(now time.Time) (bool, int) {
+	k.rpmMu.Lock()
+	defer k.rpmMu.Unlock()
+
+	cutoff := now.Add(-time.Minute)
+	keep := 0
+	for _, ts := range k.timestamps {
+		if ts.After(cutoff) {
+			k.timestamps[keep] = ts
+			keep++
+		}
+	}
+	k.timestamps = k.timestamps[:keep]
+
+	if len(k.timestamps) >= k.RPM {
+		wait := k.timestamps[0].Add(time.Minute).Sub(now)
+		secs := int(wait.Seconds()) + 1
+		if secs < 1 {
+			secs = 1
+		}
+		return false, secs
+	}
+	k.timestamps = append(k.timestamps, now)
+	return true, 0
+}
+
+type ModelEntry struct {
+	ID  string
+	Raw json.RawMessage
+}
+
+type BackendState struct {
+	Online    bool
+	Models    []ModelEntry
+	ModelMap  map[string]ModelEntry
+	LastError string
+}
+
+type Gateway struct {
+	cfg      *ParsedConfig
+	keys     []*APIKey
+	backends map[string]*Backend
+	ordered  []*Backend
+	logger   *slog.Logger
+	nowFunc  func() time.Time
+
+	probeClient *http.Client
+	proxyTrans  *http.Transport
+
+	stateMu     sync.RWMutex
+	states      map[string]BackendState
+	lastRefresh time.Time
+
+	refreshMu sync.Mutex
+}
+
+func parseStrictJSON(data []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return errors.New("unexpected trailing JSON data")
+	}
+	return nil
+}
+
+func LoadConfig(path string) (*ParsedConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config %q: %w", path, err)
+	}
+	return ParseConfig(data)
+}
+
+func ParseConfig(data []byte) (*ParsedConfig, error) {
+	var raw Config
+	if err := parseStrictJSON(data, &raw); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+
+	out := &ParsedConfig{
+		Listen:          defaultListen,
+		PollInterval:    defaultPollInterval,
+		ProbeTimeout:    defaultProbeTimeout,
+		UpstreamTimeout: defaultUpstreamTimeout,
+		RefreshCooldown: defaultRefreshCooldown,
+		MaxRequestBytes: defaultMaxRequestBytes,
+	}
+
+	if raw.Listen != "" {
+		if _, _, err := net.SplitHostPort(raw.Listen); err != nil {
+			return nil, fmt.Errorf("invalid listen address %q: %w", raw.Listen, err)
+		}
+		out.Listen = raw.Listen
+	}
+	if raw.PollInterval != "" {
+		d, err := time.ParseDuration(raw.PollInterval)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("invalid pollInterval %q", raw.PollInterval)
+		}
+		out.PollInterval = d
+	}
+	if raw.ProbeTimeout != "" {
+		d, err := time.ParseDuration(raw.ProbeTimeout)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("invalid probeTimeout %q", raw.ProbeTimeout)
+		}
+		out.ProbeTimeout = d
+	}
+	if raw.UpstreamTimeout != "" {
+		d, err := time.ParseDuration(raw.UpstreamTimeout)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("invalid upstreamTimeout %q", raw.UpstreamTimeout)
+		}
+		out.UpstreamTimeout = d
+	}
+	if raw.MaxRequestBytes < 0 {
+		return nil, fmt.Errorf("invalid maxRequestBytes %d", raw.MaxRequestBytes)
+	}
+	if raw.MaxRequestBytes > 0 {
+		out.MaxRequestBytes = raw.MaxRequestBytes
+	}
+	if len(raw.Backends) == 0 {
+		return nil, errors.New("config must declare at least one backend")
+	}
+
+	seen := make(map[string]struct{}, len(raw.Backends))
+	for _, b := range raw.Backends {
+		if !namePattern.MatchString(b.Name) {
+			return nil, fmt.Errorf("invalid backend name %q", b.Name)
+		}
+		if _, dup := seen[b.Name]; dup {
+			return nil, fmt.Errorf("duplicate backend name %q", b.Name)
+		}
+		seen[b.Name] = struct{}{}
+
+		u, err := url.Parse(strings.TrimRight(b.URL, "/"))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("backend %q has invalid url %q", b.Name, b.URL)
+		}
+		if b.MaxConcurrent < 0 {
+			return nil, fmt.Errorf("backend %q has negative maxConcurrent %d", b.Name, b.MaxConcurrent)
+		}
+		hostHeader := strings.TrimSpace(b.HostHeader)
+		if hostHeader == "" {
+			hostHeader = u.Host
+		}
+		var sem chan struct{}
+		if b.MaxConcurrent > 0 {
+			sem = make(chan struct{}, b.MaxConcurrent)
+		}
+		out.Backends = append(out.Backends, &Backend{
+			Name:          b.Name,
+			URL:           u,
+			HostHeader:    hostHeader,
+			Priority:      b.Priority,
+			MaxConcurrent: b.MaxConcurrent,
+			sem:           sem,
+		})
+	}
+
+	sort.Slice(out.Backends, func(i, j int) bool {
+		if out.Backends[i].Priority != out.Backends[j].Priority {
+			return out.Backends[i].Priority < out.Backends[j].Priority
+		}
+		return out.Backends[i].Name < out.Backends[j].Name
+	})
+
+	return out, nil
+}
+
+func LoadKeys(path string) ([]*APIKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read keys file %q: %w", path, err)
+	}
+	return ParseKeys(data)
+}
+
+func ParseKeys(data []byte) ([]*APIKey, error) {
+	var raw KeysFile
+	if err := parseStrictJSON(data, &raw); err != nil {
+		return nil, fmt.Errorf("parse keys: %w", err)
+	}
+	if len(raw.Keys) == 0 {
+		return nil, errors.New("keys file must define at least one API key")
+	}
+
+	seenNames := make(map[string]struct{}, len(raw.Keys))
+	seenDigests := make(map[[sha256.Size]byte]struct{}, len(raw.Keys))
+	keys := make([]*APIKey, 0, len(raw.Keys))
+
+	for i, entry := range raw.Keys {
+		if !namePattern.MatchString(entry.Name) {
+			return nil, fmt.Errorf("key[%d]: invalid name %q", i, entry.Name)
+		}
+		if _, dup := seenNames[entry.Name]; dup {
+			return nil, fmt.Errorf("key %q: duplicate key name", entry.Name)
+		}
+		seenNames[entry.Name] = struct{}{}
+
+		hasRaw := entry.Token != ""
+		hasHash := entry.TokenSHA256 != ""
+		if hasRaw == hasHash {
+			return nil, fmt.Errorf("key %q: must specify exactly one of token or tokenSha256", entry.Name)
+		}
+
+		var digest [sha256.Size]byte
+		if hasHash {
+			if len(entry.TokenSHA256) != 64 {
+				return nil, fmt.Errorf("key %q: tokenSha256 must be 64 hex characters", entry.Name)
+			}
+			decoded, err := hex.DecodeString(entry.TokenSHA256)
+			if err != nil || len(decoded) != sha256.Size {
+				return nil, fmt.Errorf("key %q: tokenSha256 is not valid hex", entry.Name)
+			}
+			copy(digest[:], decoded)
+		} else {
+			if len(entry.Token) < minRawTokenLength {
+				return nil, fmt.Errorf("key %q: token must be at least %d characters", entry.Name, minRawTokenLength)
+			}
+			if strings.TrimSpace(entry.Token) != entry.Token {
+				return nil, fmt.Errorf("key %q: token must not have leading or trailing whitespace", entry.Name)
+			}
+			for _, r := range entry.Token {
+				if r < 0x21 || r > 0x7e {
+					return nil, fmt.Errorf("key %q: token must contain only printable non-space ASCII", entry.Name)
+				}
+			}
+			digest = sha256.Sum256([]byte(entry.Token))
+		}
+
+		if _, dup := seenDigests[digest]; dup {
+			return nil, fmt.Errorf("key %q: duplicate token", entry.Name)
+		}
+		seenDigests[digest] = struct{}{}
+
+		if len(entry.Models) == 0 {
+			return nil, fmt.Errorf("key %q: models allowlist must be non-empty", entry.Name)
+		}
+		for _, pattern := range entry.Models {
+			if strings.TrimSpace(pattern) == "" {
+				return nil, fmt.Errorf("key %q: models contains empty pattern", entry.Name)
+			}
+		}
+
+		backends := entry.Backends
+		if backends == nil {
+			backends = []string{"*"}
+		} else if len(backends) == 0 {
+			return nil, fmt.Errorf("key %q: backends allowlist must not be empty when specified", entry.Name)
+		}
+		for _, pattern := range backends {
+			if strings.TrimSpace(pattern) == "" {
+				return nil, fmt.Errorf("key %q: backends contains empty pattern", entry.Name)
+			}
+		}
+
+		maxConcurrent := defaultKeyConcurrent
+		if entry.MaxConcurrent != nil {
+			if *entry.MaxConcurrent <= 0 {
+				return nil, fmt.Errorf("key %q: maxConcurrent must be positive", entry.Name)
+			}
+			maxConcurrent = *entry.MaxConcurrent
+		}
+
+		rpm := defaultKeyRPM
+		if entry.RPM != nil {
+			if *entry.RPM <= 0 {
+				return nil, fmt.Errorf("key %q: rpm must be positive", entry.Name)
+			}
+			rpm = *entry.RPM
+		}
+
+		keys = append(keys, &APIKey{
+			Name:          entry.Name,
+			Digest:        digest,
+			Models:        append([]string(nil), entry.Models...),
+			Backends:      append([]string(nil), backends...),
+			MaxConcurrent: maxConcurrent,
+			RPM:           rpm,
+			sem:           make(chan struct{}, maxConcurrent),
+		})
+	}
+
+	return keys, nil
+}
+
+func NewGateway(cfg *ParsedConfig, keys []*APIKey, logger *slog.Logger) *Gateway {
+	if logger == nil {
+		logger = slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	}
+	backendsByName := make(map[string]*Backend, len(cfg.Backends))
+	states := make(map[string]BackendState, len(cfg.Backends))
+	for _, b := range cfg.Backends {
+		backendsByName[b.Name] = b
+		states[b.Name] = BackendState{ModelMap: make(map[string]ModelEntry)}
+	}
+
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+
+	return &Gateway{
+		cfg:      cfg,
+		keys:     keys,
+		backends: backendsByName,
+		ordered:  cfg.Backends,
+		logger:   logger,
+		nowFunc:  time.Now,
+		probeClient: &http.Client{
+			Timeout: cfg.ProbeTimeout,
+			Transport: &http.Transport{
+				DialContext:         dialer.DialContext,
+				MaxIdleConns:        16,
+				IdleConnTimeout:     30 * time.Second,
+				DisableKeepAlives:   false,
+				ForceAttemptHTTP2:   false,
+				TLSHandshakeTimeout: 5 * time.Second,
+			},
+		},
+		proxyTrans: &http.Transport{
+			DialContext:           dialer.DialContext,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+			ResponseHeaderTimeout: cfg.UpstreamTimeout,
+			ForceAttemptHTTP2:     false,
+		},
+		states: states,
+	}
+}
+
+func (g *Gateway) Authenticate(authHeader string) *APIKey {
+	parts := strings.SplitN(authHeader, " ", 2)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
+		return nil
+	}
+	digest := sha256.Sum256([]byte(parts[1]))
+	var matched *APIKey
+	for _, key := range g.keys {
+		if subtle.ConstantTimeCompare(digest[:], key.Digest[:]) == 1 {
+			matched = key
+		}
+	}
+	return matched
+}
+
+func (g *Gateway) RefreshAll(ctx context.Context) {
+	g.refreshMu.Lock()
+	defer g.refreshMu.Unlock()
+
+	type result struct {
+		name  string
+		state BackendState
+	}
+
+	results := make(chan result, len(g.ordered))
+	var wg sync.WaitGroup
+	for _, backend := range g.ordered {
+		wg.Add(1)
+		go func(b *Backend) {
+			defer wg.Done()
+			results <- result{name: b.Name, state: g.probeBackend(ctx, b)}
+		}(backend)
+	}
+	wg.Wait()
+	close(results)
+
+	g.stateMu.Lock()
+	defer g.stateMu.Unlock()
+	for res := range results {
+		prev := g.states[res.name]
+		if prev.Online != res.state.Online || len(prev.Models) != len(res.state.Models) {
+			g.logger.Info("backend state updated",
+				"backend", res.name,
+				"online", res.state.Online,
+				"model_count", len(res.state.Models),
+				"error", res.state.LastError,
+			)
+		}
+		g.states[res.name] = res.state
+	}
+	g.lastRefresh = g.nowFunc()
+}
+
+func (g *Gateway) RefreshIfStale(ctx context.Context) {
+	g.stateMu.RLock()
+	stale := g.nowFunc().Sub(g.lastRefresh) >= g.cfg.RefreshCooldown
+	g.stateMu.RUnlock()
+	if stale {
+		g.RefreshAll(ctx)
+	}
+}
+
+func (g *Gateway) StartPoller(ctx context.Context) {
+	g.RefreshAll(ctx)
+	go func() {
+		ticker := time.NewTicker(g.cfg.PollInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				g.RefreshAll(ctx)
+			}
+		}
+	}()
+}
+
+func (g *Gateway) probeBackend(ctx context.Context, b *Backend) BackendState {
+	probeCtx, cancel := context.WithTimeout(ctx, g.cfg.ProbeTimeout)
+	defer cancel()
+
+	endpoint := b.URL.String() + "/v1/models"
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return BackendState{Online: false, ModelMap: map[string]ModelEntry{}, LastError: err.Error()}
+	}
+	req.Host = b.HostHeader
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := g.probeClient.Do(req)
+	if err != nil {
+		return BackendState{Online: false, ModelMap: map[string]ModelEntry{}, LastError: err.Error()}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return BackendState{
+			Online:    false,
+			ModelMap:  map[string]ModelEntry{},
+			LastError: fmt.Sprintf("HTTP %d", resp.StatusCode),
+		}
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeBodyBytes+1))
+	if err != nil || int64(len(body)) > maxProbeBodyBytes {
+		return BackendState{Online: false, ModelMap: map[string]ModelEntry{}, LastError: "failed to read /v1/models response"}
+	}
+
+	var payload struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return BackendState{Online: false, ModelMap: map[string]ModelEntry{}, LastError: "invalid /v1/models JSON"}
+	}
+
+	models := make([]ModelEntry, 0, len(payload.Data))
+	modelMap := make(map[string]ModelEntry, len(payload.Data))
+	for _, rawItem := range payload.Data {
+		var meta struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rawItem, &meta); err != nil || meta.ID == "" {
+			continue
+		}
+		if _, exists := modelMap[meta.ID]; exists {
+			continue
+		}
+		entry := ModelEntry{ID: meta.ID, Raw: append(json.RawMessage(nil), rawItem...)}
+		models = append(models, entry)
+		modelMap[meta.ID] = entry
+	}
+
+	return BackendState{
+		Online:   true,
+		Models:   models,
+		ModelMap: modelMap,
+	}
+}
+
+func (g *Gateway) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+
+		if r.URL.Path == "/healthz" {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+			}
+			return
+		}
+
+		key := g.Authenticate(r.Header.Get("Authorization"))
+		if key == nil {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="llm-gateway"`)
+			writeOpenAIError(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", "Missing or invalid API key")
+			g.logger.Warn("unauthorized request", "method", r.Method, "path", r.URL.Path, "status", http.StatusUnauthorized)
+			return
+		}
+
+		switch {
+		case r.URL.Path == "/v1/models":
+			if r.Method != http.MethodGet {
+				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
+				return
+			}
+			g.handleListModels(w, r, key)
+		case strings.HasPrefix(r.URL.Path, "/v1/models/"):
+			if r.Method != http.MethodGet {
+				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
+				return
+			}
+			modelID := strings.TrimPrefix(r.URL.Path, "/v1/models/")
+			g.handleGetModel(w, r, key, modelID)
+		case r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/completions" || r.URL.Path == "/v1/responses":
+			if r.Method != http.MethodPost {
+				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
+				return
+			}
+			g.handleInference(w, r, key)
+		default:
+			writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "not_found", "Unknown endpoint")
+			g.logger.Info("request handled",
+				"key", key.Name,
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", http.StatusNotFound,
+			)
+		}
+	})
+}
+
+func (g *Gateway) listVisibleModels(key *APIKey) []ModelEntry {
+	g.stateMu.RLock()
+	defer g.stateMu.RUnlock()
+
+	seen := make(map[string]struct{})
+	visible := make([]ModelEntry, 0)
+	for _, b := range g.ordered {
+		if !key.AllowBackend(b.Name) {
+			continue
+		}
+		state := g.states[b.Name]
+		if !state.Online {
+			continue
+		}
+		for _, model := range state.Models {
+			if !key.AllowModel(model.ID) {
+				continue
+			}
+			if _, dup := seen[model.ID]; dup {
+				continue
+			}
+			seen[model.ID] = struct{}{}
+			visible = append(visible, model)
+		}
+	}
+	return visible
+}
+
+func (g *Gateway) handleListModels(w http.ResponseWriter, r *http.Request, key *APIKey) {
+	start := g.nowFunc()
+	g.RefreshIfStale(r.Context())
+
+	models := g.listVisibleModels(key)
+	items := make([]json.RawMessage, 0, len(models))
+	for _, m := range models {
+		items = append(items, m.Raw)
+	}
+
+	resp := struct {
+		Object string            `json:"object"`
+		Data   []json.RawMessage `json:"data"`
+	}{
+		Object: "list",
+		Data:   items,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(resp)
+
+	g.logger.Info("request handled",
+		"key", key.Name,
+		"method", r.Method,
+		"path", r.URL.Path,
+		"status", http.StatusOK,
+		"models", len(items),
+		"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
+	)
+}
+
+func (g *Gateway) handleGetModel(w http.ResponseWriter, r *http.Request, key *APIKey, modelID string) {
+	start := g.nowFunc()
+	if modelID == "" {
+		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", "Model not found")
+		return
+	}
+	g.RefreshIfStale(r.Context())
+
+	for _, m := range g.listVisibleModels(key) {
+		if m.ID == modelID {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(m.Raw)
+			_, _ = w.Write([]byte("\n"))
+			g.logger.Info("request handled",
+				"key", key.Name,
+				"method", r.Method,
+				"path", r.URL.Path,
+				"model", modelID,
+				"status", http.StatusOK,
+				"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
+			)
+			return
+		}
+	}
+
+	writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", fmt.Sprintf("Model %q is not available", modelID))
+	g.logger.Info("request handled",
+		"key", key.Name,
+		"method", r.Method,
+		"path", r.URL.Path,
+		"model", modelID,
+		"status", http.StatusNotFound,
+		"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
+	)
+}
+
+type routeResolution struct {
+	backend       *Backend
+	upstreamModel string
+	rewriteModel  bool
+	forbidden     bool
+}
+
+func (g *Gateway) resolveRoute(key *APIKey, requestedModel string) routeResolution {
+	g.stateMu.RLock()
+	defer g.stateMu.RUnlock()
+
+	// 1. Direct match by advertised model ID across online backends in priority order.
+	var foundOnline bool
+	for _, b := range g.ordered {
+		state := g.states[b.Name]
+		if !state.Online {
+			continue
+		}
+		if _, ok := state.ModelMap[requestedModel]; !ok {
+			continue
+		}
+		foundOnline = true
+		if key.AllowModel(requestedModel) && key.AllowBackend(b.Name) {
+			return routeResolution{
+				backend:       b,
+				upstreamModel: requestedModel,
+				rewriteModel:  false,
+			}
+		}
+	}
+	if foundOnline {
+		return routeResolution{forbidden: true}
+	}
+
+	// 2. Explicit backend disambiguation: "<backend>/<model>".
+	if slash := strings.IndexByte(requestedModel, '/'); slash > 0 && slash < len(requestedModel)-1 {
+		backendName := requestedModel[:slash]
+		upstreamModel := requestedModel[slash+1:]
+		if b, ok := g.backends[backendName]; ok {
+			state := g.states[b.Name]
+			if state.Online {
+				if _, hasModel := state.ModelMap[upstreamModel]; hasModel {
+					modelAllowed := key.AllowModel(requestedModel) || key.AllowModel(upstreamModel)
+					if modelAllowed && key.AllowBackend(b.Name) {
+						return routeResolution{
+							backend:       b,
+							upstreamModel: upstreamModel,
+							rewriteModel:  true,
+						}
+					}
+					return routeResolution{forbidden: true}
+				}
+			}
+		}
+	}
+
+	return routeResolution{}
+}
+
+func (g *Gateway) keyCouldPossiblyAccess(key *APIKey, requestedModel string) bool {
+	if key.AllowModel(requestedModel) {
+		return true
+	}
+	if slash := strings.IndexByte(requestedModel, '/'); slash > 0 && slash < len(requestedModel)-1 {
+		backendName := requestedModel[:slash]
+		upstreamModel := requestedModel[slash+1:]
+		if _, ok := g.backends[backendName]; ok {
+			return key.AllowBackend(backendName) && key.AllowModel(upstreamModel)
+		}
+	}
+	return false
+}
+
+func rewriteModelField(body []byte, newModel string) ([]byte, error) {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+	encodedModel, err := json.Marshal(newModel)
+	if err != nil {
+		return nil, err
+	}
+	payload["model"] = encodedModel
+	return json.Marshal(payload)
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	if sr.status == 0 {
+		sr.status = code
+	}
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func (sr *statusRecorder) Flush() {
+	if flusher, ok := sr.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (sr *statusRecorder) Unwrap() http.ResponseWriter {
+	return sr.ResponseWriter
+}
+
+func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *APIKey) {
+	start := g.nowFunc()
+
+	limited := io.LimitReader(r.Body, g.cfg.MaxRequestBytes+1)
+	body, err := io.ReadAll(limited)
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_body", "Failed to read request body")
+		return
+	}
+	if int64(len(body)) > g.cfg.MaxRequestBytes {
+		writeOpenAIError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large", "Request body exceeds configured limit")
+		g.logger.Warn("request rejected: body too large",
+			"key", key.Name,
+			"path", r.URL.Path,
+			"status", http.StatusRequestEntityTooLarge,
+		)
+		return
+	}
+
+	var envelope struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.Model) == "" {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Request body must be JSON with a non-empty \"model\" field")
+		return
+	}
+	requestedModel := envelope.Model
+
+	// Reject disallowed model patterns early before probing backends.
+	if !g.keyCouldPossiblyAccess(key, requestedModel) {
+		writeOpenAIError(w, http.StatusForbidden, "permission_error", "model_not_allowed", fmt.Sprintf("API key is not permitted to access model %q", requestedModel))
+		g.logger.Warn("request forbidden",
+			"key", key.Name,
+			"path", r.URL.Path,
+			"model", requestedModel,
+			"status", http.StatusForbidden,
+		)
+		return
+	}
+
+	res := g.resolveRoute(key, requestedModel)
+	if res.backend == nil && !res.forbidden {
+		g.RefreshIfStale(r.Context())
+		res = g.resolveRoute(key, requestedModel)
+	}
+	if res.forbidden {
+		writeOpenAIError(w, http.StatusForbidden, "permission_error", "model_not_allowed", fmt.Sprintf("API key is not permitted to access model %q", requestedModel))
+		g.logger.Warn("request forbidden",
+			"key", key.Name,
+			"path", r.URL.Path,
+			"model", requestedModel,
+			"status", http.StatusForbidden,
+		)
+		return
+	}
+	if res.backend == nil {
+		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", fmt.Sprintf("Model %q is not currently available", requestedModel))
+		g.logger.Info("model not found",
+			"key", key.Name,
+			"path", r.URL.Path,
+			"model", requestedModel,
+			"status", http.StatusNotFound,
+		)
+		return
+	}
+
+	// Enforce per-key rate limit and concurrency limits.
+	if allowed, retryAfter := key.AllowRPM(g.nowFunc()); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded", "Requests-per-minute limit exceeded")
+		g.logger.Warn("rate limit exceeded",
+			"key", key.Name,
+			"path", r.URL.Path,
+			"model", requestedModel,
+			"backend", res.backend.Name,
+			"status", http.StatusTooManyRequests,
+		)
+		return
+	}
+
+	if !key.TryAcquireConcurrency() {
+		w.Header().Set("Retry-After", "1")
+		writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_error", "concurrency_limit_exceeded", "Concurrent request limit exceeded for API key")
+		g.logger.Warn("key concurrency limit exceeded",
+			"key", key.Name,
+			"path", r.URL.Path,
+			"model", requestedModel,
+			"backend", res.backend.Name,
+			"status", http.StatusTooManyRequests,
+		)
+		return
+	}
+	defer key.ReleaseConcurrency()
+
+	if res.backend.sem != nil {
+		select {
+		case res.backend.sem <- struct{}{}:
+			defer func() { <-res.backend.sem }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_error", "backend_busy", "Backend is currently at maximum concurrency")
+			g.logger.Warn("backend concurrency limit exceeded",
+				"key", key.Name,
+				"path", r.URL.Path,
+				"model", requestedModel,
+				"backend", res.backend.Name,
+				"status", http.StatusTooManyRequests,
+			)
+			return
+		}
+	}
+
+	forwardBody := body
+	if res.rewriteModel {
+		rewritten, err := rewriteModelField(body, res.upstreamModel)
+		if err != nil {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_body", "Failed to rewrite model field")
+			return
+		}
+		forwardBody = rewritten
+	}
+
+	recorder := &statusRecorder{ResponseWriter: w}
+	proxy := &httputil.ReverseProxy{
+		Transport:     g.proxyTrans,
+		FlushInterval: -1,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(res.backend.URL)
+			pr.Out.Host = res.backend.HostHeader
+			pr.Out.Header.Del("Authorization")
+			pr.Out.Header.Del("Cookie")
+			pr.Out.Header.Del("X-Forwarded-For")
+			pr.Out.Header.Del("X-Forwarded-Host")
+			pr.Out.Header.Del("X-Forwarded-Proto")
+			pr.Out.Header.Del("Forwarded")
+			pr.Out.Body = io.NopCloser(bytes.NewReader(forwardBody))
+			pr.Out.ContentLength = int64(len(forwardBody))
+			pr.Out.TransferEncoding = nil
+			pr.Out.GetBody = func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(forwardBody)), nil
+			}
+		},
+		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
+			if req.Context().Err() != nil {
+				recorder.status = 499
+				return
+			}
+			var netErr net.Error
+			if errors.As(proxyErr, &netErr) && netErr.Timeout() {
+				writeOpenAIError(rw, http.StatusGatewayTimeout, "server_error", "upstream_timeout", "Inference backend timed out")
+				return
+			}
+			writeOpenAIError(rw, http.StatusBadGateway, "server_error", "upstream_unavailable", "Inference backend is unavailable")
+		},
+	}
+
+	proxy.ServeHTTP(recorder, r)
+
+	status := recorder.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	g.logger.Info("request handled",
+		"key", key.Name,
+		"method", r.Method,
+		"path", r.URL.Path,
+		"model", requestedModel,
+		"upstream_model", res.upstreamModel,
+		"backend", res.backend.Name,
+		"status", status,
+		"in_flight", key.InFlight(),
+		"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
+	)
+}
+
+func writeOpenAIError(w http.ResponseWriter, status int, errType, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]string{
+			"message": message,
+			"type":    errType,
+			"code":    code,
+		},
+	})
+}
+
+func matchAny(patterns []string, value string) bool {
+	for _, p := range patterns {
+		if matchGlob(p, value) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchGlob matches '*' against any sequence of characters (including '/').
+func matchGlob(pattern, value string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if !strings.ContainsRune(pattern, '*') {
+		return pattern == value
+	}
+	parts := strings.Split(pattern, "*")
+	if !strings.HasPrefix(value, parts[0]) {
+		return false
+	}
+	rest := value[len(parts[0]):]
+	for i := 1; i < len(parts)-1; i++ {
+		idx := strings.Index(rest, parts[i])
+		if idx < 0 {
+			return false
+		}
+		rest = rest[idx+len(parts[i]):]
+	}
+	last := parts[len(parts)-1]
+	return strings.HasSuffix(rest, last)
+}
+
+func main() {
+	var (
+		configPath   string
+		keysPath     string
+		validateOnly bool
+	)
+	flag.StringVar(&configPath, "config", "", "Path to gateway JSON configuration file")
+	flag.StringVar(&keysPath, "keys", "", "Path to runtime API keys JSON file (defaults to $CREDENTIALS_DIRECTORY/keys)")
+	flag.BoolVar(&validateOnly, "validate-only", false, "Validate config and keys files and exit")
+	flag.Parse()
+
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	if configPath == "" {
+		logger.Error("missing required --config flag")
+		os.Exit(2)
+	}
+	if keysPath == "" {
+		if credDir := os.Getenv("CREDENTIALS_DIRECTORY"); credDir != "" {
+			keysPath = filepath.Join(credDir, "keys")
+		}
+	}
+	if keysPath == "" {
+		logger.Error("missing required --keys flag or CREDENTIALS_DIRECTORY")
+		os.Exit(2)
+	}
+
+	cfg, err := LoadConfig(configPath)
+	if err != nil {
+		logger.Error("configuration error", "error", err.Error())
+		os.Exit(1)
+	}
+	keys, err := LoadKeys(keysPath)
+	if err != nil {
+		logger.Error("keys validation error", "error", err.Error())
+		os.Exit(1)
+	}
+
+	if validateOnly {
+		logger.Info("configuration validated", "backends", len(cfg.Backends), "keys", len(keys))
+		return
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	gw := NewGateway(cfg, keys, logger)
+	gw.StartPoller(ctx)
+
+	server := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           gw.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      0, // streaming SSE responses may run indefinitely
+		IdleTimeout:       120 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("llm-gateway listening", "listen", cfg.Listen, "backends", len(cfg.Backends), "keys", len(keys))
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			logger.Error("server exited with error", "error", err.Error())
+			os.Exit(1)
+		}
+	case <-ctx.Done():
+		logger.Info("shutting down llm-gateway")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			logger.Error("graceful shutdown error", "error", err.Error())
+		}
+	}
+}

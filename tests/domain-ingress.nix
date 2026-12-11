@@ -15,6 +15,12 @@ let
           };
           headscale = { enable = true; inherit adminAllowedCIDRs; };
           forgejo = { enable = true; port = 18581; };
+          llm-gateway = {
+            enable = true;
+            port = 18581;
+            keysFile = "/run/secrets/fixture-llm-gateway-keys.json";
+            backends.fixture.url = "http://127.0.0.1:18582";
+          };
           matrix = { enable = true; port = 18581; };
           cinny.enable = true;
         };

@@ -191,6 +191,46 @@ must add the encrypted payload's hash to the unit's `restartTriggers`, since an
 unchanged runtime secret path alone does not restart a service after rotation.
 Never put plaintext account data or hashes directly in Nix configuration.
 
+### API-keyed LLM gateway
+
+`serve-llm-gateway` exposes an OpenAI-compatible HTTP gateway on loopback for
+aggregating private inference backends (such as tailnet GPU hosts) behind a
+reverse proxy. It serves only `/v1/models`, `/v1/models/{id}`,
+`/v1/chat/completions`, `/v1/completions`, `/v1/responses`, and a loopback-only
+`/healthz` probe. Domain compositions proxy only `/v1/*` and omit browser-only
+challenges such as Cerberus so API clients can authenticate directly.
+
+Backends are polled periodically via `GET /v1/models`; offline backends are
+hidden from model listings rather than failing startup. Each backend can
+declare an explicit `hostHeader` so upstream servers enforcing DNS-rebinding
+`Host` checks accept proxied requests, and gateway `Authorization` headers are
+stripped before forwarding. When multiple online backends advertise the same
+model ID, the lowest `priority` wins, and callers may disambiguate explicitly
+with `<backend>/<model>`.
+
+API keys live in a required runtime JSON file supplied to systemd via
+`LoadCredential` (normally a root-owned `0400` agenix secret):
+
+```json
+{
+  "keys": [
+    {
+      "name": "example-client",
+      "tokenSha256": "<64-hex-sha256-of-bearer-token>",
+      "models": ["*"],
+      "backends": ["*"],
+      "maxConcurrent": 2,
+      "rpm": 60
+    }
+  ]
+}
+```
+
+A raw `"token"` (at least 24 printable ASCII characters) is also accepted and
+hashed in memory at load time. Missing, empty, malformed, or weak key files
+fail startup. Rotate keys by updating the encrypted secret and triggering a
+unit restart via `restartTriggers`.
+
 ## Extension checklist
 
 When adding a service:

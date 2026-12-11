@@ -19,7 +19,7 @@
           local-strata = {
             displayName = "Strata (local)";
             api = "openai-completions";
-            baseURL = "http://127.0.0.1:${toString inputs.self.fleet.ports.armatus.inference}/v1";
+            baseURL = "http://127.0.0.1:${toString inputs.self.fleet.ports.apc.inference}/v1";
             apiKeyEnv = "LOCAL_STRATA_API_KEY";
             models = [
               {

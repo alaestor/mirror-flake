@@ -11,6 +11,8 @@
       lan = fleet.lan;
       ports = fleet.ports.lanser;
       sharedPorts = fleet.ports.shared;
+      apcInferencePort = fleet.ports.apc.inference;
+      armatusInferencePort = fleet.ports.armatus.inference;
     })
   ];
 

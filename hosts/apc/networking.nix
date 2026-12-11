@@ -52,9 +52,11 @@
       # so it can be reached from a phone; admitting it here and nowhere else
       # is what confines that to the tailnet. Anything behind this port is an
       # agent session running without approval prompts, so it must never move
-      # up into `allowedTCPPorts`.
+      # up into `allowedTCPPorts`. Local inference (`ports.inference`) is
+      # similarly admitted only on `tailscale0` for `lanser`'s LLM gateway.
       interfaces."tailscale0".allowedTCPPorts = [
         inputs.self.lib.agents.webPorts.deepseek
+        ports.inference
       ] ++ lib.optional (config.systemd.sockets ? nix-cache-proxy) config.serve.nix-cache.port;
     };
   };

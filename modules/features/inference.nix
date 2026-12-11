@@ -347,6 +347,12 @@
             description = "Optional PLE shard I/O mode (`INFERENIX_PLE_IO_${envSuffix}`).";
           };
 
+          modelName = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional model ID advertised by `/v1/models` (`INFERENIX_MODEL_NAME_${envSuffix}`).";
+          };
+
           memoryMax = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = defaultMemoryMax;
@@ -466,12 +472,6 @@
               description = "Optional CPU threads for `strata-vision` (`INFERENIX_VISION_THREADS_QWEN4`).";
             };
 
-            modelName = lib.mkOption {
-              type = lib.types.nullOr lib.types.nonEmptyStr;
-              default = null;
-              description = "Optional model ID advertised by `/v1/models` and `/health` (`INFERENIX_MODEL_NAME_QWEN4`).";
-            };
-
             allowedHosts = lib.mkOption {
               type = lib.types.listOf lib.types.nonEmptyStr;
               default = [ ];
@@ -523,6 +523,9 @@
           }
           // lib.optionalAttrs (q38.pleIo != null) {
             INFERENIX_PLE_IO_QWEN38 = q38.pleIo;
+          }
+          // lib.optionalAttrs (q38.modelName != null) {
+            INFERENIX_MODEL_NAME_QWEN38 = q38.modelName;
           }
           // q38.extraSettings;
         };

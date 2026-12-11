@@ -1,6 +1,7 @@
 /**
   Public 0x04.cc domain composition: static site, Matrix, Cinny, Headscale,
-  and Forgejo (with its Cerberus challenge-page exemption).
+  Forgejo (with its Cerberus challenge-page exemption), and the API-keyed LLM
+  inference gateway.
 
   Headscale and Headplane advertise the fleet's coordination URL only when
   enabled. Tailnet DNS policy remains a host concern.
@@ -21,10 +22,22 @@ in
       cinnyEnabled = config.serve.cinny.enable;
       headscaleEnabled = config.serve.headscale.enable;
       forgejoEnabled = config.serve.forgejo.enable;
+      llmGatewayEnabled = config.serve.llm-gateway.enable;
       publicHttpEnabled =
-        staticSiteEnabled || matrixEnabled || cinnyEnabled || headscaleEnabled || forgejoEnabled;
+        staticSiteEnabled
+        || matrixEnabled
+        || cinnyEnabled
+        || headscaleEnabled
+        || forgejoEnabled
+        || llmGatewayEnabled;
 
       forgejo = config.serve.forgejo;
+      llmGateway = config.serve.llm-gateway;
+      llmGatewayUpstream =
+        if llmGateway.address == "::1" then
+          "[::1]:${toString llmGateway.port}"
+        else
+          "${llmGateway.address}:${toString llmGateway.port}";
 
       matrix = config.serve.matrix;
       ports = inputs.self.fleet.ports.shared;
@@ -68,12 +81,14 @@ in
         serve-cinny
         serve-static-site-0x04
         serve-forgejo
+        serve-llm-gateway
       ];
 
       serve = {
         matrix.serverName = domain;
         cinny.homeserver = domain;
         forgejo.domain = "git.${domain}";
+        llm-gateway.domain = lib.mkDefault "llm.${domain}";
       };
 
       networking.firewall.allowedTCPPorts =
@@ -189,6 +204,28 @@ in
             base_url "/.cerberus"
           }
           reverse_proxy ${forgejo.address}:${toString forgejo.port}
+        '';
+      }
+      // lib.optionalAttrs llmGatewayEnabled {
+        "${llmGateway.domain}".extraConfig = ''
+          request_body {
+            max_size ${toString llmGateway.maxRequestBytes}B
+          }
+
+          handle /v1/* {
+            reverse_proxy ${llmGatewayUpstream} {
+              flush_interval -1
+              transport http {
+                response_header_timeout ${llmGateway.upstreamTimeout}
+                read_timeout ${llmGateway.upstreamTimeout}
+                write_timeout 0
+              }
+            }
+          }
+
+          handle {
+            respond 404
+          }
         '';
       };
     };

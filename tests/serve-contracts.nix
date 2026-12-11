@@ -343,6 +343,45 @@ let
       ];
     }
     {
+      name = "llm-gateway";
+      hardenedUnits = [ "llm-gateway" ];
+      module = nixos.serve-llm-gateway;
+      activationPaths = [
+        [ "systemd" "services" "llm-gateway" "enable" ]
+        [ "security" "apparmor" "enable" ]
+      ];
+      enabledConfig = {
+        keysFile = "/run/secrets/fixture-llm-gateway-keys.json";
+        backends.fixture = {
+          url = "http://127.0.0.1:18080";
+          hostHeader = "fixture.tailnet.example";
+          priority = 100;
+          maxConcurrent = 2;
+        };
+      };
+      enabledAssertions = [
+        (config: {
+          assertion = with config.systemd.services.llm-gateway.serviceConfig;
+            User == "llm-gateway"
+            && Group == "llm-gateway"
+            && ProtectSystem == "strict"
+            && ProtectHome
+            && PrivateTmp
+            && PrivateDevices
+            && ReadOnlyPaths == [ "/run" ]
+            && LoadCredential == [ "keys:/run/secrets/fixture-llm-gateway-keys.json" ]
+            && AppArmorProfile == "serve-llm-gateway"
+            && config.security.apparmor.enable
+            && config.security.apparmor.policies.serve-llm-gateway.state == "enforce"
+            && config.systemd.services.llm-gateway.unitConfig.AssertSecurity == "apparmor"
+            && builtins.elem "apparmor.service" config.systemd.services.llm-gateway.requires
+            && builtins.elem "apparmor.service" config.systemd.services.llm-gateway.after
+            && config.serve.llm-gateway.address == "127.0.0.1";
+          message = "llm-gateway must run confined, require runtime keys via LoadCredential, and bind loopback by default";
+        })
+      ];
+    }
+    {
       name = "matrix";
       hardenedUnits = [ "tuwunel" ];
       module = nixos.serve-matrix;
@@ -420,6 +459,16 @@ let
   domainMatrix = harness.evaluate [
     nixos.domain-0x04
     { serve.matrix.enable = true; }
+  ];
+  domainLlmGateway = harness.evaluate [
+    nixos.domain-0x04
+    {
+      serve.llm-gateway = {
+        enable = true;
+        keysFile = "/run/secrets/fixture-llm-gateway-keys.json";
+        backends.fixture.url = "http://127.0.0.1:18080";
+      };
+    }
   ];
 
   bokunopiDisabled = harness.evaluate [ nixos.domain-bokunopi ];
@@ -558,6 +607,13 @@ let
     {
       assertion = domainMatrix.networking.firewall.allowedTCPPorts == [ 80 443 8448 ];
       message = "domain-0x04cc Matrix ingress differs from ports 80, 443, and 8448";
+    }
+    {
+      assertion = builtins.attrNames domainLlmGateway.services.caddy.virtualHosts == [ "llm.0x04.cc" ]
+        && domainLlmGateway.networking.firewall.allowedTCPPorts == [ 80 443 ]
+        && lib.hasInfix "handle /v1/*" domainLlmGateway.services.caddy.virtualHosts."llm.0x04.cc".extraConfig
+        && !(lib.hasInfix "cerberus" domainLlmGateway.services.caddy.virtualHosts."llm.0x04.cc".extraConfig);
+      message = "domain-0x04 did not publish only llm.0x04.cc on /v1/* without Cerberus";
     }
     {
       assertion = bokunopiDisabled.services.caddy.virtualHosts == { };

@@ -1,0 +1,485 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewJSONHandler(io.Discard, nil))
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestParseKeysValidation(t *testing.T) {
+	validToken := "sk-live-0123456789abcdef0123456789abcdef"
+	validHash := sha256Hex(validToken)
+
+	cases := []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{
+			name:  "valid hashed key with defaults",
+			input: `{"keys":[{"name":"alice","tokenSha256":"` + validHash + `","models":["*"]}]}`,
+		},
+		{
+			name:  "valid raw token with explicit limits",
+			input: `{"keys":[{"name":"bob","token":"` + validToken + `","models":["qwen4-*"],"backends":["armatus"],"maxConcurrent":3,"rpm":12}]}`,
+		},
+		{
+			name:    "empty keys array rejected",
+			input:   `{"keys":[]}`,
+			wantErr: true,
+		},
+		{
+			name:    "unknown field rejected",
+			input:   `{"keys":[{"name":"alice","tokenSha256":"` + validHash + `","model":["*"]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "short raw token rejected",
+			input:   `{"keys":[{"name":"alice","token":"too-short","models":["*"]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "both token and tokenSha256 rejected",
+			input:   `{"keys":[{"name":"alice","token":"` + validToken + `","tokenSha256":"` + validHash + `","models":["*"]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "neither token nor tokenSha256 rejected",
+			input:   `{"keys":[{"name":"alice","models":["*"]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "bad hash length rejected",
+			input:   `{"keys":[{"name":"alice","tokenSha256":"deadbeef","models":["*"]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "empty models rejected",
+			input:   `{"keys":[{"name":"alice","tokenSha256":"` + validHash + `","models":[]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "explicit empty backends rejected",
+			input:   `{"keys":[{"name":"alice","tokenSha256":"` + validHash + `","models":["*"],"backends":[]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "non-positive maxConcurrent rejected",
+			input:   `{"keys":[{"name":"alice","tokenSha256":"` + validHash + `","models":["*"],"maxConcurrent":0}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "non-positive rpm rejected",
+			input:   `{"keys":[{"name":"alice","tokenSha256":"` + validHash + `","models":["*"],"rpm":-5}]}`,
+			wantErr: true,
+		},
+		{
+			name: "duplicate token rejected",
+			input: `{"keys":[` +
+				`{"name":"alice","token":"` + validToken + `","models":["*"]},` +
+				`{"name":"bob","tokenSha256":"` + validHash + `","models":["*"]}` +
+				`]}`,
+			wantErr: true,
+		},
+		{
+			name: "duplicate name rejected",
+			input: `{"keys":[` +
+				`{"name":"alice","tokenSha256":"` + validHash + `","models":["*"]},` +
+				`{"name":"alice","tokenSha256":"` + sha256Hex("another-long-secret-token-0123456789") + `","models":["*"]}` +
+				`]}`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			keys, err := ParseKeys([]byte(tc.input))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got %d keys", len(keys))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(keys) == 0 {
+				t.Fatalf("expected parsed keys")
+			}
+		})
+	}
+}
+
+func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
+	var (
+		mu              sync.Mutex
+		armatusAuth     string
+		armatusHost     string
+		armatusModel    string
+		apcAuth         string
+		apcHost         string
+		armatusOnline   atomic.Bool
+		streamReleaseCh = make(chan struct{})
+	)
+	armatusOnline.Store(true)
+
+	armatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !armatusOnline.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"qwen4-35b-a3b-q6kxl","object":"model"},{"id":"shared-model","object":"model"}]}`))
+		case "/v1/chat/completions":
+			body, _ := io.ReadAll(r.Body)
+			var req struct {
+				Model  string `json:"model"`
+				Stream bool   `json:"stream"`
+			}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			armatusAuth = r.Header.Get("Authorization")
+			armatusHost = r.Host
+			armatusModel = req.Model
+			mu.Unlock()
+
+			if req.Stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				flusher := w.(http.Flusher)
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n"))
+				flusher.Flush()
+				<-streamReleaseCh
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n"))
+				_, _ = w.Write([]byte("data: [DONE]\n\n"))
+				flusher.Flush()
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"chatcmpl-armatus","model":"` + req.Model + `","backend":"armatus"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer armatus.Close()
+
+	apc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"qwen3-coder-q4km","object":"model"},{"id":"shared-model","object":"model"}]}`))
+		case "/v1/chat/completions":
+			body, _ := io.ReadAll(r.Body)
+			var req struct {
+				Model string `json:"model"`
+			}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			apcAuth = r.Header.Get("Authorization")
+			apcHost = r.Host
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"chatcmpl-apc","model":"` + req.Model + `","backend":"apc"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer apc.Close()
+
+	// Offline backend to verify graceful hiding.
+	deadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := deadServer.URL
+	deadServer.Close()
+
+	cfgJSON := `{
+		"listen": "127.0.0.1:0",
+		"pollInterval": "1h",
+		"probeTimeout": "500ms",
+		"upstreamTimeout": "5s",
+		"maxRequestBytes": 512,
+		"backends": [
+			{"name": "armatus", "url": "` + armatus.URL + `", "hostHeader": "armatus.tailnet.0x04.cc", "priority": 100, "maxConcurrent": 2},
+			{"name": "apc", "url": "` + apc.URL + `", "priority": 200, "maxConcurrent": 2},
+			{"name": "offline", "url": "` + deadURL + `", "priority": 300}
+		]
+	}`
+	cfg, err := ParseConfig([]byte(cfgJSON))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	cfg.RefreshCooldown = 0 // allow immediate on-demand refresh in test
+
+	adminToken := "sk-admin-0123456789abcdef0123456789abcdef"
+	friendToken := "sk-friend-0123456789abcdef0123456789abcde"
+	keysJSON := `{
+		"keys": [
+			{"name": "admin", "tokenSha256": "` + sha256Hex(adminToken) + `", "models": ["*"], "backends": ["*"], "maxConcurrent": 2, "rpm": 20},
+			{"name": "friend", "token": "` + friendToken + `", "models": ["qwen4-*"], "backends": ["armatus"], "maxConcurrent": 1, "rpm": 10}
+		]
+	}`
+	keys, err := ParseKeys([]byte(keysJSON))
+	if err != nil {
+		t.Fatalf("ParseKeys: %v", err)
+	}
+
+	gw := NewGateway(cfg, keys, discardLogger())
+	gw.RefreshAll(context.Background())
+	srv := httptest.NewServer(gw.Handler())
+	defer srv.Close()
+
+	// 1. Healthz is unauthenticated and returns 200.
+	resp, err := http.Get(srv.URL + "/healthz")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz: status=%v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 2. Unauthenticated /v1/models rejected with 401.
+	resp, err = http.Get(srv.URL + "/v1/models")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without auth, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 3. Admin sees deduplicated union of online backends (3 models, offline hidden).
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("admin /v1/models: status=%v err=%v", resp.StatusCode, err)
+	}
+	var listResp struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&listResp)
+	resp.Body.Close()
+	if listResp.Object != "list" || len(listResp.Data) != 3 {
+		t.Fatalf("expected 3 deduplicated models for admin, got %+v", listResp)
+	}
+
+	// 4. Friend sees only qwen4-35b-a3b-q6kxl.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+friendToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("friend /v1/models: status=%v err=%v", resp.StatusCode, err)
+	}
+	listResp.Data = nil
+	_ = json.NewDecoder(resp.Body).Decode(&listResp)
+	resp.Body.Close()
+	if len(listResp.Data) != 1 || listResp.Data[0].ID != "qwen4-35b-a3b-q6kxl" {
+		t.Fatalf("expected only qwen4-35b-a3b-q6kxl for friend, got %+v", listResp.Data)
+	}
+
+	// 5. Friend forbidden from apc model.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen3-coder-q4km","messages":[]}`))
+	req.Header.Set("Authorization", "Bearer "+friendToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for forbidden model, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 6. Routing to armatus strips Authorization and rewrites Host to configured hostHeader.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen4-35b-a3b-q6kxl","messages":[]}`))
+	req.Header.Set("Authorization", "Bearer "+friendToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from armatus, got %v err=%v", resp.StatusCode, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `"backend":"armatus"`) {
+		t.Fatalf("unexpected armatus body: %s", body)
+	}
+	mu.Lock()
+	if armatusAuth != "" {
+		t.Fatalf("Authorization header leaked upstream: %q", armatusAuth)
+	}
+	if armatusHost != "armatus.tailnet.0x04.cc" {
+		t.Fatalf("expected rewritten Host header, got %q", armatusHost)
+	}
+	mu.Unlock()
+
+	// 7. Priority tie-breaking routes shared-model to armatus (priority 100), while explicit apc/shared-model routes to apc and strips prefix!
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"shared-model","messages":[]}`))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("shared-model status=%v err=%v", resp.StatusCode, err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `"backend":"armatus"`) {
+		t.Fatalf("expected priority tie-breaker to pick armatus, got: %s", body)
+	}
+
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"apc/shared-model","messages":[]}`))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("apc/shared-model status=%v err=%v", resp.StatusCode, err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `"backend":"apc"`) || !strings.Contains(string(body), `"model":"shared-model"`) {
+		t.Fatalf("expected explicit backend routing with rewritten model, got: %s", body)
+	}
+	mu.Lock()
+	if apcAuth != "" || apcHost == "" {
+		t.Fatalf("apc upstream headers unexpected: auth=%q host=%q", apcAuth, apcHost)
+	}
+	mu.Unlock()
+
+	// 8. SSE streaming flushes chunk 1 immediately AND enforces per-key concurrency cap while stream is open.
+	streamReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen4-35b-a3b-q6kxl","stream":true}`))
+	streamReq.Header.Set("Authorization", "Bearer "+friendToken)
+	streamResp, err := http.DefaultClient.Do(streamReq)
+	if err != nil || streamResp.StatusCode != http.StatusOK {
+		t.Fatalf("stream request failed: %v", err)
+	}
+	reader := bufio.NewReader(streamResp.Body)
+	firstLine, err := reader.ReadString('\n')
+	if err != nil || !strings.Contains(firstLine, `"hel"`) {
+		t.Fatalf("expected immediate first SSE chunk, got %q err=%v", firstLine, err)
+	}
+
+	// While friend's single slot (maxConcurrent=1) is held, a second request must return 429.
+	req2, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen4-35b-a3b-q6kxl"}`))
+	req2.Header.Set("Authorization", "Bearer "+friendToken)
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil || resp2.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when key concurrency exceeded, got %v err=%v", resp2.StatusCode, err)
+	}
+	resp2.Body.Close()
+
+	// Release stream and read completion.
+	close(streamReleaseCh)
+	rest, _ := io.ReadAll(reader)
+	streamResp.Body.Close()
+	if !strings.Contains(string(rest), "[DONE]") {
+		t.Fatalf("expected [DONE] in stream tail, got %q", string(rest))
+	}
+
+	// 9. Oversized body rejected with 413.
+	bigPayload := `{"model":"qwen4-35b-a3b-q6kxl","padding":"` + strings.Repeat("a", 600) + `"}`
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(bigPayload))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized body, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 10. Unknown endpoint returns 404.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/internal/admin", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown route, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 11. Backend going offline removes its models on refresh.
+	armatusOnline.Store(false)
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+friendToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("friend /v1/models after offline: status=%v err=%v", resp.StatusCode, err)
+	}
+	listResp.Data = nil
+	_ = json.NewDecoder(resp.Body).Decode(&listResp)
+	resp.Body.Close()
+	if len(listResp.Data) != 0 {
+		t.Fatalf("expected 0 models after armatus went offline, got %+v", listResp.Data)
+	}
+	mu.Lock()
+	if armatusModel != "qwen4-35b-a3b-q6kxl" {
+		t.Fatalf("expected last armatus model qwen4-35b-a3b-q6kxl, got %q", armatusModel)
+	}
+	mu.Unlock()
+}
+
+func TestGatewayRPMRateLimiting(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"test-model","object":"model"}]}`))
+		case "/v1/chat/completions":
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer backend.Close()
+
+	cfg, err := ParseConfig([]byte(`{"backends":[{"name":"b","url":"` + backend.URL + `"}]}`))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	token := "sk-rpm-0123456789abcdef0123456789abcdef"
+	keys, err := ParseKeys([]byte(`{"keys":[{"name":"limited","token":"` + token + `","models":["*"],"rpm":2,"maxConcurrent":4}]}`))
+	if err != nil {
+		t.Fatalf("ParseKeys: %v", err)
+	}
+
+	gw := NewGateway(cfg, keys, discardLogger())
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	gw.nowFunc = func() time.Time { return now }
+	gw.RefreshAll(context.Background())
+
+	srv := httptest.NewServer(gw.Handler())
+	defer srv.Close()
+
+	post := func() int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", bytes.NewBufferString(`{"model":"test-model"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("request failed: %v", err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	if got := post(); got != http.StatusOK {
+		t.Fatalf("req 1: expected 200, got %d", got)
+	}
+	if got := post(); got != http.StatusOK {
+		t.Fatalf("req 2: expected 200, got %d", got)
+	}
+	if got := post(); got != http.StatusTooManyRequests {
+		t.Fatalf("req 3: expected 429, got %d", got)
+	}
+
+	// Advance past the 60s sliding window; requests succeed again.
+	now = now.Add(61 * time.Second)
+	if got := post(); got != http.StatusOK {
+		t.Fatalf("req 4 after window: expected 200, got %d", got)
+	}
+}
