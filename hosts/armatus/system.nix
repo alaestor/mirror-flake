@@ -51,12 +51,17 @@ in
       preparedDir = "/home/${username}/.local/share/unbiased-strata/swift-1.5-qwen38-iq3s";
       mmprojPath = "/home/${username}/Documents/llm/qwen38/ukisai/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf";
       ctx = 180224;
-      ramCapGib = 46;
+      ramCapGib = 44;
       memoryMax = "54G";
-      vramReserveMib = 2048;
+      vramReserveMib = 1024;
       pleIo = "direct";
+      extraSettings = {
+        INFERENIX_ALLOWED_HOSTS_QWEN38 = "armatus.tailnet.0x04.cc";
+        INFERENIX_VISION_THREADS_QWEN38 = 4;
+      };
       environment = {
         STRATA_DENSE_F32 = "1";
+        STRATA_ADAPT_MID = "0";
       };
     };
   };
