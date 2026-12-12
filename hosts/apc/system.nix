@@ -18,6 +18,17 @@ let
   ];
   # noblesse offloads its builds here.
   remoteBuildUser = "nixremote";
+  remoteBuildServe = pkgs.writeShellScript "nix-remote-serve" ''
+    case "''${SSH_ORIGINAL_COMMAND:-}" in
+      "nix-daemon --stdio")        exec ${config.nix.package}/bin/nix-daemon --stdio ;;
+      "nix-store --serve --write") exec ${config.nix.package}/bin/nix-store --serve --write ;;
+      "nix-store --serve")         exec ${config.nix.package}/bin/nix-store --serve ;;
+      *)
+        echo "disallowed command" >&2
+        exit 1
+        ;;
+    esac
+  '';
 in
 {
   age.identityPaths = [ config.ssh-host.hostKeyPath ];
@@ -101,11 +112,6 @@ in
 
   # Dedicated forced-command account for noblesse builds; kept off
   # `ssh-host.authorizedKeys` so administrative keys cannot reach it.
-  #
-  # NOTE(coupling): `builders = ssh://...` on noblesse speaks the legacy store
-  # protocol (`nix-store --serve`). Switching that URL to `ssh-ng://` changes
-  # the wire protocol to `nix-daemon --stdio` and this command must change with
-  # it, or every offloaded build hangs.
   users.users.${remoteBuildUser} = {
     isSystemUser = true;
     group = remoteBuildUser;
@@ -114,11 +120,7 @@ in
     shell = pkgs.bashInteractive;
     description = "Trusted remote-build account for noblesse";
     openssh.authorizedKeys.keys = [
-      (
-        "command=\"${config.nix.package}/bin/nix-store --serve --write\","
-        + "restrict "
-        + inputs.self.data.vars.sshClientPublicKeys.noblesse
-      )
+      "command=\"${remoteBuildServe}\",restrict ${inputs.self.data.vars.sshClientPublicKeys.noblesse}"
     ];
   };
   users.groups.${remoteBuildUser} = { };
