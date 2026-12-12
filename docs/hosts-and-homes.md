@@ -370,6 +370,36 @@ The fixture tests generated session setup, not a full Android activation.
 The check runs through `nix flake check` or the focused command above; it does
 not monitor upstream automatically.
 
+#### Offline-fallback workaround removal check
+
+Under Android and PRoot, restricted netlink queries prevent Nix's
+`haveInternet()` check from seeing active non-loopback interfaces, so Nix falls
+back to offline defaults (`substitute = false`, `connect-timeout = 1`, and
+related transfer/cache defaults). Because Nix resets the overridden flag after
+reading `/etc/nix/nix.conf`, the global Nix-on-Droid module restores those five
+defaults through `xdg.configFile."nix/nix.conf"` (`~/.config/nix/nix.conf`),
+which Nix reads afterward while still letting explicit `--option` flags win.
+
+[`tests/droid-nix-offline-override.nix`](../tests/droid-nix-offline-override.nix)
+is both a removal check and a regression test. It runs the pinned
+Nix-on-Droid Nix release natively in the offline build sandbox (where
+`getifaddrs()` exposes only loopback, matching Android's restricted view)
+against both an unconfigured upstream Nix-on-Droid session and the configured
+host. Run it after updating the Nix-on-Droid fork or its Nixpkgs pin:
+
+```sh
+nix build .#checks.x86_64-linux.droid-nix-offline-override --no-link
+```
+
+A failure headed `GOOD NEWS` means upstream Nix or Nix-on-Droid no longer
+degrades network settings without our user-level `nix.conf` override. Confirm
+on-device (`nix config show` without `~/.config/nix/nix.conf`), then remove the
+override from `modules/host-plumbing/global-config.nix`, retire the test, and
+update this section. Note that a PRoot-only fix restoring interface visibility
+on Android will not trigger this sandbox check and can only be observed
+on-device. A failure in the configured scenario indicates either a broken
+override or a deprecated/unknown setting warning from a newer Nix release.
+
 ## Extension checklist
 
 When adding or changing a host-facing capability:

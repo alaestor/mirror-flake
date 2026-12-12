@@ -129,6 +129,9 @@
     # user config (`~/.config/nix/nix.conf`) is loaded afterward, so declaring
     # them here keeps Nix's normal values intact despite the warning.
     # Explicit `--option` flags (e.g. `--option substitute false`) still win.
+    # tests/droid-nix-offline-override.nix intentionally fails with GOOD NEWS
+    # when upstream stops degrading network settings; see docs/hosts-and-homes.md.
+    # TODO(workaround): nix-on-droid triggers Nix's offline fallback under restricted getifaddrs(); see tests/droid-nix-offline-override.nix and docs/hosts-and-homes.md
     userEnvironment.sharedModules = [
       {
         xdg.configFile."nix/nix.conf".text = ''
