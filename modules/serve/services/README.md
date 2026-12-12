@@ -5,6 +5,8 @@ Shared Caddy instance built with the Cerberus challenge plugin.
 The filesystem is read-only outside Caddy's state, logs, private runtime
 directory, and temporary storage. Hosts own additional storage boundaries.
 NixOS reloads use a private administrative Unix socket, not a TCP listener.
+HTTPS virtual hosts default to X25519MLKEM768, X25519, and P-384 key
+exchange, excluding P-256, with P-384 ACME certificate keys.
 
 r,
 ${builtins.storeDir}/*
@@ -203,10 +205,25 @@ ${builtins.storeDir}/*
 
 ## jellyfin
 
-Local Jellyfin media service and NAS alias-library builder without public
+Local Jellyfin media service and alias-library builder without public
 ingress policy. Uses a dedicated service account, read-only media, and
 writable application directories. Accelerator devices must be declared
 explicitly. Hosts own NAS grants and existing-state account migrations.
+
+## llm-gateway
+
+API-keyed OpenAI-compatible inference gateway for private backends.
+
+Listens on loopback by default and aggregates `/v1/models` from configured
+private inference backends (for example, tailnet LLM hosts). Requests are
+authenticated with constant-time SHA-256 key verification, restricted by
+per-key model/backend allowlists, bounded by concurrency and RPM limits, and
+streamed upstream with `Authorization` stripped and `Host` rewritten.
+
+API keys live in a required runtime JSON file supplied via systemd
+`LoadCredential` (normally agenix). Invalid or empty key files fail startup.
+A service-owned AppArmor profile confines the stateless daemon to its binary,
+generated config, runtime credential, DNS/TLS files, and network sockets.
 
 ## matrix
 
@@ -239,13 +256,15 @@ owner /proc/
 Private HTTP Nix binary cache backed by the host's Nix store via nix-serve-ng.
 
 Exports `flake.modules.nixos.serve-nix-cache`. Importing it has no effect;
-`serve.nix-cache.enable` must be set explicitly. The listener is exposed only
-through the configured private firewall interface.
+`serve.nix-cache.enable` must be set explicitly. A socket bound to the
+selected private interface forwards requests to the loopback daemon.
+The host owns the interface-scoped firewall rule.
 
 ## torrenting
 
 qBittorrent confined to a WireGuard VPN namespace.
-Writes are limited to its profile, downloads, and private temporary storage.
+Writes are limited to its profile, downloads, any explicitly configured
+workspace paths, and private temporary storage.
 
 This is a private host service, not a public domain composition.
 

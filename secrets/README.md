@@ -56,6 +56,7 @@ readlink ~/.config/some/secret.file
 | `vpn_P2PUSCA560.conf.age` | Lanser torrent VPN namespace |
 | `headplane_cookie-secret.age` | Headplane session cookies |
 | `dufs-auth.env.age` | Dufs media-download account hashes |
+| `llm-gateway-keys.json.age` | API-keyed LLM gateway client keys and limits |
 
 #### Adding Dufs Accounts
 
@@ -75,6 +76,23 @@ Replace the username or complete $6$… hash, keeping this `USER:HASH@/:ro` form
 e.g.
 ```
 DUFS_AUTH='alice:HASH1@/:ro|bob:HASH2@/:ro'
+```
+
+3. Rebuild host
+
+#### Managing LLM Gateway Keys
+
+1. Generate a bearer token and its SHA-256 hash:
+
+```sh
+token="sk-$(openssl rand -hex 24)"
+printf 'token:  %s\nsha256: %s\n' "$token" "$(printf '%s' "$token" | sha256sum | cut -d' ' -f1)"
+```
+
+2. Edit the encrypted keys file (`cd secrets` first):
+
+```sh
+AGENIX_RULES=./secrets.nix nix run ..#agenix -- -e llm-gateway-keys.json.age
 ```
 
 3. Rebuild host

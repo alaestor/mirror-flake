@@ -19,13 +19,21 @@ Codex CLI with shared agent tools, prompts, and model selectors.
 DeepSeek Harness (`dsh`) serving its browser UI, wrapped so a session runs
 in the agent VM.
 
-`ds` boots the web profile inside the guest and forwards its port back out;
-`ds-native` is the unsandboxed escape hatch, exactly as with `cc` and `cx`.
-Neither takes selectors: the UI is where a model, an effort level, or a
+`ds` boots the configured profile inside the guest and forwards its port back
+out; `ds-native` is the unsandboxed escape hatch, exactly as with `cc` and
+`cx`. Neither takes selectors: the UI is where a model, an effort level, or a
 profile gets chosen, so a command line that duplicated those choices would
 only be a second place for them to disagree.
 
+Declarative profiles under `deepseek-harness.profiles` materialize as
+`$DSH_HOME/profiles/nix-<name>` via Home Manager activation and the `dsh`
+launcher wrapper. Vendored local bundles are discovered under
+`data/programs/deepseek-harness/bundles/` and packaged as store-backed
+bundles; external npm/Git specs install on first launch. Unmanaged profiles
+such as `web` are never taken over and remain available for imperative
+prototyping (`ds -- --profile web`).
+
 `$DSH_HOME` (`~/.dsh`) is a shared state directory rather than a guest-local
-volume, which is what makes `dsh plugin ... add` on either side visible to
-the other. See `stateDirs.deepseek` in `libagents.nix` for the SQLite
+volume, which keeps sessions, credentials, and materialized profiles visible
+on both sides. See `stateDirs.deepseek` in `libagents.nix` for the SQLite
 caveat that comes with putting it on virtiofs.

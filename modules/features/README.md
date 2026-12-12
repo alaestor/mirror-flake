@@ -25,6 +25,19 @@ Auto-logs a user into the display manager and, optionally, getty.
 Enables the standard PipeWire audio stack with ALSA, 32-bit ALSA, PulseAudio
 compatibility, and realtime scheduling support.
 
+## inference
+
+Reusable local LLM inference host feature backed by InfereNix.
+
+Declares the `inferenix` flake input beside its sole consumer, configures
+`services.inferenix.qwen38` and/or `services.inferenix.qwen4` systemd units
+with Nix-generated `--env-file` configs, optionally opens their ports on a
+single firewall interface (such as `tailscale0`), enforces mutual exclusion
+when multiple models are configured, grants the service user passwordless
+polkit control over enabled units, and installs the `inference` management
+helper (`start`, `stop`, `restart`, `status`, `logs`, `prepare`, `env`,
+`list`).
+
 ## isolive-minimal
 
 Creates a minimal NixOS installer ISO file no grub countdown, optimized for image size. Builds on `isolive`, trimming further: no firmware blobs, wireless, documentation, fonts, speech synthesis, graphics acceleration, or sound/input services.
@@ -66,6 +79,8 @@ notifications, and vice versa.
 
 Provides optional NFS mounts for the Cauldron, Vault, Pocket, and Services
 NAS shares. Each share can be enabled independently and mounted read-only.
+`nas.mountpoints` exposes the enabled paths for consumers such as host
+filesystem access policies.
 
 Enabled shares are optional to boot. Services that read or write one are
 expected to declare `RequiresMountsFor` against their data root so only the

@@ -34,7 +34,7 @@ the VPN lifecycle.
 
 ## workstation
 
-Home Manager aspect for a general-purpose workstation.
+Desktop aspect for a general-purpose workstation.
 
 This composes terminal, remote-access, and desktop application
-capabilities without introducing a new configuration interface of its own.
+capabilities. Its NixOS module also carries the desktop AppArmor policies.
