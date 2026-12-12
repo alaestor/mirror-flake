@@ -192,7 +192,7 @@ in with lib;
                 type = "filesystem";
                 format = "vfat";
                 mountpoint = "/boot";
-                mountOptions = [ "defaults" ];
+                mountOptions = [ "fmask=0077" "dmask=0077" ];
               };
             };
             luks = {
