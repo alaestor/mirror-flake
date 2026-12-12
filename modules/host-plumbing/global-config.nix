@@ -106,6 +106,7 @@
 
   flake.modules.nixOnDroid.global-config = { pkgs, ... }:
   {
+    imports = [ inputs.self.modules.nixOnDroid.user-environment ];
 
     environment = {
       etcBackupExtension = ".bak";
@@ -119,6 +120,26 @@
     nix.extraOptions = ''
       experimental-features = nix-command flakes
     '';
+
+    # Nix's `haveInternet()` check inspects interfaces via `getifaddrs()`, which
+    # Android/proot restricts for unprivileged apps. When it returns false, Nix
+    # calls `setDefault(...)` on these five settings (disabling substitution and
+    # cutting `connect-timeout` to 1s). `/etc/nix/nix.conf` does not prevent
+    # this because Nix resets `overridden` after reading the system config;
+    # user config (`~/.config/nix/nix.conf`) is loaded afterward, so declaring
+    # them here keeps Nix's normal values intact despite the warning.
+    # Explicit `--option` flags (e.g. `--option substitute false`) still win.
+    userEnvironment.sharedModules = [
+      {
+        xdg.configFile."nix/nix.conf".text = ''
+          substitute = true
+          connect-timeout = 15
+          download-attempts = 5
+          tarball-ttl = 3600
+          narinfo-cache-meta-ttl = 604800
+        '';
+      }
+    ];
 
     # Still needed on-device as of 2026-11-14; tests/droid-nix-path.nix
     # intentionally fails with GOOD NEWS when upstream lookup starts working.

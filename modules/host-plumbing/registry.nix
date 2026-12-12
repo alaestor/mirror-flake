@@ -33,6 +33,7 @@ let
   userEnvironmentModule =
     { lib, ... }:
     {
+      key = "host-plumbing-user-environment";
       options.userEnvironment.sharedModules = lib.mkOption {
         type = lib.types.listOf lib.types.deferredModule;
         default = [ ];
