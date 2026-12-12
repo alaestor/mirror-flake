@@ -63,7 +63,7 @@ def print-link-warnings [root: path, revision: string] {
 }
 
 def scan [root: path] {
-  let pattern = '(?i)(?:#|//|--|;|/\*+|\*|<!--)\s*(TODO|WARN|NOTE)(?:\(([A-Za-z0-9][A-Za-z0-9._-]*)\))?(?:(?:\s*:\s*|\s+)(.*?))?\s*(?:-->)?$'
+  let pattern = '(?:^[ \t]*\*[ \t]+|(?:^|[ \t])(?:#+|//+|--+[ \t]+|;+|/\*+|<!--)[ \t]*)(TODO|WARN|NOTE)(?:\(([A-Za-z0-9][A-Za-z0-9._-]*)\))?(?:(?:[ \t]*:[ \t]*|[ \t]+)(.*?))?[ \t]*(?:-->)?$'
   let result = (^rg --json --line-number --no-heading --color never --iglob '!readme' --iglob '!readme.*' $pattern $root | complete)
   if $result.exit_code not-in [0 1] {
     error make {msg: ($result.stderr | str trim)}
@@ -75,7 +75,8 @@ def scan [root: path] {
   | each {|line| $line | from json }
   | where type == "match"
   | each {|event|
-      let matched = ($event.data.lines.text | parse --regex $pattern | first)
+      let line = ($event.data.lines.text | str replace --regex '\r?\n$' '')
+      let matched = ($line | parse --regex $pattern | first)
       let absolute = ($event.data.path.text | path expand)
       let relative = ($absolute | path relative-to $root)
       let directory = ($relative | path dirname)
