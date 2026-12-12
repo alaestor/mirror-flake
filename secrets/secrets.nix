@@ -50,8 +50,8 @@ let
 
   */
 
-  # WARN(quantum): ssh keys should be upgraded to `ssh-mldsa87-p384`
-  # WARN(quantum): age keys should be tagpq (ML-KEM-768 + P-256) until proper yubikey support
+  # TODO(crypt): quantum: ssh keys should be upgraded to `ssh-mldsa87-p384`
+  # TODO(crypt): quantum: age keys should be tagpq (ML-KEM-768 + P-256) until proper yubikey support
 
 in
 {

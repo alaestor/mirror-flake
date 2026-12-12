@@ -17,7 +17,7 @@
 
       domain = {
         primary = "remotehost.cc";
-        secondary = "shota.zip"; # TODO: may become primary domain for media in the future; shorter to type, meme-factor memorability
+        secondary = "shota.zip"; # TODO(dns): may become primary domain for media in the future; shorter to type, meme-factor memorability
       };
     in
     {

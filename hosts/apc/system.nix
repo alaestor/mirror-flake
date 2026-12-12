@@ -69,7 +69,7 @@ in
   ssh-host.port = ports.ssh;
   ssh-host.authorizedKeys = [
     inputs.self.data.vars.sshClientPublicKeys.noblesse
-    # TODO: Temporary; remove Armatus access when no longer needed
+    # TODO(armatus): Temporary apc access; remove when no longer needed
     inputs.self.data.vars.sshClientPublicKeys.armatus
   ];
 
@@ -103,10 +103,7 @@ in
       # Trusted does not imply allowed.
       remoteBuildUser
     ];
-    # WARN(SECURITY): Noblesse is intentionally root-trusted on APC through
-    # this account; offloading input-addressed derivations requires daemon trust
-    # (store-poisoning = root-equivalent), so it is isolated from `user`.
-    # The forced SSH command does not remove this trust relationship.
+    # WARN(SECURITY): Noblesse is intentionally root-trusted on APC through this account; offloading input-addressed derivations requires daemon trust (store-poisoning = root-equivalent), so it is isolated from `user`. The forced SSH command does not remove this trust relationship.
     trusted-users = [ remoteBuildUser ];
   };
 

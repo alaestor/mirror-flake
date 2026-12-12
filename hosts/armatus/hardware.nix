@@ -1,6 +1,6 @@
 { config, lib, ... }:
 {
-  # TODO(armatus): consider systemd-boot.enable = true;efi.canTouchEfiVariables = true;
+  # TODO(armatus): consider `systemd-boot.enable = true;` and `efi.canTouchEfiVariables = true;`
   boot = {
     supportedFilesystems.btrfs = true;
     kernelModules = [ "kvm-intel" ];
@@ -14,7 +14,7 @@
 
   services.xserver.videoDrivers = [ "nvidia" ];
   hardware = {
-    # TODO: confirm or diagnose wifi
+    # TODO(armatus): confirm or diagnose wifi
     enableRedistributableFirmware = true;
     cpu.intel.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
     nvidia = {

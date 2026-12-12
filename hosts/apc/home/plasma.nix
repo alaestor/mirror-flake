@@ -1,7 +1,7 @@
 { lib, ... }:
 {
   programs.plasma = {
-    # WARN(SECURITY): weakens physical security posture
+    # WARN(SECURITY): weakens physical security posture: idle/resume locking disabled
     # Idle/resume locking remains mutable and is currently disabled on APC.
     # Physical access is outside this workstation's threat model.
     input.mice = lib.mkAfter [

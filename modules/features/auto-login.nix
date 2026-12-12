@@ -34,7 +34,7 @@ in
       };
 
       config = {
-        # WARN(SECURITY): weakens physical security posture
+        # WARN(SECURITY): weakens physical security posture: auto-login
         # Graphical auto-login bypasses a login password. Getty auto-login
         # also provides an unlocked shell independently of a desktop lock.
         services.displayManager.autoLogin = {

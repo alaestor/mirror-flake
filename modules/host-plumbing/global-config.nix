@@ -131,7 +131,7 @@
     # Explicit `--option` flags (e.g. `--option substitute false`) still win.
     # tests/droid-nix-offline-override.nix intentionally fails with GOOD NEWS
     # when upstream stops degrading network settings; see docs/hosts-and-homes.md.
-    # TODO(workaround): nix-on-droid triggers Nix's offline fallback under restricted getifaddrs(); see tests/droid-nix-offline-override.nix and docs/hosts-and-homes.md
+    # TODO(workaround): nix-on-droid triggers Nix's offline fallback under restricted getifaddrs(); no [upstream issue](https://github.com/nix-community/nix-on-droid/issues) yet
     userEnvironment.sharedModules = [
       {
         xdg.configFile."nix/nix.conf".text = ''

@@ -59,7 +59,7 @@
 
         ${resolvedPrompt.context}
       '';
-      # TODO(workaround): antigravity lacks UserPromptSubmit hook; see https://github.com/google-antigravity/antigravity-cli/issues/1829
+      # TODO(workaround): antigravity lacks UserPromptSubmit hook; see [antigravity-cli#1829](https://github.com/google-antigravity/antigravity-cli/issues/1829)
       hooks = pkgs.writeText "antigravity-hooks.json" (builtins.toJSON {
         "agent-directives" = {
           PreInvocation = [ { command = "${lib.getExe directives} hook antigravity pre"; timeout = 120; } ];

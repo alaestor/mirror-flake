@@ -33,7 +33,7 @@ let
   */
   age = {
     primary = readFile ./age_primary;
-    #recovery = builtins.readFile ./age_recovery; # TODO(secrets): add a recovery age key
+    #recovery = builtins.readFile ./age_recovery; # TODO(crypt): add recovery age key
   };
   ssh = {
     primary = readFile ./ssh_primary;

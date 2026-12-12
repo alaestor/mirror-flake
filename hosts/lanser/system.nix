@@ -239,7 +239,7 @@ in
     headscale.port = ports.headscale;
     headplane.settings.server.port = ports.headplane;
 
-    # TODO(workaround): use stable Tuwunel until unstable supplies system AWS-LC; tracked in https://github.com/NixOS/nixpkgs/issues/570938
+    # TODO(workaround): (READY) use stable Tuwunel until unstable supplies system AWS-LC; tracked in [nixpkgs#570938](https://github.com/NixOS/nixpkgs/issues/570938)
     matrix-tuwunel.package =
       inputs.stable-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.matrix-tuwunel;
 
