@@ -189,22 +189,6 @@ let
 
   context = self.data.read "agents/AGENTS.md";
 
-  # Auto-compaction summarizes for narrative continuity and loses the details
-  # needed to resume work. This guard replaces it for every harness: one
-  # threshold, sitting just under the point a harness would compact on its
-  # own, so the agent writes a handoff and further work stops there.
-  #
-  # It lives here rather than in a harness feature because both sides need the
-  # same binary from different module classes -- Claude Code registers it from
-  # a Home Manager module, while Codex automatically trusts hooks declared in
-  # `/etc/codex/config.toml`, which is NixOS. The harness is selected by
-  # `argv[1]`; see the script for what differs between them.
-  contextGuard =
-    pkgs:
-    pkgs.writers.writePython3Bin "agent-context-guard" {
-      flakeIgnore = [ "E501" ];
-    } (self.data.read "agents/context-guard.py");
-
   skills = {
     memory = self.data.path "agents/skills/memory";
     docs = self.data.path "agents/skills/prose/docs";
@@ -248,20 +232,12 @@ let
       '';
     };
 
-  # Codex hook registration. Managed hooks -- those from the system config
-  # layer -- are the only ones that run without an interactive `/hooks` trust
-  # prompt, and a Nix-managed config is never writable for trust to be
-  # recorded into. `[features] hooks` gates managed hooks too, so it must stay
-  # enabled in the user config.
-  # Keys identify only our handlers in the trusted system config. Session
-  # overrides survive daemon transport without relying on its environment.
-  codexGuardHookKeys = map (event: "/etc/codex/config.toml:${event}:0:0") [
-    "post_tool_use"
-    "stop"
-    "session_start"
-    "pre_compact"
-  ];
-
+  # Codex managed hook registration. Hooks from the system config layer
+  # (`/etc/codex/config.toml`) are the only ones that run without an
+  # interactive `/hooks` trust prompt, and a Nix-managed user config is never
+  # writable for trust to be recorded into. `[features] hooks` gates managed
+  # hooks too, so it must stay enabled in the user config.
+  #
   # The managed hook stays fixed across directive edits. cx-native exports the
   # current Home Manager package path; the guest executes that same wrapper.
   # Native Codex launched without cx may use the host's Home Manager profile,
@@ -290,21 +266,7 @@ let
 
   codexHookConfig =
     pkgs:
-    let
-      guard = "${lib.getExe (contextGuard pkgs)} codex";
-      event = name: ''
-        [[hooks.${name}]]
-        matcher = ""
-        [[hooks.${name}.hooks]]
-        type = "command"
-        command = "${guard}"
-      '';
-    in
     pkgs.writeText "codex-managed-hooks.toml" ''
-      ${event "PostToolUse"}
-      ${event "Stop"}
-      ${event "SessionStart"}
-      ${event "PreCompact"}
       [[hooks.UserPromptSubmit]]
       matcher = ""
       [[hooks.UserPromptSubmit.hooks]]
@@ -553,11 +515,9 @@ in
       toolsMarkdown
       fragments
       context
-      contextGuard
       skills
       directives
       codexDirectiveHook
-      codexGuardHookKeys
       codexHookConfig
       mkPrompt
       harnesses

@@ -137,23 +137,13 @@
         "EnterPlanMode"
         "ExitPlanMode"
       ];
-      # Auto-compaction summarizes for narrative continuity and loses the
-      # details needed to resume work. The opt-in guard replaces it: a single
-      # threshold, sitting just under Claude Code's own auto-compact reserve
-      # (~83% of the window), so the agent writes a handoff and the turn
-      # stops right where native compaction would otherwise have kicked in.
-      # The guard is shared with every other harness and selects its
-      # transcript reader from `argv[1]`; see `agents.contextGuard`.
-      guardCommand = [
-        {
-          type = "command";
-          command = "${lib.getExe (agents.contextGuard pkgs)} claude";
-        }
-      ];
+      statusLine = pkgs.writers.writePython3Bin "cc-statusline" {
+        flakeIgnore = [ "E501" ];
+      } (self.data.read "programs/claude/statusline.py");
+
       # Case arms handed to `agents.mkSelectorLoop`; `--cc-help`/`--`/catch-all
       # are the loop's own job, not the harness's — see selector-loop.nix.
       claudeCaseArms = ''
-        guard) context_guard=1 ;;
         haiku|sonnet|opus) model="$1" ;;
         lo|low) effort="low" ;;
         med|medium) effort="medium" ;;
@@ -244,7 +234,6 @@
             tools=${lib.escapeShellArg (lib.concatStringsSep "," defaultTools)}
             agents_md=1
             context_limit=200000
-            context_guard=0
             tool_search="true"
             claude_args=()
 
@@ -252,8 +241,7 @@
               caseArms = claudeCaseArms;
               helpFlag = "--cc-help";
               helpLines = [
-                "usage: ${name} [haiku|sonnet|opus] [lo|med|hi|max] [user|edits|auto|plan|bypass] [mini|full] [lean|verbose] [1m|search|alltools|guard] [--] [claude arguments...]"
-                "guard opts into context handoffs and compaction blocking; normal compaction is the default"
+                "usage: ${name} [haiku|sonnet|opus] [lo|med|hi|max] [user|edits|auto|plan|bypass] [mini|full] [lean|verbose] [1m|search|alltools] [--] [claude arguments...]"
                 "mini (default) replaces the stock preamble with a trimmed one; full keeps Claude Code's"
                 "lean (default) gives every model Opus's terse tool descriptions; verbose keeps the stock ones"
                 "${name} isolates sessions in the agent VM by default; run ${name}-native directly to bypass it entirely"
@@ -310,15 +298,6 @@
             claude_args+=( --strict-mcp-config --mcp-config "$mcp_config" )
             export ENABLE_TOOL_SEARCH="$tool_search"
 
-            # `--autocompact` has no `off`; parking it at the maximum keeps
-            # Claude Code from attempting a proactive compaction the PreCompact
-            # guard would only have to block. The guard stops the turn first.
-            if (( context_guard )); then
-              claude_args+=( --autocompact 1M )
-            fi
-            # Set explicitly so nested wrappers cannot inherit an opt-in.
-            export AGENT_CONTEXT_GUARD="$context_guard"
-
             # Every tool description ships in a terse and a verbose variant,
             # picked by a gate that only Opus passes: for the default set the
             # verbose one runs 19,578 chars against 7,774. This variable
@@ -328,8 +307,8 @@
             # change what the model reads. `verbose` restores the stock gate.
             export CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT="$lean_tools"
 
-            # Hooks inherit this environment; the context guard reads it to
-            # scale its thresholds to the session's actual window.
+            # Fallback context window for the status line before Claude Code
+            # reports `context_window_size` in its payload.
             export CC_CONTEXT_LIMIT="$context_limit"
 
             exec ${lib.getExe claudePackage} "''${claude_args[@]}"
@@ -400,11 +379,9 @@
           # The away recap spends a background model call to restate a session
           # we were present for. Equivalent to `CLAUDE_CODE_ENABLE_AWAY_SUMMARY`.
           awaySummaryEnabled = lib.mkDefault false;
-          # Guarded sessions count down to handoff; ordinary sessions show
-          # remaining context. Both use live usage rather than transcript lag.
           statusLine = {
             type = "command";
-            command = "${lib.getExe (agents.contextGuard pkgs)} statusline";
+            command = lib.getExe statusLine;
           };
           hooks = {
             UserPromptSubmit = [
@@ -415,20 +392,6 @@
                     command = "${lib.getExe (agents.directives pkgs)} hook claude";
                   }
                 ];
-              }
-            ];
-            # PostToolUse is the only event that fires mid-turn often enough to
-            # catch the ceiling before a long turn overruns it.
-            PostToolUse = [ { hooks = guardCommand; } ];
-            # Covers turns that cross the warning threshold without a tool call.
-            Stop = [ { hooks = guardCommand; } ];
-            # Names any prior handoff so it can be referred to without a path.
-            SessionStart = [ { hooks = guardCommand; } ];
-            # Manual `/compact` stays available; only automatic runs are blocked.
-            PreCompact = [
-              {
-                matcher = "auto";
-                hooks = guardCommand;
               }
             ];
           };

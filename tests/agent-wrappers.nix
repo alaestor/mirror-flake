@@ -11,9 +11,9 @@ let
         exit 0
       fi
       printf '%s\n' "$@" > "$AGENT_TEST_ARGS"
-      printf 'base_url=%s\ncontext_limit=%s\ntool_search=%s\nguard=%s\nagy_auto_compact=%s\n' \
+      printf 'base_url=%s\ncontext_limit=%s\ntool_search=%s\nagy_auto_compact=%s\n' \
         "''${ANTHROPIC_BASE_URL:-}" "''${CC_CONTEXT_LIMIT:-}" \
-        "''${ENABLE_TOOL_SEARCH:-}" "''${AGENT_CONTEXT_GUARD:-}" \
+        "''${ENABLE_TOOL_SEARCH:-}" \
         "''${AGY_CLI_AUTO_COMPACT_OVERRIDE:-}" > "$AGENT_TEST_URL"
       if [[ ${pkgs.lib.escapeShellArg name} == codex ]]; then
         printf '%s\n' "''${AGENT_DIRECTIVES_BIN:-}" > "$AGENT_TEST_DIRECTIVES"
@@ -57,26 +57,10 @@ let
     builtins.elem package.name (isolatedNames ++ map (name: "${name}-native") isolatedNames)
   ) cfg.home.packages;
   wrapper = name: builtins.head (builtins.filter (package: package.name == name) wrappers);
-  events = [
-    "PostToolUse"
-    "Stop"
-    "SessionStart"
-    "PreCompact"
-  ];
-  guardState =
-    enabled:
-    "hooks.state={"
-    + pkgs.lib.concatMapStringsSep ", " (
-      key: "${builtins.toJSON key}={enabled=${enabled}}"
-    ) inputs.self.lib.agents.codexGuardHookKeys
-    + "}";
 in
 assert builtins.length wrappers == 2 * builtins.length isolatedNames;
-assert builtins.all (event: builtins.hasAttr event cfg.programs.claude-code.settings.hooks) events;
-assert builtins.hasAttr "UserPromptSubmit" cfg.programs.claude-code.settings.hooks;
-assert builtins.all (
-  key: !cfg.programs.codex.settings.hooks.state.${key}.enabled
-) inputs.self.lib.agents.codexGuardHookKeys;
+assert builtins.attrNames cfg.programs.claude-code.settings.hooks == [ "UserPromptSubmit" ];
+assert !(cfg.programs.codex.settings ? hooks && cfg.programs.codex.settings.hooks ? state);
 assert cfg.programs.codex.skills == agents.skills;
 assert cfg.programs.claude-code.skills == agents.skills;
 assert builtins.all (path: builtins.pathExists "${path}/SKILL.md") (
@@ -196,19 +180,36 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   grep -Fx 'base_url=' "$AGENT_TEST_URL"
   grep -Fx 'context_limit=1000000' "$AGENT_TEST_URL"
   grep -Fx 'tool_search=auto' "$AGENT_TEST_URL"
-  grep -Fx 'guard=0' "$AGENT_TEST_URL"
   if grep -Fx -- '--autocompact' "$AGENT_TEST_ARGS"; then
-    echo 'unguarded Claude changed auto-compaction' >&2
+    echo 'Claude wrapper passed unexpected --autocompact' >&2
     exit 1
   fi
 
-  ${wrapper "cc-native"}/bin/cc-native guard
-  grep -Fx 'guard=1' "$AGENT_TEST_URL"
-  grep -Fx -- '--autocompact' "$AGENT_TEST_ARGS"
-  grep -Fx '1M' "$AGENT_TEST_ARGS"
-  AGENT_CONTEXT_GUARD=1 ${wrapper "cc-native"}/bin/cc-native -- guard
-  grep -Fx 'guard=0' "$AGENT_TEST_URL"
-  grep -Fx 'guard' "$AGENT_TEST_ARGS"
+  # Standalone Claude Code statusLine renders model, live context remaining,
+  # and plan quota windows, preferring context_window_size over CC_CONTEXT_LIMIT.
+  python3 - <<'PY'
+  import json, os, subprocess
+  cmd = ${builtins.toJSON cfg.programs.claude-code.settings.statusLine.command}
+  def render(payload, env_extra=None):
+      env = dict(os.environ)
+      if env_extra:
+          env.update(env_extra)
+      return subprocess.run(
+          [cmd], input=json.dumps(payload), text=True, capture_output=True, env=env, check=True,
+      ).stdout
+  out = render({
+      'model': {'display_name': 'Claude Fixture'},
+      'context_window': {'total_input_tokens': 150000, 'context_window_size': 200000},
+      'rate_limits': {'five_hour': {'utilization': 42}, 'seven_day': {'utilization': 81}},
+  })
+  assert 'Claude Fixture' in out and '150k/200k' in out and '25% context remaining' in out, out
+  assert '5h:' in out and '42%' in out and '7d:' in out and '81%' in out, out
+  out_1m = render({
+      'model': {'display_name': 'Claude Fixture'},
+      'context_window': {'total_input_tokens': 150000, 'context_window_size': 1000000},
+  }, {'CC_CONTEXT_LIMIT': '200000'})
+  assert '150k/1000k' in out_1m, out_1m
+  PY
 
   ${wrapper "cc-native"}/bin/cc-native 1m -- --model=sonnet
   grep -Fx -- '--model=sonnet[1m]' "$AGENT_TEST_ARGS"
@@ -228,22 +229,15 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   grep -Fx 'gpt-6.2-astra' "$AGENT_TEST_ARGS"
   grep -Fx 'model_reasoning_effort="high"' "$AGENT_TEST_ARGS"
   grep -Fx 'sol' "$AGENT_TEST_ARGS"
-  grep -Fx ${pkgs.lib.escapeShellArg (guardState "false")} "$AGENT_TEST_ARGS"
-  ${wrapper "cx-native"}/bin/cx-native guard
-  grep -Fx ${pkgs.lib.escapeShellArg (guardState "true")} "$AGENT_TEST_ARGS"
-  python3 - <<'PY'
-  import pathlib
-  import tomllib
-  argument = next(line for line in pathlib.Path('args').read_text().splitlines()
-                  if line.startswith('hooks.state='))
-  states = tomllib.loads(argument)['hooks']['state']
-  assert len(states) == 4
-  assert all(key.startswith('/etc/codex/config.toml:') for key in states)
-  assert all(state['enabled'] is True for state in states.values())
-  PY
-  ${wrapper "cx-native"}/bin/cx-native -- guard
-  grep -Fx ${pkgs.lib.escapeShellArg (guardState "false")} "$AGENT_TEST_ARGS"
-  grep -Fx 'guard' "$AGENT_TEST_ARGS"
+  if grep -F 'hooks.state=' "$AGENT_TEST_ARGS"; then
+    echo 'Codex wrapper passed unexpected hooks.state override' >&2
+    exit 1
+  fi
+  # Removed `guard` selector is no longer consumed by either wrapper.
+  for executable in ${wrapper "cc-native"}/bin/cc-native ${wrapper "cx-native"}/bin/cx-native; do
+    "$executable" guard
+    grep -Fx 'guard' "$AGENT_TEST_ARGS"
+  done
   mkdir -p "$PWD/guest-home/.codex/skills"
   ln -s /nix/store/old-source/data/agents/skills/procedure/handoff "$PWD/guest-home/.codex/skills/procedure-handoff"
   ln -s /nix/store/old-source/data/agents/skills/prose/docs "$PWD/guest-home/.codex/skills/docs"
@@ -294,6 +288,7 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   response = json.loads(pathlib.Path('hook-output.json').read_text())
   assert 'Write a local handoff' in response['hookSpecificOutput']['additionalContext']
   config = tomllib.loads(pathlib.Path('${agents.codexHookConfig pkgs}').read_text())
+  assert list(config['hooks'].keys()) == ['UserPromptSubmit'], config['hooks']
   command = config['hooks']['UserPromptSubmit'][0]['hooks'][0]['command']
   assert command == '${pkgs.lib.getExe directiveHook}'
   PY

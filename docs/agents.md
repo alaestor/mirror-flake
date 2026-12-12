@@ -73,7 +73,10 @@ must remain unfiltered.
 
 Claude starts with an explicit MCP configuration rather than inheriting stale
 registrations from its auth-bearing state. Its native tool-search and extended
-context settings belong to the Claude wrapper, not to a proxy.
+context settings belong to the Claude wrapper, not to a proxy. Its status line
+(`data/programs/claude/statusline.py`) renders live context remaining and, when
+present in the payload, the plan's 5-hour and weekly quota windows (omitting
+quota fields for API-key, Bedrock, and Vertex auth).
 
 ### Subagent roles
 
@@ -197,8 +200,13 @@ for small skill edits. Its source remains available for explicit inspection.
 Home Manager activation and a new session apply this setting.
 
 Both harnesses call the same resolver at `UserPromptSubmit`. Claude registers
-it through Home Manager; Codex registers it in managed system configuration,
-where a store-backed hook can run without a per-generation trust prompt. The
+it through Home Manager; Codex registers it in managed system configuration
+(`/etc/codex/config.toml`), where a store-backed hook can run without a
+per-generation trust prompt (user-level Codex hooks require persisted trust,
+which a Nix-managed user config cannot record). Because the guest runs no Home
+Manager and standalone Home Manager environments are not evaluated during a
+`nixos-rebuild`, the host installs that file through both `environment.etc`
+(for native sessions) and `guestEtc` (for VM sessions). The
 Codex hook is a fixed shim, not a path to one directive generation. `cx-native`
 exports the current Home Manager package path before launching Codex, including
 inside the VM. Direct native `codex` may fall back to the host's Home Manager
@@ -318,59 +326,6 @@ Once a plugin is worth keeping:
    - Validate the composed `dsh` build (its `installCheckPhase` boots each
      managed profile offline to verify all Nix-built bundles load) and activate
      Home Manager.
-
-## The context guard
-
-Normal vendor compaction is the default. The `guard` selector opts a session
-into shared context protection: `cc guard` or `cx guard`, including their native
-counterparts. Use `-- guard` to pass the word to the vendor CLI instead.
-
-The opt-in guard (`flake.lib.agents.contextGuard`) watches the session's own
-transcript and, past a threshold below the point the harness would compact on
-its own, asks the agent to write a handoff and then blocks further work once
-it exists. Claude's
-wrapper delays proactive compaction only when opted in. Its registered hooks
-are otherwise inert, using an explicitly reset process-local flag. Codex keeps
-the four guard handlers disabled in user configuration and overrides only
-their enablement through session flags. This avoids sharing daemon environment
-state and leaves unrelated hooks alone. Resuming without `guard` disables the
-guard for that invocation; opt-in is not persisted to future launches.
-
-The guard is a harness fact but lives in the library rather than in a harness
-feature, because the two sides register it from different module classes: Claude
-Code takes hooks from Home Manager settings, while Codex trusts hooks
-declared in the *system* config layer without interactive trust. The guard must
-run in both native and wrapped sessions. It selects behaviour from `argv[1]`, and
-only two things vary — how the transcript reports live context, and which JSON
-verb halts a turn. Adding a harness means adding an entry to that table, not
-forking the script.
-
-Handoffs land in `.agents/session/<YYYYMMDDTHHmmss>-<topic>.md` under the
-directory the session started in, kept distinct from a `handoff.md` written
-deliberately by the handoff skill: these are recoverables produced under duress.
-The agent chooses the topic slug, so the guard detects completion by mtime
-against the session's own start rather than by a path it computed.
-
-The same script also renders Claude Code's status line, invoked with
-`statusline` instead of a harness name. It is not a hook: the status-line
-payload reports the live context window, so it leads the transcript the hook
-path reads. When guarded, it counts down to the handoff threshold; otherwise
-it shows ordinary context remaining. Keeping it in the guard is deliberate —
-an indicator that predicts an event must share the constant that triggers it,
-or the two drift apart.
-
-It also reports the plan's 5-hour and weekly quota windows, which the same
-payload carries. Those are absent for API-key, Bedrock, and Vertex auth and
-until a response has carried the quota headers, so the renderer omits whatever
-is missing rather than assuming a shape.
-
-A harness whose hooks need system-level registration cannot be served by the
-harness feature alone, since the guest runs no Home Manager and a
-standalone Home Manager attachment is not evaluated during a `nixos-rebuild`.
-The host that attaches the harness contributes the file through `guestEtc`,
-exactly as it already contributes `stateDirs`. For native Codex sessions, the
-host also installs the same file through `environment.etc`. User-level Codex
-hooks require persisted trust, which a Nix-managed user config cannot record.
 
 ## Shares and state
 
