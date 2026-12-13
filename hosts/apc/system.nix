@@ -69,8 +69,6 @@ in
   ssh-host.port = ports.ssh;
   ssh-host.authorizedKeys = [
     inputs.self.data.vars.sshClientPublicKeys.noblesse
-    # TODO(armatus): Temporary apc access; remove when no longer needed
-    inputs.self.data.vars.sshClientPublicKeys.armatus
   ];
 
   environment = {
