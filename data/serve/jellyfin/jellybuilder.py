@@ -20,6 +20,7 @@ from typing import Any
 
 LOGGER = logging.getLogger("jellybuilder")
 VIDEO_PATTERNS = ("*.mkv", "*.mp4", "*.avi")
+SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx")
 
 
 def natural_key(value: str | Path) -> tuple[tuple[int, int | str], ...]:
@@ -144,6 +145,7 @@ def write_tvshow(
     genres: list[str] | None = None,
     tags: list[str] | None = None,
     originaltitle: str = "",
+    lockdata: bool = False,
 ) -> None:
     root = ET.Element("tvshow")
     ET.SubElement(root, "title").text = title
@@ -157,6 +159,8 @@ def write_tvshow(
         ET.SubElement(root, "genre").text = genre
     for tag in tags or []:
         ET.SubElement(root, "tag").text = tag
+    if lockdata:
+        ET.SubElement(root, "lockdata").text = "true"
     _write_xml(file_path, root)
 
 
@@ -166,6 +170,7 @@ def write_season(
     seasonnumber: int,
     originaltitle: str = "",
     sortname: str = "",
+    lockdata: bool = False,
 ) -> None:
     root = ET.Element("season")
     ET.SubElement(root, "title").text = title
@@ -174,6 +179,8 @@ def write_season(
     ET.SubElement(root, "seasonnumber").text = str(seasonnumber)
     if sortname:
         ET.SubElement(root, "sortname").text = sortname
+    if lockdata:
+        ET.SubElement(root, "lockdata").text = "true"
     _write_xml(file_path, root)
 
 
@@ -184,6 +191,7 @@ def write_episode(
     episode: int,
     originaltitle: str = "",
     sortname: str = "",
+    lockdata: bool = False,
 ) -> None:
     root = ET.Element("episodedetails")
     ET.SubElement(root, "title").text = title
@@ -193,6 +201,8 @@ def write_episode(
         ET.SubElement(root, "sortname").text = sortname
     ET.SubElement(root, "season").text = str(season)
     ET.SubElement(root, "episode").text = str(episode)
+    if lockdata:
+        ET.SubElement(root, "lockdata").text = "true"
     _write_xml(file_path, root)
 
 
@@ -218,10 +228,98 @@ def _copy_tvshow_metadata(source: Path, destination: Path, overwrite: bool) -> N
     LOGGER.debug("Copied metadata: %s", destination)
 
 
-def _anime_season_title(relative_parent: Path) -> str:
+def _ordered_season_title(relative_parent: Path) -> str:
     if relative_parent == Path("."):
         return "Root"
-    return re.sub(r"^\d+\s+", "", relative_parent.as_posix()).replace("/", " - ")
+    return re.sub(r"^\d+\s*(?:-\s*)?", "", relative_parent.as_posix()).replace(
+        "/", " - "
+    )
+
+
+def build_ordered_series(
+    source: Path,
+    destination: Path,
+    overwrite: bool,
+    *,
+    title: str | None = None,
+    poster: Path | None = None,
+    lockdata: bool = False,
+    exclude_dirs: Iterable[str] | None = None,
+) -> None:
+    """Build a Jellyfin series from naturally sorted subdirectories as fake seasons."""
+    series_title = title or source.name
+    excluded = set(exclude_dirs or ())
+    destination.mkdir(parents=True, exist_ok=True)
+
+    poster_source = poster if poster is not None else source / "poster.jpg"
+    poster_destination = destination / "poster.jpg"
+    if poster_source.is_file():
+        link_file(poster_source, poster_destination, overwrite)
+
+    source_tvshow = source / "tvshow.nfo"
+    destination_tvshow = destination / "tvshow.nfo"
+    if source_tvshow.is_file():
+        _copy_tvshow_metadata(source_tvshow, destination_tvshow, overwrite)
+    else:
+        _write_unless_present(
+            destination_tvshow,
+            overwrite,
+            write_tvshow,
+            title=series_title,
+            poster="poster.jpg" if poster_destination.exists() else "",
+            lockdata=lockdata,
+        )
+
+    episodes_by_parent: dict[Path, list[Path]] = defaultdict(list)
+    for relative_episode in find_relative_files(source, *VIDEO_PATTERNS):
+        if excluded and any(part in excluded for part in relative_episode.parts[:-1]):
+            continue
+        episodes_by_parent[relative_episode.parent].append(relative_episode)
+
+    for season_number, relative_parent in enumerate(
+        natural_sorted(episodes_by_parent), start=1
+    ):
+        season_title = _ordered_season_title(relative_parent)
+        season_destination = destination / f"Season {season_number:02d}"
+        season_destination.mkdir(exist_ok=True)
+        _write_unless_present(
+            season_destination / "season.nfo",
+            overwrite,
+            write_season,
+            title=season_title,
+            seasonnumber=season_number,
+            sortname=f"{season_number:02d} {season_title}",
+            lockdata=lockdata,
+        )
+
+        for episode_number, relative_episode in enumerate(
+            natural_sorted(episodes_by_parent[relative_parent]), start=1
+        ):
+            episode_source = source / relative_episode
+            episode_destination = season_destination / (
+                f"{series_title} - S{season_number:02d}E{episode_number:02d}"
+                f"{episode_source.suffix}"
+            )
+            _write_unless_present(
+                episode_destination.with_suffix(".nfo"),
+                overwrite,
+                write_episode,
+                title=episode_destination.name,
+                season=season_number,
+                episode=episode_number,
+                originaltitle=episode_source.name,
+                sortname=episode_destination.name,
+                lockdata=lockdata,
+            )
+            link_file(episode_source, episode_destination, overwrite)
+            for subtitle_ext in SUBTITLE_EXTENSIONS:
+                subtitle_source = episode_source.with_suffix(subtitle_ext)
+                if subtitle_source.is_file():
+                    link_file(
+                        subtitle_source,
+                        episode_destination.with_suffix(subtitle_ext),
+                        overwrite,
+                    )
 
 
 def process_anime(source_root: Path, destination_root: Path, overwrite: bool) -> None:
@@ -236,65 +334,7 @@ def process_anime(source_root: Path, destination_root: Path, overwrite: bool) ->
         path for path in source.iterdir() if path.is_dir()
     ):
         LOGGER.info("Processing anime: %s", show_source.name)
-        show_destination = destination / show_source.name
-        show_destination.mkdir(exist_ok=True)
-
-        poster_source = show_source / "poster.jpg"
-        poster_destination = show_destination / "poster.jpg"
-        if poster_source.is_file():
-            link_file(poster_source, poster_destination, overwrite)
-
-        source_tvshow = show_source / "tvshow.nfo"
-        destination_tvshow = show_destination / "tvshow.nfo"
-        if source_tvshow.is_file():
-            _copy_tvshow_metadata(source_tvshow, destination_tvshow, overwrite)
-        else:
-            _write_unless_present(
-                destination_tvshow,
-                overwrite,
-                write_tvshow,
-                title=show_source.name,
-                poster="poster.jpg" if poster_destination.exists() else "",
-            )
-
-        episodes_by_parent: dict[Path, list[Path]] = defaultdict(list)
-        for relative_episode in find_relative_files(show_source, *VIDEO_PATTERNS):
-            episodes_by_parent[relative_episode.parent].append(relative_episode)
-
-        for season_number, relative_parent in enumerate(
-            natural_sorted(episodes_by_parent), start=1
-        ):
-            season_title = _anime_season_title(relative_parent)
-            season_destination = show_destination / f"Season {season_number:02d}"
-            season_destination.mkdir(exist_ok=True)
-            _write_unless_present(
-                season_destination / "season.nfo",
-                overwrite,
-                write_season,
-                title=season_title,
-                seasonnumber=season_number,
-                sortname=f"{season_number:02d} {season_title}",
-            )
-
-            for episode_number, relative_episode in enumerate(
-                natural_sorted(episodes_by_parent[relative_parent]), start=1
-            ):
-                episode_source = show_source / relative_episode
-                episode_destination = season_destination / (
-                    f"{show_source.name} - S{season_number:02d}E{episode_number:02d}"
-                    f"{episode_source.suffix}"
-                )
-                _write_unless_present(
-                    episode_destination.with_suffix(".nfo"),
-                    overwrite,
-                    write_episode,
-                    title=episode_destination.name,
-                    season=season_number,
-                    episode=episode_number,
-                    originaltitle=episode_source.name,
-                    sortname=episode_destination.name,
-                )
-                link_file(episode_source, episode_destination, overwrite)
+        build_ordered_series(show_source, destination / show_source.name, overwrite)
 
 
 def process_music(source_root: Path, destination_root: Path, overwrite: bool) -> None:
@@ -317,10 +357,16 @@ def _legacy_common(source_root: Path, destination_root: Path) -> types.SimpleNam
     return types.SimpleNamespace(
         PATH_NAS=source_root,
         PATH_LOCAL=destination_root,
+        VIDEO_PATTERNS=VIDEO_PATTERNS,
+        natural_key=natural_key,
+        natural_sorted=natural_sorted,
         chainglob=chainglob,
         esort=esort,
         find_relative_files=find_relative_files,
         remove_dangling_symlinks=remove_dangling_symlinks,
+        link_file=link_file,
+        link_directory=link_directory,
+        build_ordered_series=build_ordered_series,
     )
 
 
@@ -329,10 +375,16 @@ def _legacy_common_module(source_root: Path, destination_root: Path) -> types.Mo
     module = types.ModuleType("jellybuilder_common")
     module.PATH_NAS = source_root
     module.PATH_LOCAL = destination_root
+    module.VIDEO_PATTERNS = VIDEO_PATTERNS
+    module.natural_key = natural_key
+    module.natural_sorted = natural_sorted
     module.chainglob = chainglob
     module.esort = esort
     module.find_relative_files = find_relative_files
     module.remove_dangling_symlinks = remove_dangling_symlinks
+    module.link_file = link_file
+    module.link_directory = link_directory
+    module.build_ordered_series = build_ordered_series
     return module
 
 
@@ -387,9 +439,29 @@ def process_shows(source_root: Path, destination_root: Path, overwrite: bool) ->
         _run_jellylink(script, destination, source_root, destination_root, overwrite)
 
 
+def process_universe(
+    source_root: Path, destination_root: Path, overwrite: bool
+) -> None:
+    source = source_root / "Shows-Universe"
+    if not source.is_dir():
+        raise FileNotFoundError(f"Universe source directory not found: {source}")
+    for directory in (
+        destination_root / "Shows",
+        destination_root / "Universe",
+        destination_root / "Universe-Movies",
+    ):
+        directory.mkdir(parents=True, exist_ok=True)
+        remove_dangling_symlinks(directory)
+    scripts = natural_sorted(source.rglob("jellylink.py"))
+    LOGGER.debug("Found %d jellylink.py file(s) in %s", len(scripts), source)
+    for script in scripts:
+        _run_jellylink(script, destination_root, source_root, destination_root, overwrite)
+
+
 PROCESSORS = {
     "anime": process_anime,
     "shows": process_shows,
+    "universe": process_universe,
     "music": process_music,
 }
 

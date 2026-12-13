@@ -165,6 +165,76 @@ def process(here, output_root, overwrite):
         self.assertEqual(live.resolve(), source)
         self.assertEqual(ordinary.read_text(), "keep me")
 
+    def test_universe_processes_shows_movies_and_anthology(self) -> None:
+        movie = self.touch("Shows-Universe/Stargate/00 - Stargate - The Movie/film.mkv")
+        ep1 = self.touch("Shows-Universe/Stargate/01 - SG1 - Season 1/sg1.s01e01.mkv")
+        poster = self.touch("Shows-Universe/Stargate/poster-all.jpg")
+        self.touch(
+            "Shows-Universe/Stargate/jellylink.py",
+            """
+from jellybuilder_common import build_ordered_series, link_file
+
+def process(here, output_root, overwrite):
+    link_file(
+        here / "00 - Stargate - The Movie/film.mkv",
+        output_root / "Universe-Movies/Stargate (1994) [imdbid-tt0111282].mkv",
+        overwrite,
+    )
+    link_file(
+        here / "01 - SG1 - Season 1/sg1.s01e01.mkv",
+        output_root / "Shows/Stargate SG-1 (1997) [imdbid-tt0118480]/Season 01/Stargate SG-1 - S01E01.mkv",
+        overwrite,
+    )
+    build_ordered_series(
+        here,
+        output_root / "Universe/Stargate",
+        overwrite,
+        title="Stargate",
+        poster=here / "poster-all.jpg",
+        lockdata=True,
+    )
+""",
+        )
+
+        jellybuilder.process_universe(self.source, self.destination, overwrite=False)
+
+        self.assertEqual(
+            (
+                self.destination
+                / "Universe-Movies/Stargate (1994) [imdbid-tt0111282].mkv"
+            ).resolve(),
+            movie.resolve(),
+        )
+        self.assertEqual(
+            (
+                self.destination
+                / "Shows/Stargate SG-1 (1997) [imdbid-tt0118480]/Season 01/Stargate SG-1 - S01E01.mkv"
+            ).resolve(),
+            ep1.resolve(),
+        )
+        anthology = self.destination / "Universe/Stargate"
+        self.assertEqual((anthology / "poster.jpg").resolve(), poster.resolve())
+        self.assertEqual(
+            ET.parse(anthology / "tvshow.nfo").findtext("lockdata"), "true"
+        )
+        self.assertEqual(
+            ET.parse(anthology / "Season 01/season.nfo").findtext("title"),
+            "Stargate - The Movie",
+        )
+        self.assertEqual(
+            ET.parse(anthology / "Season 01/season.nfo").findtext("lockdata"), "true"
+        )
+        self.assertEqual(
+            (anthology / "Season 01/Stargate - S01E01.mkv").resolve(), movie.resolve()
+        )
+        self.assertEqual(
+            ET.parse(anthology / "Season 02/season.nfo").findtext("title"),
+            "SG1 - Season 1",
+        )
+        self.assertEqual(
+            (anthology / "Season 02/Stargate - S02E01.mkv").resolve(), ep1.resolve()
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
