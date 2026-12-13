@@ -101,12 +101,13 @@
     const revision = () => revisionInput.value.trim();
     const repositoryUrl = value => {
       const normalized = value.trim()
-        .replace(/^git@([^:]+):/, 'https://$1/')
-        .replace(/^ssh:\/\/git@([^/]+)\//, 'https://$1/')
-        .replace(/\.git\/?$/, '');
+        .replace(/^(?:git\+ssh|ssh(?:\+git)?):\/\/(?:[^/@]+@)?(\[[^\]]+\]|[^:/@]+)(?::\d+)?\/+(.+)$/i, 'https://$1/$2')
+        .replace(/^[^:/\s@]+@(\[[^\]]+\]|[^:/\s@]+):\/*(.+)$/, 'https://$1/$2')
+        .replace(/\/+$/, '')
+        .replace(/\.git$/, '');
       try {
         const url = new URL(normalized);
-        return ['http:', 'https:'].includes(url.protocol) ? url.href.replace(/\/$/, '') : null;
+        return ['http:', 'https:'].includes(url.protocol) ? url.href.replace(/\/+$/, '') : null;
       } catch {
         return null;
       }

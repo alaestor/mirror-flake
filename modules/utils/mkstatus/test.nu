@@ -71,6 +71,25 @@ def main [script: path, template: path] {
   assert equal $overriddenReport.repository "https://example.com/override"
   assert equal $overriddenReport.revision "override"
 
+  let urlCases = [
+    {raw: "ssh://forgejo@git.0x04.cc:38502/alaestor/flake.git", expected: "https://git.0x04.cc/alaestor/flake"}
+    {raw: "ssh://codeberg.org:2222/example/fixture.git/", expected: "https://codeberg.org/example/fixture"}
+    {raw: "git+ssh://forgejo@git.0x04.cc:38502/alaestor/flake.git", expected: "https://git.0x04.cc/alaestor/flake"}
+    {raw: "forgejo@git.0x04.cc:alaestor/flake.git", expected: "https://git.0x04.cc/alaestor/flake"}
+    {raw: "ssh://forgejo@[2001:db8::1]:38502/alaestor/flake.git", expected: "https://[2001:db8::1]/alaestor/flake"}
+    {raw: "https://example.com:8443/override.git/", expected: "https://example.com:8443/override"}
+    {raw: "ssh://forgejo@git.0x04.cc:notaport/alaestor/flake.git", expected: "ssh://forgejo@git.0x04.cc:notaport/alaestor/flake"}
+  ]
+  for case in $urlCases {
+    ^git -C $fixture remote set-url origin $case.raw
+    ^nu $script --template $template --root $fixture --format json --output $output
+    let normalized = (open $output)
+    assert equal $normalized.repository $case.expected
+  }
+
+  ^nu $script --template $template --root $fixture --format json --output $output --url "ssh://forgejo@git.0x04.cc:38502/alaestor/flake.git"
+  assert equal (open $output | get repository) "https://git.0x04.cc/alaestor/flake"
+
   let invalid = (^nu $script --template $template --root $fixture --format yaml --output $output | complete)
   assert ($invalid.exit_code != 0)
 }

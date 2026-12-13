@@ -26,20 +26,24 @@ def repository-revision [root: path] {
 
 def normalize-repository-url [url: string] {
   let trimmed = ($url | str trim)
-  let ssh = ($trimmed | parse --regex '^(?:ssh://)?git@(?<host>[^:/]+)[:/](?<path>.+)$')
-  let web = if ($ssh | is-not-empty) {
-    let match = ($ssh | first)
+  let sshUrl = ($trimmed | parse --regex '^(?:(?i:git\+ssh|ssh(?:\+git)?))://(?:[^/@]+@)?(?<host>\[[^\]]+\]|[^:/@]+)(?::\d+)?/+(?<path>.+)$')
+  let scpUrl = ($trimmed | parse --regex '^[^:/\s@]+@(?<host>\[[^\]]+\]|[^:/\s@]+):/*(?<path>.+)$')
+  let web = if ($sshUrl | is-not-empty) {
+    let match = ($sshUrl | first)
+    $"https://($match.host)/($match.path)"
+  } else if ($scpUrl | is-not-empty) {
+    let match = ($scpUrl | first)
     $"https://($match.host)/($match.path)"
   } else {
     $trimmed
   }
-  $web | str replace --regex '\.git/?$' ''
+  $web | str trim --right --char '/' | str replace --regex '\.git$' ''
 }
 
 def repository-origin [root: path] {
   let result = (^git -C $root remote get-url origin | complete)
   if $result.exit_code == 0 {
-    normalize-repository-url $result.stdout
+    $result.stdout | str trim
   } else {
     null
   }
@@ -111,7 +115,8 @@ def main [
 
   let root = (repository-root $root)
   let annotations = (scan $root)
-  let repository = ($url | default (repository-origin $root))
+  let rawRepository = ($url | default (repository-origin $root))
+  let repository = if $rawRepository != null { normalize-repository-url $rawRepository } else { null }
   let revision = ($rev | default (repository-revision $root))
   if $revision != null {
     print-link-warnings $root $revision
