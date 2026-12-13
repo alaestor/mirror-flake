@@ -33,7 +33,7 @@ rec {
   yubi-stock-piv-pin = yubi-stock-pgp-pin;
   yubi-stock-piv-puk = yubi-stock-pgp-admin;
   yubi-stock-piv-mgt = "010203040506070801020304050607080102030405060708";
-  # TODO(crypt): (HALF-READY: upstream's dep merged) switch back to AES192 when age-plugin-yubikey supports it; see [age-plugin-yubikey#92](https://github.com/str4d/age-plugin-yubikey/issues/92)
+  # TODO(crypto): switch back to AES192 when age-plugin-yubikey supports it; see [age-plugin-yubikey#92](https://github.com/str4d/age-plugin-yubikey/issues/92) #READY (upstream's dep merged, still waiting for upstream) #yubikey
   yubi-piv-management-alg = "TDES";
 
   path-firsttimeflag = "/tmp/first-time-init";

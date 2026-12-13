@@ -1,8 +1,8 @@
 { context }:
 with context;
-# TODO(crypt): quantum: age: both keys must use an identical schema; the YubiKey plugin does not support PQ yet, so both keys need to be raw.
-# TODO(crypt): quantum: age: (READY) add a post-quantum YubiKey resident key once [age-plugin-yubikey#217](https://github.com/str4d/age-plugin-yubikey/issues/217) is resolved
-# TODO(security): pass the PIN by environment variable once [age-plugin-yubikey#20](https://github.com/str4d/age-plugin-yubikey/issues/20) is resolved.
+# TODO(crypt): both keys must use an identical schema; the #age #YubiKey plugin does not support post #quantum yet, so both keys need to be raw.
+# TODO(crypt): add a post #quantum #YubiKey resident key once [age-plugin-yubikey#217](https://github.com/str4d/age-plugin-yubikey/issues/217) is resolved #READY #age
+# TODO(security): pass the PIN by environment variable once [age-plugin-yubikey#20](https://github.com/str4d/age-plugin-yubikey/issues/20) is resolved. #age #yubikey
 {
   name = "yubi-new-age";
   description = "create a resident age key on the YubiKey";

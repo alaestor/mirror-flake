@@ -15,7 +15,7 @@
 
   environment.packages = with pkgs; [
     openssh
-    # NOTE(compatibility): complications around age sk decryption in nix-on-droid resulting from pcsc woes; see [age-plugin-yubikey#109](https://github.com/str4d/age-plugin-yubikey/issues/109)
+    # NOTE(compatibility): complications around #age sk #yubikey decryption in nix-on-droid resulting from pcsc woes; see [age-plugin-yubikey#109](https://github.com/str4d/age-plugin-yubikey/issues/109)
     age
     age-plugin-yubikey
     doggo
