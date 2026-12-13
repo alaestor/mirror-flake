@@ -31,7 +31,8 @@ Reusable local LLM inference host feature backed by InfereNix.
 
 Declares the `inferenix` flake input beside its sole consumer, configures
 `services.inferenix.qwen38` and/or `services.inferenix.qwen4` systemd units
-with Nix-generated `--env-file` configs, optionally opens their ports on a
+with Nix-generated `--env-file` configs and optional Qwen-Image-2.1-Turbo
+image generation (`sd-cli`), optionally opens their ports on a
 single firewall interface (such as `tailscale0`), enforces mutual exclusion
 when multiple models are configured, grants the service user passwordless
 polkit control over enabled units, and installs the `inference` management
