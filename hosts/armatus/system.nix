@@ -2,12 +2,19 @@
 { config, pkgs, ... }:
 let
   username = config.hostIdentity.primaryUser;
+  qwenImageQ4 = {
+    enableImages = true;
+    imageModelPath = "/home/${username}/Documents/llm/qwen-image/AtomicChat/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf";
+    imageVaePath = "/home/${username}/Documents/llm/qwen-image/unsloth/qwen_image_2.1_vae_bf16.safetensors";
+    imageLlmPath = "/home/${username}/Documents/llm/qwen-image/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf";
+    imageOffload = true;
+  };
 in
 {
   inference = {
     defaultModel = "qwen4";
 
-    qwen4 = {
+    qwen4 = qwenImageQ4 // {
       enable = true;
       backend = "cuda";
       gpuArch = "61";
@@ -38,7 +45,7 @@ in
       memoryMax = "48G";
     };
 
-    qwen38 = {
+    qwen38 = qwenImageQ4 // {
       enable = true;
       backend = "cuda";
       gpuArch = "61";

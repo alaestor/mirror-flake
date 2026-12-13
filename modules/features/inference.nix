@@ -3,7 +3,8 @@
 
   Declares the `inferenix` flake input beside its sole consumer, configures
   `services.inferenix.qwen38` and/or `services.inferenix.qwen4` systemd units
-  with Nix-generated `--env-file` configs, optionally opens their ports on a
+  with Nix-generated `--env-file` configs and optional Qwen-Image-2.1-Turbo
+  image generation (`sd-cli`), optionally opens their ports on a
   single firewall interface (such as `tailscale0`), enforces mutual exclusion
   when multiple models are configured, grants the service user passwordless
   polkit control over enabled units, and installs the `inference` management
@@ -353,6 +354,62 @@
             description = "Optional model ID advertised by `/v1/models` (`INFERENIX_MODEL_NAME_${envSuffix}`).";
           };
 
+          enableImages = lib.mkEnableOption "Qwen-Image-2.1-Turbo image generation via stable-diffusion.cpp (`sd-cli`)";
+
+          imageModelPath = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional Qwen-Image-2.1-Turbo denoiser GGUF path (`INFERENIX_IMAGE_MODEL_${envSuffix}`).";
+          };
+
+          imageVaePath = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional Qwen-Image VAE safetensors path (`INFERENIX_IMAGE_VAE_${envSuffix}`).";
+          };
+
+          imageLlmPath = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional Qwen-Image text encoder GGUF path (`INFERENIX_IMAGE_LLM_${envSuffix}`).";
+          };
+
+          imageModelName = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional image model ID advertised by `/v1/models` (`INFERENIX_IMAGE_MODEL_NAME_${envSuffix}`).";
+          };
+
+          imageGpuPolicy = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.enum [
+                "auto"
+                "keep"
+                "shrink"
+                "unload"
+              ]
+            );
+            default = null;
+            description = "Optional GPU handoff policy for image jobs (`INFERENIX_IMAGE_GPU_POLICY_${envSuffix}`, runner default `auto`).";
+          };
+
+          imageReload = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.enum [
+                "lazy"
+                "eager"
+              ]
+            );
+            default = null;
+            description = "Optional LLM reload policy after image jobs (`INFERENIX_IMAGE_RELOAD_${envSuffix}`, runner default `lazy`).";
+          };
+
+          imageOffload = lib.mkOption {
+            type = lib.types.nullOr lib.types.bool;
+            default = null;
+            description = "Optional CPU staging flag for `sd-cli` (`INFERENIX_IMAGE_OFFLOAD_${envSuffix}`, runner default enabled).";
+          };
+
           memoryMax = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = defaultMemoryMax;
@@ -387,6 +444,30 @@
             default = [ ];
             description = "Extra CLI arguments appended to the runner command.";
           };
+        };
+
+      mkImageSettings =
+        envSuffix: modelCfg:
+        lib.optionalAttrs (modelCfg.imageModelPath != null) {
+          "INFERENIX_IMAGE_MODEL_${envSuffix}" = modelCfg.imageModelPath;
+        }
+        // lib.optionalAttrs (modelCfg.imageVaePath != null) {
+          "INFERENIX_IMAGE_VAE_${envSuffix}" = modelCfg.imageVaePath;
+        }
+        // lib.optionalAttrs (modelCfg.imageLlmPath != null) {
+          "INFERENIX_IMAGE_LLM_${envSuffix}" = modelCfg.imageLlmPath;
+        }
+        // lib.optionalAttrs (modelCfg.imageModelName != null) {
+          "INFERENIX_IMAGE_MODEL_NAME_${envSuffix}" = modelCfg.imageModelName;
+        }
+        // lib.optionalAttrs (modelCfg.imageGpuPolicy != null) {
+          "INFERENIX_IMAGE_GPU_POLICY_${envSuffix}" = modelCfg.imageGpuPolicy;
+        }
+        // lib.optionalAttrs (modelCfg.imageReload != null) {
+          "INFERENIX_IMAGE_RELOAD_${envSuffix}" = modelCfg.imageReload;
+        }
+        // lib.optionalAttrs (modelCfg.imageOffload != null) {
+          "INFERENIX_IMAGE_OFFLOAD_${envSuffix}" = if modelCfg.imageOffload then 1 else 0;
         };
     in
     {
@@ -486,6 +567,44 @@
             assertion = !(q38.enable && q38.autoStart && q4.enable && q4.autoStart);
             message = "inference: cannot enable autoStart on both qwen38 and qwen4 simultaneously.";
           }
+          {
+            assertion =
+              !(
+                q38.enable
+                && !q38.enableImages
+                && (q38.imageModelPath != null || q38.imageVaePath != null || q38.imageLlmPath != null)
+              );
+            message = "inference.qwen38: set enableImages = true when configuring imageModelPath, imageVaePath, or imageLlmPath.";
+          }
+          {
+            assertion =
+              !(
+                q4.enable
+                && !q4.enableImages
+                && (q4.imageModelPath != null || q4.imageVaePath != null || q4.imageLlmPath != null)
+              );
+            message = "inference.qwen4: set enableImages = true when configuring imageModelPath, imageVaePath, or imageLlmPath.";
+          }
+          {
+            assertion =
+              !(
+                q38.enable
+                && q38.enableImages
+                && q38.imageModelPath == null
+                && !(q38.extraSettings ? INFERENIX_IMAGE_MODEL_QWEN38)
+              );
+            message = "inference.qwen38: enableImages requires imageModelPath (or extraSettings.INFERENIX_IMAGE_MODEL_QWEN38).";
+          }
+          {
+            assertion =
+              !(
+                q4.enable
+                && q4.enableImages
+                && q4.imageModelPath == null
+                && !(q4.extraSettings ? INFERENIX_IMAGE_MODEL_QWEN4)
+              );
+            message = "inference.qwen4: enableImages requires imageModelPath (or extraSettings.INFERENIX_IMAGE_MODEL_QWEN4).";
+          }
         ];
 
         services.inferenix.qwen38 = lib.mkIf q38.enable {
@@ -496,6 +615,7 @@
             gpuArch
             cudaPackages
             experimentalSm60
+            enableImages
             user
             group
             memoryMax
@@ -527,6 +647,7 @@
           // lib.optionalAttrs (q38.modelName != null) {
             INFERENIX_MODEL_NAME_QWEN38 = q38.modelName;
           }
+          // mkImageSettings "QWEN38" q38
           // q38.extraSettings;
         };
 
@@ -538,6 +659,7 @@
             gpuArch
             cudaPackages
             experimentalSm60
+            enableImages
             user
             group
             memoryMax
@@ -594,6 +716,7 @@
           // lib.optionalAttrs (q4.allowedHosts != [ ]) {
             INFERENIX_ALLOWED_HOSTS_QWEN4 = lib.concatStringsSep "," q4.allowedHosts;
           }
+          // mkImageSettings "QWEN4" q4
           // q4.extraSettings;
         };
 

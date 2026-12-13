@@ -61,6 +61,11 @@ let
             spec = 4;
             useMtp = false;
             modelName = "qwen4-35b-a3b-q6kxl";
+            enableImages = true;
+            imageModelPath = "/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf";
+            imageVaePath = "/models/qwen_image_2.1_vae_bf16.safetensors";
+            imageLlmPath = "/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf";
+            imageOffload = true;
             memoryMax = "48G";
           };
           qwen38 = {
@@ -159,6 +164,10 @@ let
       message = "polkit rules did not cover both units for the configured service user";
     }
     {
+      assertion = dual.services.inferenix.qwen4.enableImages && !dual.services.inferenix.qwen38.enableImages;
+      message = "enableImages did not propagate selectively to qwen4";
+    }
+    {
       assertion = inferenceBin != null && localOnlyBin != null;
       message = "enabled inference feature did not install the inference wrapper";
     }
@@ -189,6 +198,10 @@ pkgs.runCommand "inference-test"
     grep -Fx 'INFERENIX_USE_MTP_QWEN4=0' ${q4EnvFile}
     grep -Fx 'INFERENIX_MODEL_NAME_QWEN4=qwen4-35b-a3b-q6kxl' ${q4EnvFile}
     grep -Fx 'INFERENIX_ALLOWED_HOSTS_QWEN4=armatus.tailnet.0x04.cc,inference.local' ${q4EnvFile}
+    grep -Fx 'INFERENIX_IMAGE_MODEL_QWEN4=/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf' ${q4EnvFile}
+    grep -Fx 'INFERENIX_IMAGE_VAE_QWEN4=/models/qwen_image_2.1_vae_bf16.safetensors' ${q4EnvFile}
+    grep -Fx 'INFERENIX_IMAGE_LLM_QWEN4=/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf' ${q4EnvFile}
+    grep -Fx 'INFERENIX_IMAGE_OFFLOAD_QWEN4=1' ${q4EnvFile}
 
     # Default model is qwen4 when both are enabled; single-model host falls back to qwen38
     [[ "$(${inferenceBin}/bin/inference env)" == "${q4EnvFile}" ]]
