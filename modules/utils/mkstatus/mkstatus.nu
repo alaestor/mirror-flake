@@ -66,6 +66,81 @@ def print-link-warnings [root: path, revision: string] {
   }
 }
 
+def find-closing-backticks [chars: list<string>, from: int, count: int] {
+  let len = ($chars | length)
+  mut pos = $from
+  while $pos < $len {
+    if ($chars | get $pos) == '`' {
+      mut end = $pos
+      while $end < $len and ($chars | get $end) == '`' {
+        $end = $end + 1
+      }
+      if ($end - $pos) == $count {
+        return $pos
+      }
+      $pos = $end
+    } else {
+      $pos = $pos + 1
+    }
+  }
+  -1
+}
+
+def extract-tags [message: string] {
+  if not ($message | str contains "#") {
+    return []
+  }
+
+  let chars = ($message | split chars)
+  let len = ($chars | length)
+  mut tags = []
+  mut i = 0
+
+  while $i < $len {
+    let ch = ($chars | get $i)
+    if $ch == '`' {
+      mut end = $i
+      while $end < $len and ($chars | get $end) == '`' {
+        $end = $end + 1
+      }
+      let count = $end - $i
+      let close = (find-closing-backticks $chars $end $count)
+      $i = if $close != -1 { $close + $count } else { $end }
+    } else if $ch == '\' and ($i + 1) < $len and ($chars | get ($i + 1)) == '#' {
+      $i = $i + 2
+    } else if $ch == '[' {
+      let rest = ($chars | slice $i.. | str join)
+      let link = ($rest | parse --regex '^(?<full>\[[^\]]+\]\([^()\s]+\))')
+      if ($link | is-not-empty) {
+        $i = $i + ($link | first | get full | split chars | length)
+      } else {
+        $i = $i + 1
+      }
+    } else if $ch == '#' {
+      let atStart = ($i == 0) or (($chars | get ($i - 1)) in [' ' "\t" '('])
+      if $atStart {
+        let rest = ($chars | slice $i.. | str join)
+        let matched = ($rest | parse --regex '^(?<full>#(?<tag>[A-Za-z](?:[A-Za-z0-9._-]*[A-Za-z0-9])?))')
+        if ($matched | is-not-empty) {
+          let hit = ($matched | first)
+          let end = $i + ($hit.full | split chars | length)
+          let atEnd = ($end == $len) or (($chars | get $end | parse --regex '^[A-Za-z0-9_/#-]$') | is-empty)
+          if $atEnd {
+            $tags = ($tags | append ($hit.tag | str uppercase))
+            $i = $end
+            continue
+          }
+        }
+      }
+      $i = $i + 1
+    } else {
+      $i = $i + 1
+    }
+  }
+
+  $tags | sort | uniq
+}
+
 def scan [root: path] {
   let pattern = '(?:^[ \t]*\*[ \t]+|(?:^|[ \t])(?:#+|//+|--+[ \t]+|;+|/\*+|<!--)[ \t]*)(TODO|WARN|NOTE)(?:\(([A-Za-z0-9][A-Za-z0-9._-]*)\))?(?:(?:[ \t]*:[ \t]*|[ \t]+)(.*?))?[ \t]*(?:-->)?$'
   let result = (^rg --json --line-number --no-heading --color never --iglob '!readme' --iglob '!readme.*' $pattern $root | complete)
@@ -85,10 +160,12 @@ def scan [root: path] {
       let relative = ($absolute | path relative-to $root)
       let directory = ($relative | path dirname)
       let scope = ($matched.capture1 | default "" | str lowercase)
+      let message = ($matched.capture2 | default "" | str trim)
       {
         marker: ($matched.capture0 | str uppercase)
         scope: (if ($scope | is-empty) { "unscoped" } else { $scope })
-        message: ($matched.capture2 | default "" | str trim)
+        tags: (extract-tags $message)
+        message: $message
         file: $relative
         line: $event.data.line_number
         directory: (if $directory == "." { "root" } else { $directory })
