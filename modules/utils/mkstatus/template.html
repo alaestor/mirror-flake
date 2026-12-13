@@ -31,6 +31,8 @@
     a:hover { text-decoration: underline; }
     .links { overflow-wrap: anywhere; }
     .message { white-space: pre-wrap; }
+    .message code { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; font-size: .9em; padding: .1rem .35rem; border: 1px solid #2c3a54; border-radius: .3rem; background: #1a2438; color: #eef4ff; overflow-wrap: anywhere; }
+    .message a code { color: inherit; border-color: #2f4d73; }
     label { display: grid; gap: .25rem; color: #8997ad; font-size: .8rem; }
     select, input, button { min-height: 2.3rem; padding: .4rem .55rem; border: 1px solid #34415a; border-radius: .35rem; background: #111827; color: #e8eef8; font: inherit; }
     input { width: 15rem; }
@@ -72,19 +74,63 @@
       const scheme = href.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
       return !scheme || ['http', 'https', 'mailto'].includes(scheme);
     };
-    const renderMarkdownLinks = message => {
-      const pattern = /\[([^\]]+)\]\(([^()\s]+)\)/g;
+    const findClosingBackticks = (text, from, count) => {
+      let pos = from;
+      while (pos < text.length) {
+        const tick = text.indexOf('`', pos);
+        if (tick === -1) return -1;
+        let end = tick;
+        while (end < text.length && text[end] === '`') end++;
+        if (end - tick === count) return tick;
+        pos = end;
+      }
+      return -1;
+    };
+    const renderMessage = (message, allowLinks = true) => {
+      const text = String(message);
+      const linkPattern = /\[([^\]]+)\]\(([^()\s]+)\)/y;
       let result = '';
       let index = 0;
-      for (const match of String(message).matchAll(pattern)) {
-        const [markdown, label, href] = match;
-        result += escapeHtml(message.slice(index, match.index));
-        result += isSafeLink(href)
-          ? `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`
-          : escapeHtml(markdown);
-        index = match.index + markdown.length;
+      while (index < text.length) {
+        if (text[index] === '`') {
+          let end = index;
+          while (end < text.length && text[end] === '`') end++;
+          const count = end - index;
+          const close = findClosingBackticks(text, end, count);
+          if (close !== -1) {
+            let content = text.slice(end, close);
+            if (content.length >= 2 && content.startsWith(' ') && content.endsWith(' ') && /[^ ]/.test(content)) {
+              content = content.slice(1, -1);
+            }
+            result += `<code>${escapeHtml(content)}</code>`;
+            index = close + count;
+            continue;
+          }
+          result += escapeHtml(text.slice(index, end));
+          index = end;
+          continue;
+        }
+        if (allowLinks && text[index] === '[') {
+          linkPattern.lastIndex = index;
+          const match = linkPattern.exec(text);
+          if (match) {
+            const [markdown, label, href] = match;
+            result += isSafeLink(href)
+              ? `<a href="${escapeHtml(href)}">${renderMessage(label, false)}</a>`
+              : escapeHtml(markdown);
+            index += markdown.length;
+            continue;
+          }
+        }
+        const nextTick = text.indexOf('`', index + 1);
+        const nextBracket = allowLinks ? text.indexOf('[', index + 1) : -1;
+        let next = text.length;
+        if (nextTick !== -1 && nextTick < next) next = nextTick;
+        if (nextBracket !== -1 && nextBracket < next) next = nextBracket;
+        result += escapeHtml(text.slice(index, next));
+        index = next;
       }
-      return result + escapeHtml(message.slice(index));
+      return result;
     };
     const card = (label, count) => `<div class="card"><strong>${count}</strong>${label}</div>`;
     const defaultRepository = data.repository || '';
@@ -157,7 +203,7 @@
       document.getElementById('report').innerHTML = items.length ? [...groups.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([name, entries]) => `<section><h2>${escapeHtml(name)} <small>(${entries.length})</small></h2><ul>${entries.map(item =>
-          `<li><span class="marker ${item.marker}">${item.marker}</span><a class="links" href="${sourceUrl(item)}">${escapeHtml(item.file)}:${item.line}</a><span class="message">${renderMarkdownLinks(item.message)}</span></li>`
+          `<li><span class="marker ${item.marker}">${item.marker}</span><a class="links" href="${sourceUrl(item)}">${escapeHtml(item.file)}:${item.line}</a><span class="message">${renderMessage(item.message)}</span></li>`
         ).join('')}</ul></section>`).join('') : '<p class="empty">No matching annotations.</p>';
     }
     Object.values(controls).forEach(control => control.addEventListener('input', render));

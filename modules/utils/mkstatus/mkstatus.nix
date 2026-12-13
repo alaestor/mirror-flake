@@ -26,7 +26,7 @@
   in {
     packages.${name} = package;
     checks.${name} = pkgs.runCommand "${name}-test" {
-      nativeBuildInputs = [pkgs.git pkgs.nushell pkgs.ripgrep];
+      nativeBuildInputs = [pkgs.git pkgs.nushell pkgs.quickjs pkgs.ripgrep];
     } ''
       nu ${./test.nu} ${./mkstatus.nu} ${./template.html}
       touch $out
