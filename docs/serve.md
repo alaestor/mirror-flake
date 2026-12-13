@@ -196,7 +196,9 @@ Never put plaintext account data or hashes directly in Nix configuration.
 `serve-llm-gateway` exposes an OpenAI-compatible HTTP gateway on loopback for
 aggregating private inference backends (such as tailnet GPU hosts) behind a
 reverse proxy. It serves only `/v1/models`, `/v1/models/{id}`,
-`/v1/chat/completions`, `/v1/completions`, `/v1/responses`, and a loopback-only
+`/v1/chat/completions`, `/v1/completions`, `/v1/responses`,
+`/v1/images/generations` (`b64_json` only; `response_format: "url"` is rejected
+so private backend file URLs are not exposed), and a loopback-only
 `/healthz` probe. Domain compositions proxy only `/v1/*` and omit browser-only
 challenges such as Cerberus so API clients can authenticate directly.
 

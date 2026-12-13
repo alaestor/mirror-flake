@@ -483,3 +483,140 @@ func TestGatewayRPMRateLimiting(t *testing.T) {
 		t.Fatalf("req 4 after window: expected 200, got %d", got)
 	}
 }
+
+func TestGatewayImageGenerations(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		gotPath     string
+		gotHost     string
+		gotAuth     string
+		gotModel    string
+		backendHits int
+	)
+
+	armatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"qwen4-35b-a3b-iq3s","object":"model"},{"id":"qwen-image-2.1-turbo","object":"model"}]}`))
+		case "/v1/images/generations":
+			body, _ := io.ReadAll(r.Body)
+			var req struct {
+				Model string `json:"model"`
+			}
+			_ = json.Unmarshal(body, &req)
+			mu.Lock()
+			gotPath = r.URL.Path
+			gotHost = r.Host
+			gotAuth = r.Header.Get("Authorization")
+			gotModel = req.Model
+			backendHits++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"created":1,"data":[{"b64_json":"iVBORw0KGgo="}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer armatus.Close()
+
+	cfgJSON := `{
+		"listen": "127.0.0.1:0",
+		"pollInterval": "1h",
+		"probeTimeout": "500ms",
+		"upstreamTimeout": "5s",
+		"backends": [
+			{"name": "armatus", "url": "` + armatus.URL + `", "hostHeader": "armatus.tailnet.0x04.cc", "priority": 100}
+		]
+	}`
+	cfg, err := ParseConfig([]byte(cfgJSON))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+
+	imgToken := "sk-img-0123456789abcdef0123456789abcdef"
+	chatOnlyToken := "sk-chat-0123456789abcdef0123456789abcde"
+	keysJSON := `{
+		"keys": [
+			{"name": "img-user", "token": "` + imgToken + `", "models": ["qwen-image-*"], "backends": ["armatus"]},
+			{"name": "chat-only", "token": "` + chatOnlyToken + `", "models": ["qwen4-*"], "backends": ["armatus"]}
+		]
+	}`
+	keys, err := ParseKeys([]byte(keysJSON))
+	if err != nil {
+		t.Fatalf("ParseKeys: %v", err)
+	}
+
+	gw := NewGateway(cfg, keys, discardLogger())
+	gw.RefreshAll(context.Background())
+	srv := httptest.NewServer(gw.Handler())
+	defer srv.Close()
+
+	// 1. Default response_format (omitted) routes and strips Authorization + rewrites Host.
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/images/generations",
+		strings.NewReader(`{"model":"qwen-image-2.1-turbo","prompt":"a red apple"}`))
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/images/generations: status=%v err=%v", resp.StatusCode, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `"b64_json"`) {
+		t.Fatalf("unexpected image response body: %s", body)
+	}
+	mu.Lock()
+	if gotPath != "/v1/images/generations" || gotHost != "armatus.tailnet.0x04.cc" || gotAuth != "" || gotModel != "qwen-image-2.1-turbo" {
+		t.Fatalf("unexpected upstream request: path=%q host=%q auth=%q model=%q", gotPath, gotHost, gotAuth, gotModel)
+	}
+	mu.Unlock()
+
+	// 2. Explicit backend prefix + b64_json rewrites model field.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/generations",
+		strings.NewReader(`{"model":"armatus/qwen-image-2.1-turbo","prompt":"a blue cup","response_format":"b64_json"}`))
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("explicit backend image request: status=%v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+	mu.Lock()
+	if gotModel != "qwen-image-2.1-turbo" || backendHits != 2 {
+		t.Fatalf("expected rewritten model and 2 hits, got model=%q hits=%d", gotModel, backendHits)
+	}
+	mu.Unlock()
+
+	// 3. response_format=url is rejected with 400 before hitting the backend.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/generations",
+		strings.NewReader(`{"model":"qwen-image-2.1-turbo","prompt":"a red apple","response_format":"url"}`))
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for response_format=url, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+	mu.Lock()
+	if backendHits != 2 {
+		t.Fatalf("response_format=url should not reach backend, hits=%d", backendHits)
+	}
+	mu.Unlock()
+
+	// 4. Key without image model allowlist gets 403.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/generations",
+		strings.NewReader(`{"model":"qwen-image-2.1-turbo","prompt":"a red apple"}`))
+	req.Header.Set("Authorization", "Bearer "+chatOnlyToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for chat-only key, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 5. GET /v1/images/generations returns 405.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/images/generations", nil)
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET /v1/images/generations, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+}

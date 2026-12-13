@@ -80,7 +80,7 @@ pkgs.runCommand "llm-gateway-test"
         {
           "name": "fixture-client",
           "token": "$token",
-          "models": ["qwen4-*"],
+          "models": ["qwen4-*", "qwen-image-*"],
           "backends": ["fixture"],
           "maxConcurrent": 2,
           "rpm": 30
@@ -103,6 +103,7 @@ pkgs.runCommand "llm-gateway-test"
                     "object": "list",
                     "data": [
                         {"id": "qwen4-35b-a3b-q6kxl", "object": "model"},
+                        {"id": "qwen-image-2.1-turbo", "object": "model"},
                         {"id": "hidden-model", "object": "model"},
                     ],
                 }).encode()
@@ -195,6 +196,24 @@ pkgs.runCommand "llm-gateway-test"
       -d '{"model":"hidden-model","messages":[]}' \
       http://127.0.0.1:18088/v1/chat/completions)
     [[ "$status" == "403" ]]
+
+    # Image generation request rewrites Host and strips Authorization.
+    img_reply=$(curl --fail --silent --show-error --noproxy '*' \
+      -H "Authorization: Bearer $token" \
+      -H "Content-Type: application/json" \
+      -d '{"model":"qwen-image-2.1-turbo","prompt":"a lighthouse"}' \
+      http://127.0.0.1:18088/v1/images/generations)
+    grep -Fq '"host": "fixture.tailnet.example"' <<< "$img_reply"
+    grep -Fq '"had_auth": false' <<< "$img_reply"
+    grep -Fq '"model": "qwen-image-2.1-turbo"' <<< "$img_reply"
+
+    # response_format=url is rejected with 400 to avoid exposing private backend URLs.
+    status=$(curl --silent --noproxy '*' -o /dev/null -w '%{http_code}' \
+      -H "Authorization: Bearer $token" \
+      -H "Content-Type: application/json" \
+      -d '{"model":"qwen-image-2.1-turbo","prompt":"a lighthouse","response_format":"url"}' \
+      http://127.0.0.1:18088/v1/images/generations)
+    [[ "$status" == "400" ]]
 
     touch "$out"
   ''

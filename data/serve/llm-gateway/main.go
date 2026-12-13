@@ -653,7 +653,7 @@ func (g *Gateway) Handler() http.Handler {
 			}
 			modelID := strings.TrimPrefix(r.URL.Path, "/v1/models/")
 			g.handleGetModel(w, r, key, modelID)
-		case r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/completions" || r.URL.Path == "/v1/responses":
+		case r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/completions" || r.URL.Path == "/v1/responses" || r.URL.Path == "/v1/images/generations":
 			if r.Method != http.MethodPost {
 				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
 				return
@@ -896,11 +896,18 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 	}
 
 	var envelope struct {
-		Model string `json:"model"`
+		Model          string `json:"model"`
+		ResponseFormat string `json:"response_format"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.Model) == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Request body must be JSON with a non-empty \"model\" field")
 		return
+	}
+	if r.URL.Path == "/v1/images/generations" {
+		if rf := strings.TrimSpace(envelope.ResponseFormat); rf != "" && rf != "b64_json" {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", "Only response_format \"b64_json\" is supported on /v1/images/generations")
+			return
+		}
 	}
 	requestedModel := envelope.Model
 
