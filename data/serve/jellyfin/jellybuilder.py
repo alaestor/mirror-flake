@@ -445,9 +445,9 @@ def process_universe(
     if not source.is_dir():
         raise FileNotFoundError(f"Universe source directory not found: {source}")
     for directory in (
-        destination_root / "Shows",
         destination_root / "Universe",
         destination_root / "Universe-Movies",
+        destination_root / "Universe-Shows",
     ):
         directory.mkdir(parents=True, exist_ok=True)
         remove_dangling_symlinks(directory)

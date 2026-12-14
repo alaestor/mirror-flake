@@ -185,7 +185,7 @@ def process(here, output_root, overwrite):
     )
     link_file(
         here / "01 - SG1 - Season 1/sg1.s01e01.mkv",
-        output_root / "Shows/Stargate SG-1 (1997) [imdbid-tt0118480]/Season 01/Stargate SG-1 - S01E01.mkv",
+        output_root / "Universe-Shows/Stargate SG-1 (1997) [imdbid-tt0118480]/Season 01/Stargate SG-1 - S01E01.mkv",
         overwrite,
     )
     build_ordered_series(
@@ -211,7 +211,7 @@ def process(here, output_root, overwrite):
         self.assertEqual(
             (
                 self.destination
-                / "Shows/Stargate SG-1 (1997) [imdbid-tt0118480]/Season 01/Stargate SG-1 - S01E01.mkv"
+                / "Universe-Shows/Stargate SG-1 (1997) [imdbid-tt0118480]/Season 01/Stargate SG-1 - S01E01.mkv"
             ).resolve(),
             ep1.resolve(),
         )
