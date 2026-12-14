@@ -66,6 +66,7 @@ let
             imageVaePath = "/models/qwen_image_2.1_vae_bf16.safetensors";
             imageLlmPath = "/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf";
             imageOffload = true;
+            imageVaeTiling = true;
             memoryMax = "48G";
           };
           qwen38 = {
@@ -202,6 +203,11 @@ pkgs.runCommand "inference-test"
     grep -Fx 'INFERENIX_IMAGE_VAE_QWEN4=/models/qwen_image_2.1_vae_bf16.safetensors' ${q4EnvFile}
     grep -Fx 'INFERENIX_IMAGE_LLM_QWEN4=/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf' ${q4EnvFile}
     grep -Fx 'INFERENIX_IMAGE_OFFLOAD_QWEN4=1' ${q4EnvFile}
+    grep -Fx 'INFERENIX_IMAGE_VAE_TILING_QWEN4=1' ${q4EnvFile}
+    if grep -q 'INFERENIX_IMAGE_VAE_TILING_QWEN38=' ${q38EnvFile}; then
+      echo "qwen38 unexpectedly emitted INFERENIX_IMAGE_VAE_TILING_QWEN38 when null" >&2
+      exit 1
+    fi
 
     # Default model is qwen4 when both are enabled; single-model host falls back to qwen38
     [[ "$(${inferenceBin}/bin/inference env)" == "${q4EnvFile}" ]]

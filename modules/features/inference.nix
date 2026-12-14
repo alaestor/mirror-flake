@@ -410,6 +410,12 @@
             description = "Optional CPU staging flag for `sd-cli` (`INFERENIX_IMAGE_OFFLOAD_${envSuffix}`, runner default enabled).";
           };
 
+          imageVaeTiling = lib.mkOption {
+            type = lib.types.nullOr lib.types.bool;
+            default = null;
+            description = "Optional VAE tiling flag for `sd-cli` (`INFERENIX_IMAGE_VAE_TILING_${envSuffix}`, passes `--vae-tiling --vae-tile-overlap 0.25`; required for 1024x1024 on 16 GiB CUDA GPUs).";
+          };
+
           memoryMax = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = defaultMemoryMax;
@@ -468,6 +474,9 @@
         }
         // lib.optionalAttrs (modelCfg.imageOffload != null) {
           "INFERENIX_IMAGE_OFFLOAD_${envSuffix}" = if modelCfg.imageOffload then 1 else 0;
+        }
+        // lib.optionalAttrs (modelCfg.imageVaeTiling != null) {
+          "INFERENIX_IMAGE_VAE_TILING_${envSuffix}" = if modelCfg.imageVaeTiling then 1 else 0;
         };
     in
     {

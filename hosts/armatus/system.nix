@@ -8,6 +8,7 @@ let
     imageVaePath = "/home/${username}/Documents/llm/qwen-image/unsloth/qwen_image_2.1_vae_bf16.safetensors";
     imageLlmPath = "/home/${username}/Documents/llm/qwen-image/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf";
     imageOffload = true;
+    imageVaeTiling = true;
   };
 in
 {
