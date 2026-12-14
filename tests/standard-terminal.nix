@@ -29,10 +29,24 @@ let
     inputs.self.modules.homeManager.standard-terminal
     identity
   ];
+  tailnetModule = {
+    standard-terminal.tailscale.domain = "tailnet.example.test";
+  };
+  androidTailnet = evaluate inputs.android-home-manager
+    (import inputs.android-nixpkgs { inherit system; })
+    (droid.config.userEnvironment.sharedModules ++ [ identity tailnetModule ]);
+  desktopTailnet = evaluate inputs.unstable-home-manager pkgs [
+    inputs.self.modules.homeManager.standard-terminal
+    identity
+    tailnetModule
+  ];
   programs = [ "nushell" "fastfetch" "hyfetch" "carapace" "starship" "zoxide" "atuin" ];
   enabled = config: lib.all (name: config.programs.${name}.enable) programs;
+  hasPackage = config: name: lib.any (package: package.name == name) config.home.packages;
   androidConfig = android.config;
   desktopConfig = desktop.config;
+  androidTailnetConfig = androidTailnet.config;
+  desktopTailnetConfig = desktopTailnet.config;
 in
 assert lib.assertMsg (enabled androidConfig && enabled desktopConfig)
   "standard-terminal must enable its shared terminal programs on desktop and Droid";
@@ -42,12 +56,18 @@ assert lib.assertMsg (androidConfig.programs.nushell.settings.show_banner == fal
   "Droid must receive the shared Nushell configuration";
 assert lib.assertMsg desktopConfig.programs.nushell.loadSessionVariables
   "desktop must retain Nushell session-variable loading";
-assert lib.assertMsg (lib.all (config: lib.all (name:
-  lib.any (package: package.name == name) config.home.packages
-) [ "ngc" "pw" "lsblkrm" ]) [
+assert lib.assertMsg (lib.all (config: lib.all (hasPackage config) [ "ngc" "pw" "lsblkrm" ]) [
   androidConfig
   desktopConfig
 ]) "standard-terminal must package ngc, pw, and lsblkrm on desktop and Droid";
+assert lib.assertMsg (lib.all (config: lib.all (name: !(hasPackage config name)) [ "ts" "ts-sock" ]) [
+  androidConfig
+  desktopConfig
+]) "standard-terminal must omit ts and ts-sock when tailscale.domain is unset";
+assert lib.assertMsg (lib.all (config: lib.all (hasPackage config) [ "ts" "ts-sock" ]) [
+  androidTailnetConfig
+  desktopTailnetConfig
+]) "standard-terminal must package ts and ts-sock on desktop and Droid when tailscale.domain is set";
 pkgs.runCommand "standard-terminal-test" {
   nativeBuildInputs = [ androidConfig.programs.nushell.package ];
   configFile = androidConfig.home.file."/tmp/terminal-fixture/.config/nushell/config.nu".source;

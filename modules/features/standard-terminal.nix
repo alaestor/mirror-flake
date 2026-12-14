@@ -29,6 +29,9 @@
   per-user, and XDG profile directories, including the caller's XDG_STATE_HOME.
   `--clean-roots` also unregisters aged build-result and direnv roots, leaving
   project symlinks and manual roots alone. Store GC itself is not age-limited.
+  `ts-sock` toggles durable OpenSSH ControlMaster sockets at
+  `~/.ssh/<hostname>_<username>.sock` for tailnet hosts, lists active sockets
+  with `--list`, and durably closes or cleans all managed sockets with `--exit`.
 */
 { inputs, self, ... }:
 let
@@ -190,7 +193,7 @@ in
     options.standard-terminal.tailscale.domain = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Tailnet DNS suffix that enables the ts SSH shortcut.";
+      description = "Tailnet DNS suffix that enables the ts and ts-sock SSH shortcuts.";
     };
   };
 

@@ -1,4 +1,4 @@
-{ pkgs, root ? ./. }:
+{ pkgs, root ? ./., data ? null }:
 # Discover instruction macros and packaged programs recursively. Directive
 # names are file basenames; directories organize source but do not namespace it.
 let
@@ -46,7 +46,7 @@ let
   }) (discover "${root}/macro" ".md");
   scripts = map (entry: {
     inherit (entry) name;
-    value = (import entry.path { inherit pkgs mkMacro; }) // { kind = "script"; };
+    value = (import entry.path { inherit pkgs mkMacro data; }) // { kind = "script"; };
   }) (discover "${root}/script" ".nix");
   entries = macros ++ scripts;
   names = map (entry: entry.name) entries;

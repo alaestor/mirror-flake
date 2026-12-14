@@ -204,7 +204,10 @@ let
   directives =
     pkgs:
     let
-      definitions = import (self.data.path "agents/directives/default.nix") { inherit pkgs; };
+      definitions = import (self.data.path "agents/directives/default.nix") {
+        inherit pkgs;
+        data = self.data;
+      };
       catalogue = pkgs.writeText "agent-directives.json" (builtins.toJSON (
         lib.mapAttrsToList (
           name: definition:

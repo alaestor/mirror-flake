@@ -53,7 +53,7 @@ pkgs.runCommand "agent-directives-test" { nativeBuildInputs = [ pkgs.python3 ]; 
   catalogue = json.loads(subprocess.run(
       [real, 'list', '--json'], text=True, capture_output=True, check=True,
   ).stdout)
-  assert {'pickup', 'handoff', 'list'} <= {item['name'] for item in catalogue}
+  assert {'pickup', 'handoff', 'list', 'ts'} <= {item['name'] for item in catalogue}
   descriptions = {item['name']: item['description'] for item in catalogue}
   state_dir = os.path.join(os.getcwd(), 'directive-state')
   os.environ['XDG_STATE_HOME'] = state_dir
