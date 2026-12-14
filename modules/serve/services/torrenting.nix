@@ -10,9 +10,34 @@
   nucleus.inputs.vpn-confinement.url = "git+https://git.0x04.cc/alaestor/mirror-VPN-Confinement";
 
   flake.modules.nixos.serve-torrenting =
-    { config, lib, pkgs, ... }:
+    { config, lib, pkgs, utils, ... }:
     let
       cfg = config.serve.torrenting;
+      normalizePath =
+        path:
+        let
+          stripped = lib.removeSuffix "/" (toString path);
+        in
+        if stripped == "" then "/" else stripped;
+      isSubPathOf =
+        parent: child:
+        let
+          p = normalizePath parent;
+          c = normalizePath child;
+        in
+        c == p || (p == "/" && lib.hasPrefix "/" c) || lib.hasPrefix "${p}/" c;
+      # Nested ReadWritePaths create separate bind mounts in the unit's mount
+      # namespace, causing rename(2) between parent and child paths to fail
+      # with EXDEV even on the same underlying filesystem.
+      pruneSubPaths =
+        paths:
+        let
+          unique = lib.unique (map normalizePath paths);
+        in
+        builtins.filter (
+          path: !(builtins.any (other: other != path && isSubPathOf other path) unique)
+        ) unique;
+      lockfilePath = "${config.services.qbittorrent.profileDir}/qBittorrent/config/lockfile";
     in
     {
       imports = [ inputs.vpn-confinement.nixosModules.default self.modules.nixos.service-hardening ];
@@ -72,6 +97,8 @@
             profile serve-qbittorrent {
               ${lib.getExe config.services.qbittorrent.package} rix,
               ${config.services.qbittorrent.package}/bin/.qbittorrent-nox-wrapped rix,
+              # ExecStartPre clears stale lockfiles under this profile.
+              ${lib.getExe' pkgs.coreutils "rm"} rix,
               # The package puts this interpreter on PATH for search plugins.
               ${lib.getExe pkgs.python3} rix,
               ${builtins.storeDir}/** r,
@@ -134,18 +161,37 @@
 
       systemd.services.qbittorrent = {
         requires = [ "apparmor.service" ];
-        after = [ "apparmor.service" ];
+        # Order after the tunnel unit so shutdown stops qBittorrent before
+        # WireGuard peers are removed (Type=simple avoids blocking boot).
+        after = [
+          "apparmor.service"
+          "${cfg.namespace}-tunnel.service"
+        ];
         unitConfig.AssertSecurity = "apparmor";
         serviceConfig = {
           AppArmorProfile = "serve-qbittorrent";
+          # ProcSubset=pid and ProtectProc=invisible hide boot_id and other
+          # processes, so Qt's QLockFile cannot recover a stale lockfile left
+          # by an unclean shutdown. Systemd already enforces single-instance
+          # lifecycle for this unit.
+          ExecStartPre = [
+            (utils.escapeSystemdExecArgs [
+              (lib.getExe' pkgs.coreutils "rm")
+              "-f"
+              lockfilePath
+            ])
+          ];
           # Replace upstream's ordinary definitions; hosts can still mkForce
           # an exception. PrivateTmp keeps temporary files writable under strict.
           ProtectSystem = lib.mkOverride 90 "strict";
           PrivateTmp = lib.mkOverride 90 true;
-          ReadWritePaths = [
-            config.services.qbittorrent.profileDir
-            cfg.downloadPath
-          ] ++ cfg.workspacePaths;
+          ReadWritePaths = pruneSubPaths (
+            [
+              config.services.qbittorrent.profileDir
+              cfg.downloadPath
+            ]
+            ++ cfg.workspacePaths
+          );
           ReadOnlyPaths = [ "/run" ];
         };
         vpnConfinement = {

@@ -50,6 +50,8 @@ pkgs.testers.runNixOSTest {
     machine.succeed("runuser -u qbittorrent -- ${probe}/bin/probe")
     # Permit only loopback API requests without credentials in the fixture.
     machine.succeed(r"""runuser -u qbittorrent -- sh -c 'printf "%s\n" "[Preferences]" "WebUI\LocalHostAuth=false" > /var/lib/qBittorrent/qBittorrent/config/qBittorrent.conf'""")
+    # Plant a stale lockfile matching an unclean shutdown under hardened /proc.
+    machine.succeed(r"""runuser -u qbittorrent -- sh -c 'printf "99999\n\n%s\n\n\n" "$(hostname)" > /var/lib/qBittorrent/qBittorrent/config/lockfile'""")
     machine.succeed("systemctl start qbittorrent.service")
     machine.wait_for_open_port(58080)
     machine.succeed("test \"$(cat /proc/$(systemctl show qbittorrent -p MainPID --value)/attr/current)\" = 'serve-qbittorrent (enforce)'")

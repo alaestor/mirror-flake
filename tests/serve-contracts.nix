@@ -150,6 +150,17 @@ let
       services.qbittorrent.profileDir = "/srv/fixture-qbittorrent";
     }
   ];
+  torrentingNestedDownload = harness.evaluate [
+    nixos.serve-torrenting
+    {
+      serve.torrenting = {
+        enable = true;
+        downloadPath = "/srv/fixture-workspace/downloads";
+        workspacePaths = [ "/srv/fixture-workspace" ];
+      };
+      services.qbittorrent.profileDir = "/srv/fixture-qbittorrent";
+    }
+  ];
 
   caddyTlsCurves = enabled: harness.evaluate [
     nixos.serve-caddy
@@ -438,8 +449,10 @@ let
         (config: {
           assertion = with config.systemd.services.qbittorrent.serviceConfig;
             ProtectSystem == "strict" && PrivateTmp && lib.elem "/run" ReadOnlyPaths
-            && ReadWritePaths == [ config.services.qbittorrent.profileDir config.serve.torrenting.downloadPath ];
-          message = "qBittorrent must restrict writes to its profile, downloads, and private temporary files";
+            && ReadWritePaths == [ config.services.qbittorrent.profileDir ]
+            && lib.elem "${config.serve.torrenting.namespace}-tunnel.service" config.systemd.services.qbittorrent.after
+            && builtins.any (lib.hasInfix "/qBittorrent/config/lockfile") ExecStartPre;
+          message = "qBittorrent must restrict writes, clear stale lockfiles, and order after the VPN tunnel";
         })
       ];
     }
@@ -527,6 +540,14 @@ let
           "/srv/fixture-qbittorrent" "/srv/fixture-downloads" "/srv/fixture-workspace"
         ] && lib.elem "/srv/fixture-workspace" unit.unitConfig.RequiresMountsFor;
       message = "qBittorrent must follow custom profile, download, and workspace paths";
+    }
+    {
+      assertion =
+        let unit = torrentingNestedDownload.systemd.services.qbittorrent;
+        in unit.serviceConfig.ReadWritePaths == [
+          "/srv/fixture-qbittorrent" "/srv/fixture-workspace"
+        ] && lib.elem "/srv/fixture-workspace/downloads" unit.unitConfig.RequiresMountsFor;
+      message = "qBittorrent must not create nested ReadWritePaths bind mounts under a workspace path";
     }
     {
       assertion = storageWithNas == storageDefaults [ ] && !storageWithNas.detachOrdered;
