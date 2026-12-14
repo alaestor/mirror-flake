@@ -346,7 +346,7 @@
             localBundles.lean-preset
             localBundles.user-code-blocks
             "dsh-archived-chat-cleanup@^1.0.0"
-            "dsh-continue-button@^1.0.0"
+            "dsh-editable-send@^1.0.0"
             localBundles.edit-suite
           ];
 
