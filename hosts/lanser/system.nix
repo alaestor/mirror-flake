@@ -133,7 +133,10 @@ in
     jellyfin = {
       enable = true;
       port = ports.jellyfin;
-      libraryBuilder.source = "${config.nas.vault.mountpoint}/Media";
+      libraryBuilder = {
+        source = "${config.nas.vault.mountpoint}/Media";
+        destination = "/srv/jellymedia";
+      };
     };
     llm-gateway = {
       enable = true;
