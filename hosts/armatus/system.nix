@@ -89,6 +89,7 @@ in
         imageOffload
         imageVaeTiling
         ;
+      imageLlmVisionPath = "/home/${username}/Documents/llm/qwen-image/AtomicChat/mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf";
     };
   };
 

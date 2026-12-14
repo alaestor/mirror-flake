@@ -93,6 +93,7 @@ let
             imageModelPath = "/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf";
             imageVaePath = "/models/qwen_image_2.1_vae_bf16.safetensors";
             imageLlmPath = "/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf";
+            imageLlmVisionPath = "/models/mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf";
             imageOffload = true;
             imageVaeTiling = true;
           };
@@ -241,6 +242,7 @@ pkgs.runCommand "inference-test"
     grep -Fx 'INFERENIX_HOST_QWENIMAGE21=0.0.0.0' ${q21EnvFile}
     grep -Fx 'INFERENIX_IMAGE_MODEL_QWENIMAGE21=/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf' ${q21EnvFile}
     grep -Fx 'INFERENIX_IMAGE_VAE_TILING_QWENIMAGE21=1' ${q21EnvFile}
+    grep -Fx 'INFERENIX_IMAGE_LLM_VISION_QWENIMAGE21=/models/mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf' ${q21EnvFile}
     if grep -q 'INFERENIX_IMAGE_VAE_TILING_QWEN38=' ${q38EnvFile}; then
       echo "qwen38 unexpectedly emitted INFERENIX_IMAGE_VAE_TILING_QWEN38 when null" >&2
       exit 1

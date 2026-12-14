@@ -694,6 +694,12 @@
             description = "Optional explicit Qwen3-VL-8B GGUF path (`INFERENIX_IMAGE_LLM_QWENIMAGE21`; auto-discovered beside denoiser when unset).";
           };
 
+          imageLlmVisionPath = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional Qwen3-VL-8B vision mmproj GGUF path (`INFERENIX_IMAGE_LLM_VISION_QWENIMAGE21`; required for `/v1/images/edits`).";
+          };
+
           imageModelName = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
@@ -955,6 +961,9 @@
           }
           // lib.optionalAttrs (q21.imageLlmPath != null) {
             INFERENIX_IMAGE_LLM_QWENIMAGE21 = q21.imageLlmPath;
+          }
+          // lib.optionalAttrs (q21.imageLlmVisionPath != null) {
+            INFERENIX_IMAGE_LLM_VISION_QWENIMAGE21 = q21.imageLlmVisionPath;
           }
           // lib.optionalAttrs (q21.imageModelName != null) {
             INFERENIX_IMAGE_MODEL_NAME_QWENIMAGE21 = q21.imageModelName;
