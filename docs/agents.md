@@ -293,6 +293,76 @@ default models in the host-user fragment—`patch` lists merge across modules.
 Use `mode = "mutable"` only when a profile should be seeded once and edited
 imperatively afterward.
 
+### Agent presets and delegation
+
+An agent preset is one `@deepseek-ai/dsh-agent-preset` declaration carried by a
+bundle, so presets arrive through the same vendored-bundle path as plugins:
+`lean-preset` and `lean-subagents-preset` under
+`data/programs/deepseek-harness/bundles/` declare the `lean` and
+`lean-subagents` presets, and each declaration's `order` places it in the roster
+a session selects from. A preset's plugin list is a complete composition, not a
+diff, so a variant restates the rows it wants and omits the rest; the
+`lean-subagents` variant is `lean` with the delegation tools mounted. Children
+join the parent's preset unless the delegation tool names a default and an
+allowlist.
+
+Mounting the delegation tools is not the gate on delegation — the Host settings
+are, and `deepseek-harness.subagent` owns them. `maxDepth` caps recursion
+(`0` forbids delegation, so a preset with the tools mounted still fails every
+call), `maxActiveSubagents` sizes the shared child-slot pool, and
+`modelSelection` authorizes the exact provider/model routes a delegation may
+select. That list is what `list_subagent_models` reports and what lets one
+session spread root work and a delegated task across separate inference
+endpoints; enable it only with at least one route, and list ids the providers
+actually advertise, because discovery intersects the authorized routes with what
+a provider serves. Routes name concrete models, so a host-user fragment
+contributes them beside the providers that declare those ids.
+
+These rows carry `volatile` settings that the Web UI also writes into
+`cordis.patch.yml`. Declaring them in the flake makes it the deployment base,
+and activation replaces the file, so UI-only edits to the same rows do not
+survive it.
+
+### Context capacity and compaction
+
+Automatic condensation is arithmetic on the routed model, not a session
+setting. The trigger is
+`floor(min(contextWindow × thresholdRatio, contextWindow − reservedCompletion − headroomTokens))`,
+where `reservedCompletion` is the request envelope's `maxTokens`, else the
+adapter's per-model default, else nothing. Two places feed that arithmetic and
+they have different owners: a preset owns `thresholdRatio`, `headroomTokens`,
+the summary `maxTokens`, and `compactionRetries`, while the host-user fragment
+declaring a provider owns the model ids, `contextWindow`, and `maxTokens`. A
+per-route override is a `modelPolicies` entry naming an exact provider/model
+pair, so it belongs in the profile patch beside that provider, never in a
+shared vendored preset.
+
+Two failures are quiet by design, so audit the patch, not the UI:
+
+- A reservation at or near `contextWindow` leaves no pressure budget. The
+  backend rejects that target, the step-pressure hook logs one warning per
+  route, and the turn continues — automatic condensation is off for the route
+  under *every* preset. An OpenAI-compatible local server's advertised
+  `max_tokens` (llama.cpp reports `n_ctx − 8`) counts as a configured per-model
+  cap and reaches the envelope as the reservation, so a model entry mirroring
+  the advertised window disables condensation. Omit `maxTokens` on big-window
+  self-hosted models and confirm the reservation in a session's
+  `request/header`.
+- A condensation whose summary call yields no text lands nothing. The
+  summarizer reuses the model that answered last — that is the design, since
+  the prefix is already warm — under an output cap defaulting to
+  `headroomTokens`. A local server clamps completion to the window remainder,
+  and a model that spends it on reasoning returns no text, because only text
+  becomes the checkpoint. Compact early enough that the summary request keeps
+  real completion room, state that cap explicitly, and keep the tool-result
+  pruner: its model-free pass can relieve pressure with no summary call at all.
+
+The shipped presets mount `@deepseek-ai/dsh-compaction-basic` bare and so run
+at the plugin's defaults; the vendored lean presets restate that row with dials
+tuned so a small self-hosted route keeps a positive pressure budget. Small
+windows condense early by construction, so big-window ratios must not be
+carried onto them.
+
 ### Migrating an imperatively prototyped plugin
 
 Prototype plugins in an unmanaged profile (`ds -- --profile web` or

@@ -70,7 +70,23 @@
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
+                  # Trigger is floor(min(W × thresholdRatio, W − O − headroomTokens))
+                  # for the routed model. 0.7 holds the 164K local route near 115K,
+                  # where the summary request still has completion room; the shipped
+                  # 0.8 with the 65536 default headroom leaves a local model none.
+                  # A route needing its own numbers takes a `modelPolicies` entry
+                  # with an exact provider/model pair — keep model ids in the host
+                  # fragment that declares the provider, not in this shared bundle.
                   headroomTokens: 16384
+                  thresholdRatio: 0.7
+                  # Summary output cap, which defaults to `headroomTokens`. A local
+                  # server clamps completion to the window remainder and only text
+                  # becomes the checkpoint, so an over-large cap spent on reasoning
+                  # yields "summarization produced no text summary content".
+                  maxTokens: 8192
+                  # One summary per trigger: a failed summary pays a full replayed
+                  # prompt, and the next step's pressure check re-triggers anyway.
+                  compactionRetries: 0
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner

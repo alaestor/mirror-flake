@@ -16,6 +16,17 @@
   such as `web` are never taken over and remain available for imperative
   prototyping (`ds -- --profile web`).
 
+  Agent presets are carried by such bundles: the vendored `lean-preset` and
+  `lean-subagents-preset` bundles declare the `lean` and `lean-subagents`
+  presets. Presets only mount the delegation tools; whether a child may run on
+  a route other than the parent's is a Host setting, so
+  `deepseek-harness.subagent` owns the depth, child capacity, and the exact
+  provider/model routes a profile authorizes. The route list names models a host
+  exposes, so it is contributed by the host-user fragment beside the providers
+  that declare them. Values written into a `managed` profile's
+  `cordis.patch.yml` are the deployment base: the UI writes user edits to that
+  file, and the next Nix sync replaces them.
+
   `$DSH_HOME` (`~/.dsh`) is a shared state directory rather than a guest-local
   volume, which keeps sessions, credentials, and materialized profiles visible
   on both sides. See `stateDirs.deepseek` in `libagents.nix` for the SQLite
@@ -93,6 +104,33 @@
           name: kind: kind == "directory" && builtins.pathExists "${bundlesRoot}/${name}/package.json"
         ) (builtins.readDir bundlesRoot)
       );
+
+      # The profile-wide subagent Host rows, generated from typed options.
+      # `@deepseek-ai/dsh-subagent` is mounted by `dsh-base` at Host scope, so
+      # these patches restate it rather than adding a preset-scoped instance.
+      subagentPatch = [
+        {
+          id = "subagent";
+          name = "@deepseek-ai/dsh-subagent";
+          config = {
+            maxDepth = cfg.subagent.maxDepth;
+            maxActiveSubagents = cfg.subagent.maxActiveSubagents;
+          };
+        }
+      ]
+      ++ lib.optionals cfg.subagent.modelSelection.enable [
+        {
+          id = "subagent-model-selection-settings";
+          name = "@deepseek-ai/dsh-tool-subagent/model-selection-settings";
+          config = {
+            enabled = true;
+            allowedModels = cfg.subagent.modelSelection.allowedModels;
+          }
+          // lib.optionalAttrs (cfg.subagent.modelSelection.defaultModel != null) {
+            defaultModel = cfg.subagent.modelSelection.defaultModel;
+          };
+        }
+      ];
 
       hasDeclarativeProfiles = cfg.profiles != { } || cfg.patch != null;
       canComposeProfiles = cfg.package ? passthru && cfg.package.passthru ? mkProfileArtifacts;
@@ -329,6 +367,85 @@
           description = "Declarative Agent Preset definitions passed to `dsh`.";
         };
 
+        subagent = {
+          maxDepth = lib.mkOption {
+            type = lib.types.ints.unsigned;
+            default = 1;
+            description = ''
+              Absolute delegation-depth cap for the profile: `0` forbids
+              delegation, `1` lets the root delegate and stops children from
+              delegating further. Mounting the delegation tools in a preset is
+              not enough; the cap is checked at every start.
+            '';
+          };
+
+          maxActiveSubagents = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 2;
+            description = ''
+              Shared child-slot capacity for the whole profile. The upstream
+              default of 8 assumes hosted APIs; a local gateway serves a
+              bounded number of resident slots, so this stays near the number
+              of inference endpoints a host can run at once.
+            '';
+          };
+
+          modelSelection = {
+            enable = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = ''
+                Whether the profile authorizes child routes other than the
+                parent's. Disabling it leaves delegation working with
+                parent-inherited models and hides the route fields.
+              '';
+            };
+
+            allowedModels = lib.mkOption {
+              type = lib.types.listOf (lib.types.submodule {
+                options = {
+                  provider = lib.mkOption {
+                    type = lib.types.nonEmptyStr;
+                    description = "Model-provider key as declared by the profile's LLM adapter.";
+                  };
+                  model = lib.mkOption {
+                    type = lib.types.nonEmptyStr;
+                    description = "Model id advertised by that provider.";
+                  };
+                };
+              });
+              default = [ ];
+              example = [ { provider = "strata-armatus"; model = "swift-qwen4-35b-a3b-iq3s"; } ];
+              description = ''
+                Exact provider/model routes a delegation may select, and the
+                catalog `list_subagent_models` intersects. An enabled selection
+                with an empty list makes every delegation fail, so the module
+                asserts it non-empty.
+              '';
+            };
+
+            defaultModel = lib.mkOption {
+              type = lib.types.nullOr (lib.types.submodule {
+                options = {
+                  provider = lib.mkOption {
+                    type = lib.types.nonEmptyStr;
+                    description = "Model-provider key of the default child route.";
+                  };
+                  model = lib.mkOption {
+                    type = lib.types.nonEmptyStr;
+                    description = "Model id of the default child route.";
+                  };
+                };
+              });
+              default = null;
+              description = ''
+                Route a child uses when a delegation names none, replacing
+                parent inheritance. Null keeps inheritance.
+              '';
+            };
+          };
+        };
+
         profiles = lib.mkOption {
           type = lib.types.attrsOf (lib.types.submodule profileSubmodule);
           default = { };
@@ -340,10 +457,18 @@
       };
 
       config = {
+        assertions = [
+          {
+            assertion = !cfg.subagent.modelSelection.enable || cfg.subagent.modelSelection.allowedModels != [ ];
+            message = "deepseek-harness.subagent.modelSelection.enable requires at least one entry in `allowedModels`: an enabled route setting with no route fails every delegation.";
+          }
+        ];
+
         deepseek-harness.profiles.web = {
           bundles = lib.mkDefault [
             upstreamBundles.web-app
             localBundles.lean-preset
+            localBundles.lean-subagents-preset
             localBundles.user-code-blocks
             "dsh-archived-chat-cleanup@^1.0.0"
             "dsh-editable-send@^1.0.0"
@@ -388,14 +513,6 @@
               config.preference = "dark";
             }
             {
-              id = "subagent";
-              name = "@deepseek-ai/dsh-subagent";
-              config = {
-                maxDepth = 0;
-                maxActiveSubagents = 1;
-              };
-            }
-            {
               id = "agent-preset-registry";
               name = "@deepseek-ai/dsh-agent-preset-registry";
               config = {
@@ -408,7 +525,8 @@
               name = "@deepseek-ai/dsh-llm-deepseek-api-key";
               config.models = [ ];
             }
-          ];
+          ]
+          ++ subagentPatch;
         };
 
         home.packages = [ wrappers.native ] ++ lib.optional cfg.enableSandbox wrappers.wrapped;

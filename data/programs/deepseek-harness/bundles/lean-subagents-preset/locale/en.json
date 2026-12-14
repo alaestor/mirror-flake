@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Lean (Subagents) agent preset",
+    "description": "Adds the \"Lean (Subagents)\" agent preset: the Lean plugin list with subagent delegation tools, so a session can hand work to child agents on any model route the profile authorizes."
+  }
+}

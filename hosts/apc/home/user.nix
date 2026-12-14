@@ -1,5 +1,107 @@
 { inputs, tailnet }:
 { pkgs, ... }:
+let
+  inherit (pkgs.lib) attrNames concatLists;
+
+  # The profile's OpenAI-compatible gateways: one per inference host. Keeping
+  # them as one attribute set lets the subagent route list be derived from the
+  # models the providers actually advertise instead of restating every id.
+  #
+  # These entries own each route's capacity and reservation, which is what the
+  # compaction trigger arithmetic reads. Under the dials the vendored lean
+  # presets ship (headroom 16384, thresholdRatio 0.7) the trigger is the lesser
+  # of 0.7 x contextWindow and contextWindow - maxTokens - 16384: Q3.8 IQ3S
+  # 114688, inkling-2-mini 127590, qwen4-35b-a3b 126156, Q3.8 Q3XXS 8192. The
+  # Q3.8 entry declares no maxTokens on purpose: mirroring a local server's
+  # advertised max_tokens (llama.cpp reports n_ctx - 8) reserves the whole
+  # window, leaves no pressure budget, and silently disables condensation for
+  # that route under every preset. Under the shipped presets' 65536 headroom
+  # the 32K Q3XXS route has no pressure budget at all.
+  strataProviders = {
+    local-strata = {
+      displayName = "Strata (local)";
+      api = "openai-completions";
+      baseURL = "http://127.0.0.1:${toString inputs.self.fleet.ports.apc.inference}/v1";
+      apiKeyEnv = "LOCAL_STRATA_API_KEY";
+      models = [
+        {
+          id = "/home/user/Documents/llm/qwen38/ukisai/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+          name = "APC: Q3.8-FN Swift IQ3S";
+          contextWindow = 163840;
+          input = [
+            "text"
+            "image"
+          ];
+        }
+        {
+          id = "inkling-2-mini";
+          name = "APC: inkling2mini";
+          contextWindow = 182272;
+          maxTokens = 32768;
+          input = [
+            "text"
+            "image"
+          ];
+          reasoningEfforts = {
+            off = null;
+            low = "0.1";
+            medium = "0.2";
+            high = "0.35";
+            xhigh = "0.5";
+            max = "0.7";
+          };
+        }
+      ];
+    };
+    strata-armatus = {
+      displayName = "Strata (armatus)";
+      api = "openai-completions";
+      baseURL = "http://armatus.${tailnet.dnsSuffix}:${toString inputs.self.fleet.ports.armatus.inference}/v1";
+      apiKeyEnv = "STRATA_ARMATUS_API_KEY";
+      models = [
+        {
+          id = "/home/user/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf";
+          name = "Armatus: Q3.8-FN Q3XXS";
+          contextWindow = 32768;
+          maxTokens = 8192;
+          input = [
+            "text"
+            "image"
+          ];
+        }
+        {
+          id = "swift-qwen4-35b-a3b-iq3s";
+          name = "Armatus: Swift Q4-35BA3B IQ3S";
+          contextWindow = 180224;
+          maxTokens = 16384;
+          input = [
+            "text"
+            "image"
+          ];
+          reasoningEfforts = {
+            off = null;
+            low = "low";
+            medium = "medium";
+            high = "high";
+            xhigh = "xhigh";
+          };
+        }
+      ];
+    };
+  };
+
+  # Every advertised model is a route a delegation may select, which is what
+  # makes Armatus usable for one delegated task from a session rooted on APC.
+  strataRoutes = concatLists (
+    map (
+      name:
+      map (model: {
+        provider = name;
+        model = model.id;
+      }) strataProviders.${name}.models
+    ) (attrNames strataProviders)
+  );
+in
 {
   # A browser reaching `ds` by this host's tailnet name sends that name as
   # `Host`, and the web UI's `/api` fence rejects every authority it was not
@@ -11,82 +113,19 @@
       "apc.${tailnet.dnsSuffix}:${toString inputs.self.lib.agents.webPorts.deepseek}"
     ];
 
+    # Delegation depth and child capacity come from the feature's defaults;
+    # only the route authorization is host policy, because it names the
+    # gateways this host exposes.
+    subagent.modelSelection = {
+      enable = true;
+      allowedModels = strataRoutes;
+    };
+
     profiles.web.patch = [
       {
         id = "llm-pi-ai";
         name = "@deepseek-ai/dsh-llm-pi-ai";
-        config.providers = {
-          local-strata = {
-            displayName = "Strata (local)";
-            api = "openai-completions";
-            baseURL = "http://127.0.0.1:${toString inputs.self.fleet.ports.apc.inference}/v1";
-            apiKeyEnv = "LOCAL_STRATA_API_KEY";
-            models = [
-              {
-                id = "/home/user/Documents/llm/qwen38/ukisai/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
-                name = "Local: Q3.8-FN Swift IQ3S";
-                contextWindow = 163840;
-                input = [
-                  "text"
-                  "image"
-                ];
-              }
-              {
-                id = "inkling-2-mini";
-                name = "Local: inkling2mini";
-                contextWindow = 182272;
-                maxTokens = 32768;
-                input = [
-                  "text"
-                  "image"
-                ];
-                reasoningEfforts = {
-                  off = null;
-                  low = "0.1";
-                  medium = "0.2";
-                  high = "0.35";
-                  xhigh = "0.5";
-                  max = "0.7";
-                };
-              }
-            ];
-          };
-          strata-armatus = {
-            displayName = "Strata (armatus)";
-            api = "openai-completions";
-            baseURL = "http://armatus.${tailnet.dnsSuffix}:${toString inputs.self.fleet.ports.armatus.inference}/v1";
-            apiKeyEnv = "STRATA_ARMATUS_API_KEY";
-            models = [
-              {
-                id = "/home/user/Downloads/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf";
-                name = "Armatus: Q3.8-FN Q3XXS";
-                contextWindow = 32768;
-                maxTokens = 8192;
-                input = [
-                  "text"
-                  "image"
-                ];
-              }
-              {
-                id = "swift-qwen4-35b-a3b-iq3s";
-                name = "Armatus: Swift Q4-35BA3B IQ3S";
-                contextWindow = 180224;
-                maxTokens = 16384;
-                input = [
-                  "text"
-                  "image"
-                ];
-                reasoningEfforts = {
-                  off = null;
-                  low = "low";
-                  medium = "medium";
-                  high = "high";
-                  xhigh = "xhigh";
-                };
-              }
-            ];
-          };
-        };
+        config.providers = strataProviders;
       }
       {
         id = "agent-default-model";

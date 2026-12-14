@@ -67,8 +67,17 @@ assert builtins.all (path: builtins.pathExists "${path}/SKILL.md") (
   builtins.attrValues agents.skills
 );
 assert builtins.hasAttr "lean-preset" cfg.deepseek-harness.vendoredBundles;
+assert builtins.hasAttr "lean-subagents-preset" cfg.deepseek-harness.vendoredBundles;
 assert builtins.hasAttr "user-code-blocks" cfg.deepseek-harness.vendoredBundles;
 assert builtins.hasAttr "edit-suite" cfg.deepseek-harness.vendoredBundles;
+assert builtins.elem cfg.deepseek-harness.vendoredBundles.lean-subagents-preset.drvPath
+  (map (bundle: bundle.drvPath or bundle) cfg.deepseek-harness.profiles.web.bundles);
+# The profile defaults gate delegation without authorizing any route: depth 1
+# lets a preset that mounts the tools delegate, while children stay capped, and
+# no route setting means every child inherits the parent's model.
+assert (builtins.head (builtins.filter (row: row.id == "subagent") cfg.deepseek-harness.profiles.web.patch)).config
+  == { maxDepth = 1; maxActiveSubagents = 2; };
+assert builtins.all (row: row.id != "subagent-model-selection-settings") cfg.deepseek-harness.profiles.web.patch;
 assert builtins.all (bundle: bundle.passthru.dshBundle or false) (
   builtins.attrValues cfg.deepseek-harness.vendoredBundles
 );
