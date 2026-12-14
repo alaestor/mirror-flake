@@ -85,18 +85,33 @@ let
             modelName = "qwen38-flash-iq3s";
             environment.STRATA_DENSE_F32 = "1";
           };
+          qwenimage21 = {
+            enable = true;
+            host = "0.0.0.0";
+            port = 8080;
+            openFirewallInterface = "tailscale0";
+            imageModelPath = "/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf";
+            imageVaePath = "/models/qwen_image_2.1_vae_bf16.safetensors";
+            imageLlmPath = "/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf";
+            imageOffload = true;
+            imageVaeTiling = true;
+          };
         };
       }
     ]).config;
 
   q38Unit = dual.systemd.services.inferenix-qwen38;
   q4Unit = dual.systemd.services.inferenix-qwen4;
+  q21Unit = dual.systemd.services.inferenix-qwenimage21;
   q38EnvFile = dual.services.inferenix.qwen38.resolvedEnvFile;
   q4EnvFile = dual.services.inferenix.qwen4.resolvedEnvFile;
+  q21EnvFile = dual.services.inferenix.qwenimage21.resolvedEnvFile;
   q38ExecStart = builtins.unsafeDiscardStringContext q38Unit.serviceConfig.ExecStart;
   q4ExecStart = builtins.unsafeDiscardStringContext q4Unit.serviceConfig.ExecStart;
+  q21ExecStart = builtins.unsafeDiscardStringContext q21Unit.serviceConfig.ExecStart;
   q38EnvPath = builtins.unsafeDiscardStringContext (toString q38EnvFile);
   q4EnvPath = builtins.unsafeDiscardStringContext (toString q4EnvFile);
+  q21EnvPath = builtins.unsafeDiscardStringContext (toString q21EnvFile);
   inferenceBin = lib.findFirst (
     p: (p.name or "") == "inference"
   ) null dual.environment.systemPackages;
@@ -106,7 +121,10 @@ let
 
   assertions = [
     {
-      assertion = !disabled.services.inferenix.qwen38.enable && !disabled.services.inferenix.qwen4.enable;
+      assertion =
+        !disabled.services.inferenix.qwen38.enable
+        && !disabled.services.inferenix.qwen4.enable
+        && !disabled.services.inferenix.qwenimage21.enable;
       message = "inference feature enabled a service by default";
     }
     {
@@ -142,14 +160,29 @@ let
         && q4Unit.serviceConfig.MemorySwapMax == "0"
         && q4Unit.serviceConfig.LimitMEMLOCK == "infinity"
         && q4Unit.serviceConfig.RuntimeDirectory == "inferenix-qwen4"
-        && builtins.elem "inferenix-qwen38.service" q4Unit.conflicts;
+        && builtins.elem "inferenix-qwen38.service" q4Unit.conflicts
+        && builtins.elem "inferenix-qwenimage21.service" q4Unit.conflicts;
       message = "qwen4 service policy or mutual-exclusion conflict did not match expected values";
     }
     {
       assertion =
+        q21Unit.wantedBy == [ ]
+        && q21Unit.serviceConfig.Restart == "no"
+        && q21Unit.serviceConfig.User == "tester"
+        && q21Unit.serviceConfig.MemoryMax == "24G"
+        && q21Unit.serviceConfig.MemorySwapMax == "0"
+        && q21Unit.serviceConfig.PrivateTmp == true
+        && q21Unit.serviceConfig.RuntimeDirectory == "inferenix-qwenimage21"
+        && builtins.elem "inferenix-qwen4.service" q21Unit.conflicts
+        && builtins.elem "inferenix-qwen38.service" q21Unit.conflicts;
+      message = "qwenimage21 service policy or mutual-exclusion conflict did not match expected values";
+    }
+    {
+      assertion =
         lib.hasInfix "--env-file ${q38EnvPath}" q38ExecStart
-        && lib.hasInfix "--env-file ${q4EnvPath}" q4ExecStart;
-      message = "ExecStart did not pass the Nix-generated --env-file for both models";
+        && lib.hasInfix "--env-file ${q4EnvPath}" q4ExecStart
+        && lib.hasInfix "--env-file ${q21EnvPath}" q21ExecStart;
+      message = "ExecStart did not pass the Nix-generated --env-file for all models";
     }
     {
       assertion =
@@ -161,8 +194,9 @@ let
       assertion =
         lib.hasInfix "inferenix-qwen38.service" dual.security.polkit.extraConfig
         && lib.hasInfix "inferenix-qwen4.service" dual.security.polkit.extraConfig
+        && lib.hasInfix "inferenix-qwenimage21.service" dual.security.polkit.extraConfig
         && lib.hasInfix "\"tester\"" dual.security.polkit.extraConfig;
-      message = "polkit rules did not cover both units for the configured service user";
+      message = "polkit rules did not cover all units for the configured service user";
     }
     {
       assertion = dual.services.inferenix.qwen4.enableImages && !dual.services.inferenix.qwen38.enableImages;
@@ -204,16 +238,24 @@ pkgs.runCommand "inference-test"
     grep -Fx 'INFERENIX_IMAGE_LLM_QWEN4=/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf' ${q4EnvFile}
     grep -Fx 'INFERENIX_IMAGE_OFFLOAD_QWEN4=1' ${q4EnvFile}
     grep -Fx 'INFERENIX_IMAGE_VAE_TILING_QWEN4=1' ${q4EnvFile}
+    grep -Fx 'INFERENIX_HOST_QWENIMAGE21=0.0.0.0' ${q21EnvFile}
+    grep -Fx 'INFERENIX_IMAGE_MODEL_QWENIMAGE21=/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf' ${q21EnvFile}
+    grep -Fx 'INFERENIX_IMAGE_VAE_TILING_QWENIMAGE21=1' ${q21EnvFile}
     if grep -q 'INFERENIX_IMAGE_VAE_TILING_QWEN38=' ${q38EnvFile}; then
       echo "qwen38 unexpectedly emitted INFERENIX_IMAGE_VAE_TILING_QWEN38 when null" >&2
       exit 1
     fi
 
-    # Default model is qwen4 when both are enabled; single-model host falls back to qwen38
+    # Default model is qwen4 when multiple are enabled; single-model host falls back to qwen38
     [[ "$(${inferenceBin}/bin/inference env)" == "${q4EnvFile}" ]]
     [[ "$(${inferenceBin}/bin/inference env qwen4)" == "${q4EnvFile}" ]]
     [[ "$(${inferenceBin}/bin/inference env qwen38)" == "${q38EnvFile}" ]]
+    [[ "$(${inferenceBin}/bin/inference env qwenimage21)" == "${q21EnvFile}" ]]
     [[ "$(${localOnlyBin}/bin/inference env)" == "${localOnly.services.inferenix.qwen38.resolvedEnvFile}" ]]
+    if ${inferenceBin}/bin/inference prepare qwenimage21 2>/dev/null; then
+      echo "inference prepare should fail cleanly for qwenimage21" >&2
+      exit 1
+    fi
 
     # Reject unknown commands, unknown models, and extra arguments
     if ${inferenceBin}/bin/inference bogus 2>/dev/null; then

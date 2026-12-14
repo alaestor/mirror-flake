@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -617,6 +618,188 @@ func TestGatewayImageGenerations(t *testing.T) {
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405 for GET /v1/images/generations, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+}
+
+func makeEditMultipart(t *testing.T, fields map[string]string, imageBytes []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatalf("WriteField %s: %v", k, err)
+		}
+	}
+	if imageBytes != nil {
+		fw, err := mw.CreateFormFile("image", "input.png")
+		if err != nil {
+			t.Fatalf("CreateFormFile: %v", err)
+		}
+		if _, err := fw.Write(imageBytes); err != nil {
+			t.Fatalf("Write image: %v", err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("Close multipart: %v", err)
+	}
+	return &buf, mw.FormDataContentType()
+}
+
+func TestImageEditsRoutingAndValidation(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		gotPath     string
+		gotHost     string
+		gotAuth     string
+		gotPrompt   string
+		gotImgBytes []byte
+		backendHits int
+	)
+
+	armatus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"qwen-image-2.1-turbo","object":"model"}]}`))
+		case "/v1/images/edits":
+			if err := r.ParseMultipartForm(4 << 20); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			var imgData []byte
+			if f, _, err := r.FormFile("image"); err == nil {
+				imgData, _ = io.ReadAll(f)
+				f.Close()
+			}
+			mu.Lock()
+			gotPath = r.URL.Path
+			gotHost = r.Host
+			gotAuth = r.Header.Get("Authorization")
+			gotPrompt = r.FormValue("prompt")
+			gotImgBytes = imgData
+			backendHits++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"created":1,"data":[{"b64_json":"iVBORw0KGgo="}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer armatus.Close()
+
+	cfgJSON := `{
+		"listen": "127.0.0.1:0",
+		"pollInterval": "1h",
+		"probeTimeout": "500ms",
+		"upstreamTimeout": "5s",
+		"backends": [
+			{"name": "armatus", "url": "` + armatus.URL + `", "hostHeader": "armatus.tailnet.0x04.cc", "priority": 100}
+		]
+	}`
+	cfg, err := ParseConfig([]byte(cfgJSON))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+
+	imgToken := "sk-edit-0123456789abcdef0123456789abcdef"
+	chatOnlyToken := "sk-chat-0123456789abcdef0123456789abcde"
+	keysJSON := `{
+		"keys": [
+			{"name": "img-user", "token": "` + imgToken + `", "models": ["qwen-image-*"], "backends": ["armatus"]},
+			{"name": "chat-only", "token": "` + chatOnlyToken + `", "models": ["qwen4-*"], "backends": ["armatus"]}
+		]
+	}`
+	keys, err := ParseKeys([]byte(keysJSON))
+	if err != nil {
+		t.Fatalf("ParseKeys: %v", err)
+	}
+
+	gw := NewGateway(cfg, keys, discardLogger())
+	gw.RefreshAll(context.Background())
+	srv := httptest.NewServer(gw.Handler())
+	defer srv.Close()
+
+	// 1. Valid multipart edit routes cleanly and preserves binary payload.
+	buf, ct := makeEditMultipart(t, map[string]string{
+		"model":  "qwen-image-2.1-turbo",
+		"prompt": "make the lantern blue",
+	}, []byte("PNGDATA"))
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	req.Header.Set("Content-Type", ct)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/images/edits: status=%v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+	mu.Lock()
+	if gotPath != "/v1/images/edits" || gotHost != "armatus.tailnet.0x04.cc" || gotAuth != "" || gotPrompt != "make the lantern blue" || string(gotImgBytes) != "PNGDATA" {
+		t.Fatalf("unexpected upstream edit request: path=%q host=%q auth=%q prompt=%q img=%q", gotPath, gotHost, gotAuth, gotPrompt, string(gotImgBytes))
+	}
+	mu.Unlock()
+
+	// 2. Explicit backend prefix routes cleanly with b64_json.
+	buf, ct = makeEditMultipart(t, map[string]string{
+		"model":           "armatus/qwen-image-2.1-turbo",
+		"prompt":          "add snow",
+		"response_format": "b64_json",
+	}, []byte("PNG2"))
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	req.Header.Set("Content-Type", ct)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("explicit backend edit request: status=%v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 3. response_format=url is rejected with 400 before hitting backend.
+	buf, ct = makeEditMultipart(t, map[string]string{
+		"model":           "qwen-image-2.1-turbo",
+		"prompt":          "add snow",
+		"response_format": "url",
+	}, []byte("PNG2"))
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	req.Header.Set("Content-Type", ct)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for response_format=url, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 4. Non-multipart JSON body or missing model field is rejected with 400.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits",
+		strings.NewReader(`{"model":"qwen-image-2.1-turbo","prompt":"x"}`))
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-multipart /v1/images/edits, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 5. Key without image model allowlist gets 403.
+	buf, ct = makeEditMultipart(t, map[string]string{
+		"model":  "qwen-image-2.1-turbo",
+		"prompt": "add snow",
+	}, []byte("PNG2"))
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
+	req.Header.Set("Authorization", "Bearer "+chatOnlyToken)
+	req.Header.Set("Content-Type", ct)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for chat-only key, got %v err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 6. GET /v1/images/edits returns 405.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/images/edits", nil)
+	req.Header.Set("Authorization", "Bearer "+imgToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET /v1/images/edits, got %v err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
 }

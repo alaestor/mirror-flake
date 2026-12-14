@@ -30,26 +30,52 @@
       cfg = config.inference;
       q38 = cfg.qwen38;
       q4 = cfg.qwen4;
+      q21 = cfg.qwenimage21;
       q38Svc = config.services.inferenix.qwen38;
       q4Svc = config.services.inferenix.qwen4;
+      q21Svc = config.services.inferenix.qwenimage21;
 
-      anyEnabled = q38.enable || q4.enable;
-      bothEnabled = q38.enable && q4.enable;
+      anyEnabled = q38.enable || q4.enable || q21.enable;
 
       enabledSpecs =
         lib.optional q4.enable {
           name = "qwen4";
+          unitName = q4Svc.unitName;
           unit = "${q4Svc.unitName}.service";
           envFile = toString q4Svc.resolvedEnvFile;
           prepareBin = "${q4Svc.preparePackage}/bin/strata-prepare-qwen4";
-          inherit (q4) user port openFirewallInterface;
+          inherit (q4)
+            user
+            port
+            openFirewallInterface
+            autoStart
+            ;
         }
         ++ lib.optional q38.enable {
           name = "qwen38";
+          unitName = q38Svc.unitName;
           unit = "${q38Svc.unitName}.service";
           envFile = toString q38Svc.resolvedEnvFile;
           prepareBin = "${q38Svc.preparePackage}/bin/strata-prepare-qwen38";
-          inherit (q38) user port openFirewallInterface;
+          inherit (q38)
+            user
+            port
+            openFirewallInterface
+            autoStart
+            ;
+        }
+        ++ lib.optional q21.enable {
+          name = "qwenimage21";
+          unitName = q21Svc.unitName;
+          unit = "${q21Svc.unitName}.service";
+          envFile = toString q21Svc.resolvedEnvFile;
+          prepareBin = "";
+          inherit (q21)
+            user
+            port
+            openFirewallInterface
+            autoStart
+            ;
         };
 
       enabledNames = map (s: s.name) enabledSpecs;
@@ -197,6 +223,10 @@
                 shift
               else
                 model=$default_model
+              fi
+              if [[ -z ''${prepare_of[$model]} ]]; then
+                echo "Model $model does not require offline pack preparation." >&2
+                exit 2
               fi
               exec "''${prepare_of[$model]}" --env-file "''${env_of[$model]}" "$@"
               ;;
@@ -483,6 +513,7 @@
       imports = [
         inputs.inferenix.nixosModules.qwen38
         inputs.inferenix.nixosModules.qwen4
+        inputs.inferenix.nixosModules.qwenimage21
       ];
 
       options.inference = {
@@ -490,6 +521,7 @@
           type = lib.types.enum [
             "qwen4"
             "qwen38"
+            "qwenimage21"
           ];
           default = "qwen4";
           description = "Default model used by `inference` when no model argument is given (falls back to the sole enabled model if only one is enabled).";
@@ -568,13 +600,181 @@
               description = "Additional HTTP `Host` header names accepted by Strata's DNS-rebinding check (`INFERENIX_ALLOWED_HOSTS_QWEN4`), such as a tailnet FQDN.";
             };
           };
+
+        qwenimage21 = {
+          enable = lib.mkEnableOption "Standalone Qwen-Image-2.1-Turbo image server (sd-server)";
+
+          autoStart = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Start the standalone Qwen-Image-2.1-Turbo service automatically at boot.";
+          };
+
+          backend = lib.mkOption {
+            type = lib.types.enum [
+              "hip"
+              "cuda"
+              "cpu"
+            ];
+            default = "hip";
+            description = "Compute backend built by InfereNix for `sd-server`.";
+          };
+
+          gpuArch = lib.mkOption {
+            type = lib.types.str;
+            default = "gfx1100";
+            description = "Target GPU architecture (`gfx1100`/`gfx1201` for HIP, `61`/`86`/`89`/`120` for CUDA).";
+          };
+
+          cudaPackages = lib.mkOption {
+            type = lib.types.raw;
+            default = pkgs.cudaPackages;
+            defaultText = lib.literalExpression "pkgs.cudaPackages";
+            description = "CUDA package set when `backend = \"cuda\"`.";
+          };
+
+          host = lib.mkOption {
+            type = lib.types.nonEmptyStr;
+            default = "127.0.0.1";
+            description = "Bind address (`INFERENIX_HOST_QWENIMAGE21`).";
+          };
+
+          port = lib.mkOption {
+            type = lib.types.port;
+            default = 8080;
+            description = "Listen port (`INFERENIX_PORT_QWENIMAGE21`).";
+          };
+
+          openFirewallInterface = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional single firewall interface (such as `tailscale0`) on which to open `port`.";
+          };
+
+          user = lib.mkOption {
+            type = lib.types.nonEmptyStr;
+            default = config.hostIdentity.primaryUser;
+            defaultText = lib.literalExpression "config.hostIdentity.primaryUser";
+            description = "User account under which the standalone image service runs.";
+          };
+
+          group = lib.mkOption {
+            type = lib.types.nonEmptyStr;
+            default = "users";
+            description = "Primary group under which the standalone image service runs.";
+          };
+
+          memoryMax = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = "24G";
+            description = "Cgroup v2 `MemoryMax` limit for the service.";
+          };
+
+          memorySwapMax = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = "0";
+            description = "Cgroup v2 `MemorySwapMax` limit for the service.";
+          };
+
+          imageModelPath = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Path to Qwen-Image-2.1-Turbo denoiser GGUF (`INFERENIX_IMAGE_MODEL_QWENIMAGE21`).";
+          };
+
+          imageVaePath = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional explicit VAE path (`INFERENIX_IMAGE_VAE_QWENIMAGE21`; auto-discovered beside denoiser when unset).";
+          };
+
+          imageLlmPath = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional explicit Qwen3-VL-8B GGUF path (`INFERENIX_IMAGE_LLM_QWENIMAGE21`; auto-discovered beside denoiser when unset).";
+          };
+
+          imageModelName = lib.mkOption {
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
+            description = "Optional `/v1/models` ID (`INFERENIX_IMAGE_MODEL_NAME_QWENIMAGE21`, runner default `qwen-image-2.1-turbo`).";
+          };
+
+          imageOffload = lib.mkOption {
+            type = lib.types.nullOr lib.types.bool;
+            default = null;
+            description = "Stage weights through RAM via `--offload-to-cpu` (`INFERENIX_IMAGE_OFFLOAD_QWENIMAGE21`, runner default true).";
+          };
+
+          imageMmap = lib.mkOption {
+            type = lib.types.nullOr lib.types.bool;
+            default = null;
+            description = "Memory-map GGUF weights via `--mmap` (`INFERENIX_IMAGE_MMAP_QWENIMAGE21`, runner default true).";
+          };
+
+          imageVaeTiling = lib.mkOption {
+            type = lib.types.nullOr lib.types.bool;
+            default = null;
+            description = "Enable `--vae-tiling --vae-tile-overlap 0.25` (`INFERENIX_IMAGE_VAE_TILING_QWENIMAGE21`, runner default false).";
+          };
+
+          steps = lib.mkOption {
+            type = lib.types.nullOr lib.types.ints.positive;
+            default = null;
+            description = "Optional default sampling steps (`INFERENIX_IMAGE_STEPS_QWENIMAGE21`, runner default `8` with Turbo sigmas).";
+          };
+
+          width = lib.mkOption {
+            type = lib.types.nullOr lib.types.ints.positive;
+            default = null;
+            description = "Optional default width (`INFERENIX_IMAGE_WIDTH_QWENIMAGE21`, runner default `1024`).";
+          };
+
+          height = lib.mkOption {
+            type = lib.types.nullOr lib.types.ints.positive;
+            default = null;
+            description = "Optional default height (`INFERENIX_IMAGE_HEIGHT_QWENIMAGE21`, runner default `1024`).";
+          };
+
+          environment = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            default = { };
+            description = "Additional environment variables passed to the systemd service.";
+          };
+
+          extraArgs = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = "Additional CLI arguments appended after `--env-file`.";
+          };
+
+          extraSettings = lib.mkOption {
+            type = lib.types.attrsOf (
+              lib.types.oneOf [
+                lib.types.str
+                lib.types.int
+              ]
+            );
+            default = { };
+            description = "Additional `INFERENIX_*` settings merged into the generated env file.";
+          };
+        };
       };
 
       config = lib.mkIf anyEnabled {
         assertions = [
           {
-            assertion = !(q38.enable && q38.autoStart && q4.enable && q4.autoStart);
-            message = "inference: cannot enable autoStart on both qwen38 and qwen4 simultaneously.";
+            assertion = builtins.length (builtins.filter (s: s.autoStart) enabledSpecs) <= 1;
+            message = "inference: cannot enable autoStart on more than one model service simultaneously.";
+          }
+          {
+            assertion =
+              !(
+                q21.enable
+                && q21.imageModelPath == null
+                && !(q21.extraSettings ? INFERENIX_IMAGE_MODEL_QWENIMAGE21)
+              );
+            message = "inference.qwenimage21: requires imageModelPath (or extraSettings.INFERENIX_IMAGE_MODEL_QWENIMAGE21).";
           }
           {
             assertion =
@@ -729,12 +929,69 @@
           // q4.extraSettings;
         };
 
-        # Belt-and-suspenders systemd mutual exclusion so both models can never
-        # contend for GPU VRAM and system RAM simultaneously.
-        systemd.services = lib.mkIf bothEnabled {
-          ${q38Svc.unitName}.conflicts = [ "${q4Svc.unitName}.service" ];
-          ${q4Svc.unitName}.conflicts = [ "${q38Svc.unitName}.service" ];
+        services.inferenix.qwenimage21 = lib.mkIf q21.enable {
+          enable = true;
+          inherit (q21)
+            autoStart
+            backend
+            gpuArch
+            cudaPackages
+            user
+            group
+            memoryMax
+            memorySwapMax
+            environment
+            extraArgs
+            ;
+          settings = {
+            INFERENIX_HOST_QWENIMAGE21 = q21.host;
+            INFERENIX_PORT_QWENIMAGE21 = q21.port;
+          }
+          // lib.optionalAttrs (q21.imageModelPath != null) {
+            INFERENIX_IMAGE_MODEL_QWENIMAGE21 = q21.imageModelPath;
+          }
+          // lib.optionalAttrs (q21.imageVaePath != null) {
+            INFERENIX_IMAGE_VAE_QWENIMAGE21 = q21.imageVaePath;
+          }
+          // lib.optionalAttrs (q21.imageLlmPath != null) {
+            INFERENIX_IMAGE_LLM_QWENIMAGE21 = q21.imageLlmPath;
+          }
+          // lib.optionalAttrs (q21.imageModelName != null) {
+            INFERENIX_IMAGE_MODEL_NAME_QWENIMAGE21 = q21.imageModelName;
+          }
+          // lib.optionalAttrs (q21.imageOffload != null) {
+            INFERENIX_IMAGE_OFFLOAD_QWENIMAGE21 = if q21.imageOffload then 1 else 0;
+          }
+          // lib.optionalAttrs (q21.imageMmap != null) {
+            INFERENIX_IMAGE_MMAP_QWENIMAGE21 = if q21.imageMmap then 1 else 0;
+          }
+          // lib.optionalAttrs (q21.imageVaeTiling != null) {
+            INFERENIX_IMAGE_VAE_TILING_QWENIMAGE21 = if q21.imageVaeTiling then 1 else 0;
+          }
+          // lib.optionalAttrs (q21.steps != null) {
+            INFERENIX_IMAGE_STEPS_QWENIMAGE21 = q21.steps;
+          }
+          // lib.optionalAttrs (q21.width != null) {
+            INFERENIX_IMAGE_WIDTH_QWENIMAGE21 = q21.width;
+          }
+          // lib.optionalAttrs (q21.height != null) {
+            INFERENIX_IMAGE_HEIGHT_QWENIMAGE21 = q21.height;
+          }
+          // q21.extraSettings;
         };
+
+        # Belt-and-suspenders systemd mutual exclusion so enabled model services
+        # can never contend for GPU VRAM and system RAM simultaneously.
+        systemd.services = lib.mkIf (builtins.length enabledSpecs > 1) (
+          builtins.listToAttrs (
+            map (s: {
+              name = s.unitName;
+              value.conflicts = map (other: other.unit) (
+                builtins.filter (other: other.unitName != s.unitName) enabledSpecs
+              );
+            }) enabledSpecs
+          )
+        );
 
         networking.firewall.interfaces = lib.genAttrs firewallInterfaces (iface: {
           allowedTCPPorts = lib.unique (

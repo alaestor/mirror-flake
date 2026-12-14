@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -653,7 +655,7 @@ func (g *Gateway) Handler() http.Handler {
 			}
 			modelID := strings.TrimPrefix(r.URL.Path, "/v1/models/")
 			g.handleGetModel(w, r, key, modelID)
-		case r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/completions" || r.URL.Path == "/v1/responses" || r.URL.Path == "/v1/images/generations":
+		case r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/completions" || r.URL.Path == "/v1/responses" || r.URL.Path == "/v1/images/generations" || r.URL.Path == "/v1/images/edits":
 			if r.Method != http.MethodPost {
 				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
 				return
@@ -895,21 +897,36 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		return
 	}
 
-	var envelope struct {
-		Model          string `json:"model"`
-		ResponseFormat string `json:"response_format"`
-	}
-	if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.Model) == "" {
-		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Request body must be JSON with a non-empty \"model\" field")
-		return
-	}
-	if r.URL.Path == "/v1/images/generations" {
-		if rf := strings.TrimSpace(envelope.ResponseFormat); rf != "" && rf != "b64_json" {
-			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", "Only response_format \"b64_json\" is supported on /v1/images/generations")
+	isMultipartEdit := r.URL.Path == "/v1/images/edits"
+	var requestedModel string
+	if isMultipartEdit {
+		model, rf, err := parseMultipartImageEditFields(r.Header.Get("Content-Type"), body)
+		if err != nil || strings.TrimSpace(model) == "" {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Request body must be multipart/form-data with a non-empty \"model\" field")
 			return
 		}
+		if rf = strings.TrimSpace(rf); rf != "" && rf != "b64_json" {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", "Only response_format \"b64_json\" is supported on /v1/images/edits")
+			return
+		}
+		requestedModel = model
+	} else {
+		var envelope struct {
+			Model          string `json:"model"`
+			ResponseFormat string `json:"response_format"`
+		}
+		if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.Model) == "" {
+			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Request body must be JSON with a non-empty \"model\" field")
+			return
+		}
+		if r.URL.Path == "/v1/images/generations" {
+			if rf := strings.TrimSpace(envelope.ResponseFormat); rf != "" && rf != "b64_json" {
+				writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", "Only response_format \"b64_json\" is supported on /v1/images/generations")
+				return
+			}
+		}
+		requestedModel = envelope.Model
 	}
-	requestedModel := envelope.Model
 
 	// Reject disallowed model patterns early before probing backends.
 	if !g.keyCouldPossiblyAccess(key, requestedModel) {
@@ -996,7 +1013,7 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 	}
 
 	forwardBody := body
-	if res.rewriteModel {
+	if res.rewriteModel && !isMultipartEdit {
 		rewritten, err := rewriteModelField(body, res.upstreamModel)
 		if err != nil {
 			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_body", "Failed to rewrite model field")
@@ -1056,6 +1073,44 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		"in_flight", key.InFlight(),
 		"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
 	)
+}
+
+func parseMultipartImageEditFields(contentType string, body []byte) (string, string, error) {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil || mediaType != "multipart/form-data" {
+		return "", "", errors.New("expected multipart/form-data")
+	}
+	boundary := params["boundary"]
+	if boundary == "" {
+		return "", "", errors.New("missing multipart boundary")
+	}
+	mr := multipart.NewReader(bytes.NewReader(body), boundary)
+	var model, responseFormat string
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", "", err
+		}
+		name := part.FormName()
+		if name == "model" || name == "response_format" {
+			val, readErr := io.ReadAll(io.LimitReader(part, 1024))
+			_ = part.Close()
+			if readErr != nil {
+				return "", "", readErr
+			}
+			if name == "model" {
+				model = strings.TrimSpace(string(val))
+			} else {
+				responseFormat = strings.TrimSpace(string(val))
+			}
+		} else {
+			_ = part.Close()
+		}
+	}
+	return model, responseFormat, nil
 }
 
 func writeOpenAIError(w http.ResponseWriter, status int, errType, code, message string) {

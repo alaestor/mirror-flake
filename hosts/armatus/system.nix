@@ -73,6 +73,23 @@ in
         STRATA_ADAPT_MID = "0";
       };
     };
+
+    qwenimage21 = {
+      enable = true;
+      backend = "cuda";
+      gpuArch = "61";
+      cudaPackages = pkgs.cudaPackages_12_8;
+      host = "0.0.0.0";
+      port = ports.inference;
+      openFirewallInterface = "tailscale0";
+      inherit (qwenImageQ4)
+        imageModelPath
+        imageVaePath
+        imageLlmPath
+        imageOffload
+        imageVaeTiling
+        ;
+    };
   };
 
   ssh-host = {
