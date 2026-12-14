@@ -55,6 +55,9 @@ class JellybuilderTest(unittest.TestCase):
         self.assertEqual(
             (self.destination / "Anime/Example/poster.jpg").resolve(), poster.resolve()
         )
+        self.assertIsNone(
+            ET.parse(self.destination / "Anime/Example/tvshow.nfo").find("thumb")
+        )
         self.assertEqual(ET.parse(season / "season.nfo").findtext("title"), "First")
         episode_nfo = ET.parse(season / "Example - S01E01.nfo")
         self.assertEqual(episode_nfo.findtext("episode"), "1")

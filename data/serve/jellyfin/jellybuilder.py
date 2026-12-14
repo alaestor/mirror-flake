@@ -266,7 +266,6 @@ def build_ordered_series(
             overwrite,
             write_tvshow,
             title=series_title,
-            poster="poster.jpg" if poster_destination.exists() else "",
             lockdata=lockdata,
         )
 
