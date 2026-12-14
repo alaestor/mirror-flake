@@ -21,6 +21,7 @@ in
       gpuArch = "61";
       cudaPackages = pkgs.cudaPackages_12_8;
       experimentalSm60 = true;
+      imageGpuPolicy = "shrink";
       host = "0.0.0.0";
       port = ports.inference;
       openFirewallInterface = "tailscale0";
