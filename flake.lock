@@ -185,11 +185,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797262908,
-        "narHash": "sha256-aHbYoe6j76WeDshsUVsTL0Bdr3VPnkUIz98PE4Sj9to=",
+        "lastModified": 1797310438,
+        "narHash": "sha256-bgF/zyDrpZ+mfsk8QX7jW1aWxrXzmZ/UauJ6e3GK7Io=",
         "ref": "refs/heads/main",
-        "rev": "875b3beb1ac197319c60f6a0fd39ba214590e3dc",
-        "revCount": 67,
+        "rev": "16c06707b711005aa22f2bdb50cef43ec316e1af",
+        "revCount": 69,
         "type": "git",
         "url": "https://git.0x04.cc/alaestor/inferenix.git"
       },
