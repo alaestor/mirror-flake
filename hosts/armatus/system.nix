@@ -26,24 +26,18 @@ in
       port = ports.inference;
       openFirewallInterface = "tailscale0";
       allowedHosts = [ "armatus.tailnet.0x04.cc" ];
-      modelPath = "/home/${username}/Documents/llm/qwen4/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
-      pleModelPath = "/home/${username}/Documents/llm/qwen4/ISTA-DASLab/Qwen4-35B-A3B-ngram-BF16.gguf";
-      preparedDir = "/home/${username}/.local/share/inferenix/swift-qwen4-iq3s";
-      mmprojPath = "/home/${username}/Documents/llm/qwen4/ukisai/mmproj-Qwen4-35B-A3B-BF16.gguf";
-      mtpSource = "/home/${username}/Documents/llm/qwen4/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
-      modelName = "swift-qwen4-35b-a3b-iq3s";
+      modelPath = "/home/${username}/Documents/llm/qwen4/unsloth/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf";
+      preparedDir = "/home/${username}/.local/share/inferenix/qwen4-ud-iq4xs";
+      mmprojPath = "/home/${username}/Documents/llm/qwen4/unsloth/mmproj-BF16.gguf";
+      modelName = "qwen4-35b-a3b-iq4xs";
       visionThreads = 4;
       ctx = 180224;
       kv = "int8";
-      prefill = 4096;
+      prefill = 2048;
       vramReserveMib = 1024;
       pleIo = "direct";
-      spec = 3;
-      useMtp = true;
-      extraSettings = {
-        INFERENIX_SPEC_MIN_P_QWEN4 = "0.5";
-        INFERENIX_SPEC_COST_QWEN4 = 1;
-      };
+      spec = 4;
+      useMtp = false;
       memoryMax = "48G";
     };
 
