@@ -1,4 +1,4 @@
-config_version = "1.0.0"
+config_version = "2.0.0"
 # The inference feature supplies the port from the fleet port plan via --port.
 
 [shared]
@@ -13,21 +13,22 @@ offload = true
 vae_tiling = true
 
 [qwen4]
-model = "~/Documents/llm/qwen4/unsloth/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-prepared_dir = "~/.local/share/inferenix/qwen4-ud-iq4xs"
+model = "~/Documents/llm/qwen4/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+ple_model = "~/Documents/llm/qwen4/ISTA-DASLab/Qwen4-35B-A3B-ngram-BF16.gguf"
+prepared_dir = "~/.local/share/inferenix/ista-qwen4-iq3xxs"
 mmproj = "~/Documents/llm/qwen4/unsloth/mmproj-BF16.gguf"
-dflash2_source = "~/Documents/llm/qwen4/RadixArk/Qwen4-35B-A3B-Dflash2"
-model_name = "qwen4-35b-a3b-iq4xs"
+mtp_source = "~/Documents/llm/qwen4/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+mtp_experts = "native"
+model_name = "ista-qwen4-35b-a3b-gsq-rco-iq3xxs"
 vision_threads = 4
 ctx = 180224
 kv = "int8"
 prefill = 4096
 vram_reserve_mib = 1024
 ple_io = "direct"
-spec = 4
-use_mtp = false
-use_dflash2 = true
-draft_conf = 0.5
+spec = 3
+use_mtp = true
+spec_min_p = 0.5
 spec_cost = true
 allowed_hosts = ["armatus.tailnet.0x04.cc"]
 memory_max = "48G"
