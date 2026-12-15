@@ -235,7 +235,7 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   PY
   ${wrapper "cx-native"}/bin/cx-native astra hi -- sol
   test "$(cat "$AGENT_TEST_DIRECTIVES")" = ${pkgs.lib.escapeShellArg (pkgs.lib.getExe directivePackage)}
-  grep -Fx 'gpt-6.2-astra' "$AGENT_TEST_ARGS"
+  grep -Fx 'gpt-6.3-astra' "$AGENT_TEST_ARGS"
   grep -Fx 'model_reasoning_effort="high"' "$AGENT_TEST_ARGS"
   grep -Fx 'sol' "$AGENT_TEST_ARGS"
   if grep -F 'hooks.state=' "$AGENT_TEST_ARGS"; then

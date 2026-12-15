@@ -77,6 +77,22 @@
         "url": "https://channels.nixos.org/nixos-26.05/nixexprs.tar.zst"
       }
     },
+    "codex-nixpkgs": {
+      "locked": {
+        "lastModified": 1797345419,
+        "narHash": "sha256-CX/6l1imbL+XZEaXXoQ4MeTBI75847ZJNXi98Fav4t8=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "6a59296c1cf00f803614f5562e958f280d9d1811",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "master",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "cryptid-nixpkgs": {
       "locked": {
         "lastModified": 1775710090,
@@ -428,6 +444,7 @@
         "alpkgs": "alpkgs",
         "android-home-manager": "android-home-manager",
         "android-nixpkgs": "android-nixpkgs",
+        "codex-nixpkgs": "codex-nixpkgs",
         "cryptid-nixpkgs": "cryptid-nixpkgs",
         "deepseek-harness": "deepseek-harness",
         "disko": "disko",

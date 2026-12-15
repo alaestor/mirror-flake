@@ -3,6 +3,9 @@
 */
 { inputs, self, ... }:
 {
+  # Temporary until Codex 0.177.4 reaches the regular nixpkgs input.
+  nucleus.inputs.codex-nixpkgs.url = "github:NixOS/nixpkgs/master";
+
   flake.modules.homeManager.codex =
     {
       config,
@@ -14,6 +17,7 @@
       agents = self.lib.agents;
       cfg = config.codex;
       codexPackage = config.programs.codex.package;
+      upstreamCodex = inputs.codex-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.codex;
 
       instructionFiles = {
         small = self.data.path "programs/codex/codex-instructions-small.md";
@@ -70,7 +74,7 @@
         luna) model="gpt-6-luna" ;;
         terra) model="gpt-6.1-terra" ;;
         sol) model="gpt-6.2-sol" ;;
-        astra) model="gpt-6.2-astra" ;;
+        astra) model="gpt-6.3-astra" ;;
         lo|low) effort="low" ;;
         med|medium) effort="medium" ;;
         hi|high) effort="high" ;;
@@ -253,16 +257,17 @@
 
         programs.codex = {
           enable = lib.mkDefault true;
-          package = lib.mkIf cfg.patchedStatusLine (
-            lib.mkDefault (
-              pkgs.codex.overrideAttrs (old: {
+          package = lib.mkDefault (
+            if cfg.patchedStatusLine then
+              upstreamCodex.overrideAttrs (old: {
                 patches = (old.patches or [ ]) ++ [
                   (pkgs.writeText "codex-context-budget.patch" (
                     self.data.read "programs/codex/patches/context-budget.patch"
                   ))
                 ];
               })
-            )
+            else
+              upstreamCodex
           );
           context = resolvedPrompts.plain.context;
           skills = agents.skills;
