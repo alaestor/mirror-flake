@@ -2,72 +2,36 @@
 { config, pkgs, ... }:
 let
   username = config.hostIdentity.primaryUser;
-  qwenImageQ4 = {
-    enableImages = true;
-    imageModelPath = "/home/${username}/Documents/llm/qwen-image/AtomicChat/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf";
-    imageVaePath = "/home/${username}/Documents/llm/qwen-image/unsloth/qwen_image_2.1_vae_bf16.safetensors";
-    imageLlmPath = "/home/${username}/Documents/llm/qwen-image/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf";
-    imageOffload = true;
-    imageVaeTiling = true;
-  };
+  inferenixConfig = inputs.self.data.path "features/inference/inferenix-armatus.toml";
 in
 {
   inference = {
     defaultModel = "qwen4";
 
-    qwen4 = qwenImageQ4 // {
+    qwen4 = {
       enable = true;
       backend = "cuda";
       gpuArch = "61";
       cudaPackages = pkgs.cudaPackages_12_8;
       experimentalSm60 = true;
-      imageGpuPolicy = "shrink";
-      host = "0.0.0.0";
+      enableImages = true;
+      configFile = inferenixConfig;
       port = ports.inference;
       openFirewallInterface = "tailscale0";
-      allowedHosts = [ "armatus.tailnet.0x04.cc" ];
-      modelPath = "/home/${username}/Documents/llm/qwen4/unsloth/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf";
-      preparedDir = "/home/${username}/.local/share/inferenix/qwen4-ud-iq4xs";
-      mmprojPath = "/home/${username}/Documents/llm/qwen4/unsloth/mmproj-BF16.gguf";
-      dflash2Source = "/home/${username}/Documents/llm/qwen4/RadixArk/Qwen4-35B-A3B-Dflash2";
-      modelName = "qwen4-35b-a3b-iq4xs";
-      visionThreads = 4;
-      ctx = 180224;
-      kv = "int8";
-      prefill = 4096;
-      vramReserveMib = 1024;
-      pleIo = "direct";
-      spec = 4;
-      useMtp = false;
-      useDflash2 = true;
-      draftConf = "0.5";
-      extraSettings = {
-        INFERENIX_SPEC_COST_QWEN4 = 1;
-      };
       memoryMax = "48G";
     };
 
-    qwen38 = qwenImageQ4 // {
+    qwen38 = {
       enable = true;
       backend = "cuda";
       gpuArch = "61";
       cudaPackages = pkgs.cudaPackages_12_8;
       experimentalSm60 = true;
-      host = "0.0.0.0";
+      enableImages = true;
+      configFile = inferenixConfig;
       port = ports.inference;
       openFirewallInterface = "tailscale0";
-      modelPath = "/home/${username}/Documents/llm/qwen38/ukisai/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
-      preparedDir = "/home/${username}/.local/share/unbiased-strata/swift-1.5-qwen38-iq3s";
-      mmprojPath = "/home/${username}/Documents/llm/qwen38/ukisai/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf";
-      ctx = 180224;
-      ramCapGib = 44;
       memoryMax = "54G";
-      vramReserveMib = 1024;
-      pleIo = "direct";
-      extraSettings = {
-        INFERENIX_ALLOWED_HOSTS_QWEN38 = "armatus.tailnet.0x04.cc";
-        INFERENIX_VISION_THREADS_QWEN38 = 4;
-      };
       environment = {
         STRATA_DENSE_F32 = "1";
         STRATA_ADAPT_MID = "0";
@@ -79,17 +43,9 @@ in
       backend = "cuda";
       gpuArch = "61";
       cudaPackages = pkgs.cudaPackages_12_8;
-      host = "0.0.0.0";
+      configFile = inferenixConfig;
       port = ports.inference;
       openFirewallInterface = "tailscale0";
-      inherit (qwenImageQ4)
-        imageModelPath
-        imageVaePath
-        imageLlmPath
-        imageOffload
-        imageVaeTiling
-        ;
-      imageLlmVisionPath = "/home/${username}/Documents/llm/qwen-image/AtomicChat/mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf";
     };
   };
 

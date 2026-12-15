@@ -104,15 +104,15 @@ let
   q38Unit = dual.systemd.services.inferenix-qwen38;
   q4Unit = dual.systemd.services.inferenix-qwen4;
   q21Unit = dual.systemd.services.inferenix-qwenimage21;
-  q38EnvFile = dual.services.inferenix.qwen38.resolvedEnvFile;
-  q4EnvFile = dual.services.inferenix.qwen4.resolvedEnvFile;
-  q21EnvFile = dual.services.inferenix.qwenimage21.resolvedEnvFile;
+  q38ConfigFile = dual.services.inferenix.qwen38.resolvedConfigFile;
+  q4ConfigFile = dual.services.inferenix.qwen4.resolvedConfigFile;
+  q21ConfigFile = dual.services.inferenix.qwenimage21.resolvedConfigFile;
   q38ExecStart = builtins.unsafeDiscardStringContext q38Unit.serviceConfig.ExecStart;
   q4ExecStart = builtins.unsafeDiscardStringContext q4Unit.serviceConfig.ExecStart;
   q21ExecStart = builtins.unsafeDiscardStringContext q21Unit.serviceConfig.ExecStart;
-  q38EnvPath = builtins.unsafeDiscardStringContext (toString q38EnvFile);
-  q4EnvPath = builtins.unsafeDiscardStringContext (toString q4EnvFile);
-  q21EnvPath = builtins.unsafeDiscardStringContext (toString q21EnvFile);
+  q38ConfigPath = builtins.unsafeDiscardStringContext (toString q38ConfigFile);
+  q4ConfigPath = builtins.unsafeDiscardStringContext (toString q4ConfigFile);
+  q21ConfigPath = builtins.unsafeDiscardStringContext (toString q21ConfigFile);
   inferenceBin = lib.findFirst (
     p: (p.name or "") == "inference"
   ) null dual.environment.systemPackages;
@@ -180,10 +180,10 @@ let
     }
     {
       assertion =
-        lib.hasInfix "--env-file ${q38EnvPath}" q38ExecStart
-        && lib.hasInfix "--env-file ${q4EnvPath}" q4ExecStart
-        && lib.hasInfix "--env-file ${q21EnvPath}" q21ExecStart;
-      message = "ExecStart did not pass the Nix-generated --env-file for all models";
+        lib.hasInfix "--config ${q38ConfigPath}" q38ExecStart
+        && lib.hasInfix "--config ${q4ConfigPath}" q4ExecStart
+        && lib.hasInfix "--config ${q21ConfigPath}" q21ExecStart;
+      message = "ExecStart did not pass the Nix-generated --config for all models";
     }
     {
       assertion =
@@ -225,35 +225,35 @@ pkgs.runCommand "inference-test"
       cat "$failureReportPath" >&2
       exit 1
     fi
-    grep -Fx 'INFERENIX_HOST_QWEN38=0.0.0.0' ${q38EnvFile}
-    grep -Fx 'INFERENIX_PLE_IO_QWEN38=direct' ${q38EnvFile}
-    grep -Fx 'INFERENIX_MODEL_NAME_QWEN38=qwen38-flash-iq3s' ${q38EnvFile}
-    grep -Fx 'INFERENIX_HOST_QWEN4=0.0.0.0' ${q4EnvFile}
-    grep -Fx 'INFERENIX_KV_QWEN4=int8' ${q4EnvFile}
-    grep -Fx 'INFERENIX_MMPROJ_QWEN4=/models/mmproj-BF16.gguf' ${q4EnvFile}
-    grep -Fx 'INFERENIX_USE_MTP_QWEN4=0' ${q4EnvFile}
-    grep -Fx 'INFERENIX_MODEL_NAME_QWEN4=qwen4-35b-a3b-q6kxl' ${q4EnvFile}
-    grep -Fx 'INFERENIX_ALLOWED_HOSTS_QWEN4=armatus.tailnet.0x04.cc,inference.local' ${q4EnvFile}
-    grep -Fx 'INFERENIX_IMAGE_MODEL_QWEN4=/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf' ${q4EnvFile}
-    grep -Fx 'INFERENIX_IMAGE_VAE_QWEN4=/models/qwen_image_2.1_vae_bf16.safetensors' ${q4EnvFile}
-    grep -Fx 'INFERENIX_IMAGE_LLM_QWEN4=/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf' ${q4EnvFile}
-    grep -Fx 'INFERENIX_IMAGE_OFFLOAD_QWEN4=1' ${q4EnvFile}
-    grep -Fx 'INFERENIX_IMAGE_VAE_TILING_QWEN4=1' ${q4EnvFile}
-    grep -Fx 'INFERENIX_HOST_QWENIMAGE21=0.0.0.0' ${q21EnvFile}
-    grep -Fx 'INFERENIX_IMAGE_MODEL_QWENIMAGE21=/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf' ${q21EnvFile}
-    grep -Fx 'INFERENIX_IMAGE_VAE_TILING_QWENIMAGE21=1' ${q21EnvFile}
-    grep -Fx 'INFERENIX_IMAGE_LLM_VISION_QWENIMAGE21=/models/mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf' ${q21EnvFile}
-    if grep -q 'INFERENIX_IMAGE_VAE_TILING_QWEN38=' ${q38EnvFile}; then
-      echo "qwen38 unexpectedly emitted INFERENIX_IMAGE_VAE_TILING_QWEN38 when null" >&2
+    grep -Fx 'config_version = "1.0.0"' ${q38ConfigFile}
+    grep -Fx 'host = "0.0.0.0"' ${q38ConfigFile}
+    grep -Fx 'ple_io = "direct"' ${q38ConfigFile}
+    grep -Fx 'model_name = "qwen38-flash-iq3s"' ${q38ConfigFile}
+    grep -Fx 'kv = "int8"' ${q4ConfigFile}
+    grep -Fx 'mmproj = "/models/mmproj-BF16.gguf"' ${q4ConfigFile}
+    grep -Fx 'use_mtp = false' ${q4ConfigFile}
+    grep -Fx 'model_name = "qwen4-35b-a3b-q6kxl"' ${q4ConfigFile}
+    grep -Fx 'allowed_hosts = [ "armatus.tailnet.0x04.cc", "inference.local" ]' ${q4ConfigFile}
+    grep -Fx 'model = "/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf"' ${q4ConfigFile}
+    grep -Fx 'vae = "/models/qwen_image_2.1_vae_bf16.safetensors"' ${q4ConfigFile}
+    grep -Fx 'llm = "/models/Qwen-Image-2.1-Turbo-Uncensored-AD-Q4_K.gguf"' ${q4ConfigFile}
+    grep -Fx 'offload = true' ${q4ConfigFile}
+    grep -Fx 'vae_tiling = true' ${q4ConfigFile}
+    grep -Fx 'host = "0.0.0.0"' ${q21ConfigFile}
+    grep -Fx 'model = "/models/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf"' ${q21ConfigFile}
+    grep -Fx 'vae_tiling = true' ${q21ConfigFile}
+    grep -Fx 'llm_vision = "/models/mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf"' ${q21ConfigFile}
+    if grep -q 'vae_tiling' ${q38ConfigFile}; then
+      echo "qwen38 unexpectedly emitted image VAE tiling" >&2
       exit 1
     fi
 
     # Default model is qwen4 when multiple are enabled; single-model host falls back to qwen38
-    [[ "$(${inferenceBin}/bin/inference env)" == "${q4EnvFile}" ]]
-    [[ "$(${inferenceBin}/bin/inference env qwen4)" == "${q4EnvFile}" ]]
-    [[ "$(${inferenceBin}/bin/inference env qwen38)" == "${q38EnvFile}" ]]
-    [[ "$(${inferenceBin}/bin/inference env qwenimage21)" == "${q21EnvFile}" ]]
-    [[ "$(${localOnlyBin}/bin/inference env)" == "${localOnly.services.inferenix.qwen38.resolvedEnvFile}" ]]
+    [[ "$(${inferenceBin}/bin/inference config)" == "${q4ConfigFile}" ]]
+    [[ "$(${inferenceBin}/bin/inference config qwen4)" == "${q4ConfigFile}" ]]
+    [[ "$(${inferenceBin}/bin/inference config qwen38)" == "${q38ConfigFile}" ]]
+    [[ "$(${inferenceBin}/bin/inference config qwenimage21)" == "${q21ConfigFile}" ]]
+    [[ "$(${localOnlyBin}/bin/inference config)" == "${localOnly.services.inferenix.qwen38.resolvedConfigFile}" ]]
     if ${inferenceBin}/bin/inference prepare qwenimage21 2>/dev/null; then
       echo "inference prepare should fail cleanly for qwenimage21" >&2
       exit 1
@@ -264,7 +264,7 @@ pkgs.runCommand "inference-test"
       echo "inference accepted unknown subcommand" >&2
       exit 1
     fi
-    if ${inferenceBin}/bin/inference env nonexistent 2>/dev/null; then
+    if ${inferenceBin}/bin/inference config nonexistent 2>/dev/null; then
       echo "inference accepted unknown model" >&2
       exit 1
     fi

@@ -3,12 +3,12 @@
 
   Declares the `inferenix` flake input beside its sole consumer, configures
   `services.inferenix.qwen38` and/or `services.inferenix.qwen4` systemd units
-  with Nix-generated `--env-file` configs and optional Qwen-Image-2.1-Turbo
+  with TOML configs and optional Qwen-Image-2.1-Turbo
   image generation (`sd-cli`), optionally opens their ports on a
   single firewall interface (such as `tailscale0`), enforces mutual exclusion
   when multiple models are configured, grants the service user passwordless
   polkit control over enabled units, and installs the `inference` management
-  helper (`start`, `stop`, `restart`, `status`, `logs`, `prepare`, `env`,
+  helper (`start`, `stop`, `restart`, `status`, `logs`, `prepare`, `config`,
   `list`).
 */
 { inputs, ... }:
@@ -42,7 +42,7 @@
           name = "qwen4";
           unitName = q4Svc.unitName;
           unit = "${q4Svc.unitName}.service";
-          envFile = toString q4Svc.resolvedEnvFile;
+          configFile = toString q4Svc.resolvedConfigFile;
           prepareBin = "${q4Svc.preparePackage}/bin/strata-prepare-qwen4";
           inherit (q4)
             user
@@ -55,7 +55,7 @@
           name = "qwen38";
           unitName = q38Svc.unitName;
           unit = "${q38Svc.unitName}.service";
-          envFile = toString q38Svc.resolvedEnvFile;
+          configFile = toString q38Svc.resolvedConfigFile;
           prepareBin = "${q38Svc.preparePackage}/bin/strata-prepare-qwen38";
           inherit (q38)
             user
@@ -68,7 +68,7 @@
           name = "qwenimage21";
           unitName = q21Svc.unitName;
           unit = "${q21Svc.unitName}.service";
-          envFile = toString q21Svc.resolvedEnvFile;
+          configFile = toString q21Svc.resolvedConfigFile;
           prepareBin = "";
           inherit (q21)
             user
@@ -97,11 +97,11 @@
           default_model=${lib.escapeShellArg effectiveDefault}
           models=(${lib.concatMapStringsSep " " lib.escapeShellArg enabledNames})
           declare -A unit_of=()
-          declare -A env_of=()
+          declare -A config_of=()
           declare -A prepare_of=()
           ${lib.concatMapStringsSep "\n" (s: ''
             unit_of[${lib.escapeShellArg s.name}]=${lib.escapeShellArg s.unit}
-            env_of[${lib.escapeShellArg s.name}]=${lib.escapeShellArg s.envFile}
+            config_of[${lib.escapeShellArg s.name}]=${lib.escapeShellArg s.configFile}
             prepare_of[${lib.escapeShellArg s.name}]=${lib.escapeShellArg s.prepareBin}
           '') enabledSpecs}
 
@@ -117,8 +117,8 @@
             restart [model]           Restart a model service (refuses if a different model is active)
             status  [model]           Show model states and systemd service status
             logs    [model] [args...] Follow journal logs for a model
-            prepare [model] [args...] Prepare model packs using the configured env file
-            env     [model]           Print the Nix-generated env file path
+            prepare [model] [args...] Prepare model packs using the configured TOML file
+            config  [model]           Print the selected TOML config file path
             list                      List configured models and active state
           EOF
           }
@@ -167,7 +167,7 @@
               model=$(resolve_model_or_fail "''${1:-}")
               ensure_no_other_active "$model"
               systemctl start "''${unit_of[$model]}"
-              echo "Started $model (''${unit_of[$model]}, config: ''${env_of[$model]})"
+              echo "Started $model (''${unit_of[$model]}, config: ''${config_of[$model]})"
               echo "Check logs: inference logs $model"
               ;;
             stop)
@@ -187,7 +187,7 @@
               model=$(resolve_model_or_fail "''${1:-}")
               ensure_no_other_active "$model"
               systemctl restart "''${unit_of[$model]}"
-              echo "Restarted $model (''${unit_of[$model]}, config: ''${env_of[$model]})"
+              echo "Restarted $model (''${unit_of[$model]}, config: ''${config_of[$model]})"
               ;;
             status)
               shift
@@ -228,13 +228,13 @@
                 echo "Model $model does not require offline pack preparation." >&2
                 exit 2
               fi
-              exec "''${prepare_of[$model]}" --env-file "''${env_of[$model]}" "$@"
+              exec "''${prepare_of[$model]}" --config "''${config_of[$model]}" "$@"
               ;;
-            env)
+            config)
               shift
-              if (( $# > 1 )); then echo 'inference env takes at most one model name.' >&2; exit 2; fi
+              if (( $# > 1 )); then echo 'inference config takes at most one model name.' >&2; exit 2; fi
               model=$(resolve_model_or_fail "''${1:-}")
-              printf '%s\n' "''${env_of[$model]}"
+              printf '%s\n' "''${config_of[$model]}"
               ;;
             list)
               shift
@@ -261,7 +261,6 @@
       mkCommonOptions =
         {
           familyLabel,
-          envSuffix,
           defaultMemoryMax ? "48G",
         }:
         {
@@ -304,13 +303,13 @@
           host = lib.mkOption {
             type = lib.types.nonEmptyStr;
             default = "127.0.0.1";
-            description = "Listen address written to `INFERENIX_HOST_${envSuffix}`.";
+            description = "Listen address written to `<family>.host`.";
           };
 
           port = lib.mkOption {
             type = lib.types.port;
             default = 8080;
-            description = "Listen TCP port written to `INFERENIX_PORT_${envSuffix}`.";
+            description = "Listen TCP port written to the CLI `--port`.";
           };
 
           openFirewallInterface = lib.mkOption {
@@ -333,37 +332,39 @@
           };
 
           modelPath = lib.mkOption {
-            type = lib.types.nonEmptyStr;
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
             description = "Path to the first ${familyLabel} GGUF shard on the host.";
           };
 
           preparedDir = lib.mkOption {
-            type = lib.types.nonEmptyStr;
+            type = lib.types.nullOr lib.types.nonEmptyStr;
+            default = null;
             description = "Path to the prepared pack directory on the host.";
           };
 
           mmprojPath = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional vision projector GGUF path (`INFERENIX_MMPROJ_${envSuffix}`).";
+            description = "Optional vision projector GGUF path (`<family>.mmproj`).";
           };
 
           ctx = lib.mkOption {
             type = lib.types.nullOr lib.types.ints.positive;
             default = null;
-            description = "Optional context length (`INFERENIX_CTX_${envSuffix}`).";
+            description = "Optional context length (`<family>.ctx`).";
           };
 
           ramCapGib = lib.mkOption {
             type = lib.types.nullOr lib.types.ints.positive;
             default = null;
-            description = "Optional resident expert RAM budget in GiB (`INFERENIX_RAM_CAP_GIB_${envSuffix}`).";
+            description = "Optional resident expert RAM budget in GiB (`<family>.ram_cap_gib`).";
           };
 
           vramReserveMib = lib.mkOption {
             type = lib.types.nullOr lib.types.ints.positive;
             default = null;
-            description = "Optional VRAM headroom reserved for the system in MiB (`INFERENIX_VRAM_RESERVE_MIB_${envSuffix}`).";
+            description = "Optional VRAM headroom reserved for the system in MiB (`<family>.vram_reserve_mib`).";
           };
 
           pleIo = lib.mkOption {
@@ -371,17 +372,16 @@
               lib.types.enum [
                 "direct"
                 "mmap"
-                "ram"
               ]
             );
             default = null;
-            description = "Optional PLE shard I/O mode (`INFERENIX_PLE_IO_${envSuffix}`).";
+            description = "Optional PLE shard I/O mode (`<family>.ple_io`).";
           };
 
           modelName = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional model ID advertised by `/v1/models` (`INFERENIX_MODEL_NAME_${envSuffix}`).";
+            description = "Optional model ID advertised by `/v1/models` (`<family>.model_name`).";
           };
 
           enableImages = lib.mkEnableOption "Qwen-Image-2.1-Turbo image generation via stable-diffusion.cpp (`sd-cli`)";
@@ -389,25 +389,25 @@
           imageModelPath = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional Qwen-Image-2.1-Turbo denoiser GGUF path (`INFERENIX_IMAGE_MODEL_${envSuffix}`).";
+            description = "Optional Qwen-Image-2.1-Turbo denoiser GGUF path (`images.model`).";
           };
 
           imageVaePath = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional Qwen-Image VAE safetensors path (`INFERENIX_IMAGE_VAE_${envSuffix}`).";
+            description = "Optional Qwen-Image VAE safetensors path (`images.vae`).";
           };
 
           imageLlmPath = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional Qwen-Image text encoder GGUF path (`INFERENIX_IMAGE_LLM_${envSuffix}`).";
+            description = "Optional Qwen-Image text encoder GGUF path (`images.llm`).";
           };
 
           imageModelName = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional image model ID advertised by `/v1/models` (`INFERENIX_IMAGE_MODEL_NAME_${envSuffix}`).";
+            description = "Optional image model ID advertised by `/v1/models` (`images.model_name`).";
           };
 
           imageGpuPolicy = lib.mkOption {
@@ -420,7 +420,7 @@
               ]
             );
             default = null;
-            description = "Optional GPU handoff policy for image jobs (`INFERENIX_IMAGE_GPU_POLICY_${envSuffix}`, runner default `auto`).";
+            description = "Optional GPU handoff policy for image jobs (`images.gpu_policy`, runner default `auto`).";
           };
 
           imageReload = lib.mkOption {
@@ -431,19 +431,19 @@
               ]
             );
             default = null;
-            description = "Optional LLM reload policy after image jobs (`INFERENIX_IMAGE_RELOAD_${envSuffix}`, runner default `lazy`).";
+            description = "Optional LLM reload policy after image jobs (`images.reload`, runner default `lazy`).";
           };
 
           imageOffload = lib.mkOption {
             type = lib.types.nullOr lib.types.bool;
             default = null;
-            description = "Optional CPU staging flag for `sd-cli` (`INFERENIX_IMAGE_OFFLOAD_${envSuffix}`, runner default enabled).";
+            description = "Optional CPU staging flag for `sd-cli` (`images.offload`, runner default enabled).";
           };
 
           imageVaeTiling = lib.mkOption {
             type = lib.types.nullOr lib.types.bool;
             default = null;
-            description = "Optional VAE tiling flag for `sd-cli` (`INFERENIX_IMAGE_VAE_TILING_${envSuffix}`, passes `--vae-tiling --vae-tile-overlap 0.25`; required for 1024x1024 on 16 GiB CUDA GPUs).";
+            description = "Optional VAE tiling flag for `sd-cli` (`images.vae_tiling`, passes `--vae-tiling --vae-tile-overlap 0.25`; required for 1024x1024 on 16 GiB CUDA GPUs).";
           };
 
           memoryMax = lib.mkOption {
@@ -458,15 +458,10 @@
             description = "Cgroup v2 `MemorySwapMax` limit for the systemd unit.";
           };
 
-          extraSettings = lib.mkOption {
-            type = lib.types.attrsOf (
-              lib.types.oneOf [
-                lib.types.str
-                lib.types.int
-              ]
-            );
-            default = { };
-            description = "Additional `INFERENIX_*` variables merged into the generated env file.";
+          configFile = lib.mkOption {
+            type = lib.types.nullOr lib.types.path;
+            default = null;
+            description = "Versioned TOML config file used instead of generated settings.";
           };
 
           environment = lib.mkOption {
@@ -482,32 +477,15 @@
           };
         };
 
-      mkImageSettings =
-        envSuffix: modelCfg:
-        lib.optionalAttrs (modelCfg.imageModelPath != null) {
-          "INFERENIX_IMAGE_MODEL_${envSuffix}" = modelCfg.imageModelPath;
-        }
-        // lib.optionalAttrs (modelCfg.imageVaePath != null) {
-          "INFERENIX_IMAGE_VAE_${envSuffix}" = modelCfg.imageVaePath;
-        }
-        // lib.optionalAttrs (modelCfg.imageLlmPath != null) {
-          "INFERENIX_IMAGE_LLM_${envSuffix}" = modelCfg.imageLlmPath;
-        }
-        // lib.optionalAttrs (modelCfg.imageModelName != null) {
-          "INFERENIX_IMAGE_MODEL_NAME_${envSuffix}" = modelCfg.imageModelName;
-        }
-        // lib.optionalAttrs (modelCfg.imageGpuPolicy != null) {
-          "INFERENIX_IMAGE_GPU_POLICY_${envSuffix}" = modelCfg.imageGpuPolicy;
-        }
-        // lib.optionalAttrs (modelCfg.imageReload != null) {
-          "INFERENIX_IMAGE_RELOAD_${envSuffix}" = modelCfg.imageReload;
-        }
-        // lib.optionalAttrs (modelCfg.imageOffload != null) {
-          "INFERENIX_IMAGE_OFFLOAD_${envSuffix}" = if modelCfg.imageOffload then 1 else 0;
-        }
-        // lib.optionalAttrs (modelCfg.imageVaeTiling != null) {
-          "INFERENIX_IMAGE_VAE_TILING_${envSuffix}" = if modelCfg.imageVaeTiling then 1 else 0;
-        };
+      mkImageSettings = modelCfg:
+        lib.optionalAttrs (modelCfg.imageModelPath != null) { model = modelCfg.imageModelPath; }
+        // lib.optionalAttrs (modelCfg.imageVaePath != null) { vae = modelCfg.imageVaePath; }
+        // lib.optionalAttrs (modelCfg.imageLlmPath != null) { llm = modelCfg.imageLlmPath; }
+        // lib.optionalAttrs (modelCfg.imageModelName != null) { model_name = modelCfg.imageModelName; }
+        // lib.optionalAttrs ((modelCfg.imageGpuPolicy or null) != null) { gpu_policy = modelCfg.imageGpuPolicy; }
+        // lib.optionalAttrs ((modelCfg.imageReload or null) != null) { reload = modelCfg.imageReload; }
+        // lib.optionalAttrs (modelCfg.imageOffload != null) { offload = modelCfg.imageOffload; }
+        // lib.optionalAttrs (modelCfg.imageVaeTiling != null) { vae_tiling = modelCfg.imageVaeTiling; };
     in
     {
       imports = [
@@ -529,19 +507,17 @@
 
         qwen38 = mkCommonOptions {
           familyLabel = "Qwen3.8";
-          envSuffix = "QWEN38";
         };
 
         qwen4 =
           mkCommonOptions {
             familyLabel = "Qwen4-35B-A3B";
-            envSuffix = "QWEN4";
           }
           // {
             pleModelPath = lib.mkOption {
               type = lib.types.nullOr lib.types.nonEmptyStr;
               default = null;
-              description = "Optional explicit shard 2 PLE GGUF path (`INFERENIX_PLE_MODEL_QWEN4`). Auto-derived from `modelPath` when unset.";
+              description = "Optional explicit shard 2 PLE GGUF path (`qwen4.ple_model`). Auto-derived from `modelPath` when unset.";
             };
 
             kv = lib.mkOption {
@@ -555,73 +531,73 @@
                 ]
               );
               default = null;
-              description = "Optional KV cache format (`INFERENIX_KV_QWEN4`, runner default `int8`).";
+              description = "Optional KV cache format (`qwen4.kv`, runner default `int8`).";
             };
 
             prefill = lib.mkOption {
               type = lib.types.nullOr lib.types.ints.positive;
               default = null;
-              description = "Optional prefill chunk size (`INFERENIX_PREFILL_QWEN4`, runner default `2048`).";
+              description = "Optional prefill chunk size (`qwen4.prefill`, runner default `2048`).";
             };
 
             spec = lib.mkOption {
               type = lib.types.nullOr lib.types.ints.unsigned;
               default = null;
-              description = "Optional speculative / suffix draft length (`INFERENIX_SPEC_QWEN4`, runner default `4`).";
+              description = "Optional speculative / suffix draft length (`qwen4.spec`, runner default `4`).";
             };
 
             useMtp = lib.mkOption {
               type = lib.types.bool;
               default = false;
-              description = "Whether to enable MTP drafting (`INFERENIX_USE_MTP_QWEN4=1`). Disabled by default (faster without MTP on 16 GiB cards).";
+              description = "Whether to enable MTP drafting (`qwen4.use_mtp=1`). Disabled by default (faster without MTP on 16 GiB cards).";
             };
 
             mtpSource = lib.mkOption {
               type = lib.types.nullOr lib.types.nonEmptyStr;
               default = null;
-              description = "Optional MTP sidecar GGUF path used by `inference prepare qwen4` (`INFERENIX_MTP_SOURCE_QWEN4`).";
+              description = "Optional MTP sidecar GGUF path used by `inference prepare qwen4` (`qwen4.mtp_source`).";
             };
 
             useDflash2 = lib.mkOption {
               type = lib.types.bool;
               default = false;
-              description = "Whether to enable DFlash2 block drafting (`INFERENIX_USE_DFLASH2_QWEN4=1`). Supersedes MTP when active.";
+              description = "Whether to enable DFlash2 block drafting (`qwen4.use_dflash2=1`). Supersedes MTP when active.";
             };
 
             dflash2Source = lib.mkOption {
               type = lib.types.nullOr lib.types.nonEmptyStr;
               default = null;
-              description = "Optional DFlash2 HuggingFace source directory or pre-packed `.pack` file used by `inference prepare qwen4` (`INFERENIX_DFLASH2_SOURCE_QWEN4`).";
+              description = "Optional DFlash2 HuggingFace source directory or pre-packed `.pack` file used by `inference prepare qwen4` (`qwen4.dflash2_source`).";
             };
 
             dflash2Model = lib.mkOption {
               type = lib.types.nullOr lib.types.nonEmptyStr;
               default = null;
-              description = "Optional explicit DFlash2 `.pack` file path (`INFERENIX_DFLASH2_MODEL_QWEN4`). Auto-discovered under `<preparedDir>/dflash2/` when unset.";
+              description = "Optional explicit DFlash2 `.pack` file path (`qwen4.dflash2_model`). Auto-discovered under `<preparedDir>/dflash2/` when unset.";
             };
 
             draftConf = lib.mkOption {
               type = lib.types.nullOr lib.types.nonEmptyStr;
               default = null;
-              description = "Optional DFlash2 confidence threshold (`INFERENIX_DRAFT_CONF_QWEN4`, runner default `0.5`).";
+              description = "Optional DFlash2 confidence threshold (`qwen4.draft_conf`, runner default `0.5`).";
             };
 
             visionTokens = lib.mkOption {
               type = lib.types.nullOr lib.types.ints.positive;
               default = null;
-              description = "Optional max vision tokens per image (`INFERENIX_VISION_TOKENS_QWEN4`, runner default `300`).";
+              description = "Optional max vision tokens per image (`qwen4.vision_tokens`, runner default `300`).";
             };
 
             visionThreads = lib.mkOption {
               type = lib.types.nullOr lib.types.ints.positive;
               default = null;
-              description = "Optional CPU threads for `strata-vision` (`INFERENIX_VISION_THREADS_QWEN4`).";
+              description = "Optional CPU threads for `strata-vision` (`qwen4.vision_threads`).";
             };
 
             allowedHosts = lib.mkOption {
               type = lib.types.listOf lib.types.nonEmptyStr;
               default = [ ];
-              description = "Additional HTTP `Host` header names accepted by Strata's DNS-rebinding check (`INFERENIX_ALLOWED_HOSTS_QWEN4`), such as a tailnet FQDN.";
+              description = "Additional HTTP `Host` header names accepted by Strata's DNS-rebinding check (`qwen4.allowed_hosts`), such as a tailnet FQDN.";
             };
           };
 
@@ -660,13 +636,13 @@
           host = lib.mkOption {
             type = lib.types.nonEmptyStr;
             default = "127.0.0.1";
-            description = "Bind address (`INFERENIX_HOST_QWENIMAGE21`).";
+            description = "Bind address (`qwenimage21.host`).";
           };
 
           port = lib.mkOption {
             type = lib.types.port;
             default = 8080;
-            description = "Listen port (`INFERENIX_PORT_QWENIMAGE21`).";
+            description = "Listen port (`qwenimage21.port`).";
           };
 
           openFirewallInterface = lib.mkOption {
@@ -703,67 +679,67 @@
           imageModelPath = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Path to Qwen-Image-2.1-Turbo denoiser GGUF (`INFERENIX_IMAGE_MODEL_QWENIMAGE21`).";
+            description = "Path to Qwen-Image-2.1-Turbo denoiser GGUF (`images.model`).";
           };
 
           imageVaePath = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional explicit VAE path (`INFERENIX_IMAGE_VAE_QWENIMAGE21`; auto-discovered beside denoiser when unset).";
+            description = "Optional explicit VAE path (`images.vae`; auto-discovered beside denoiser when unset).";
           };
 
           imageLlmPath = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional explicit Qwen3-VL-8B GGUF path (`INFERENIX_IMAGE_LLM_QWENIMAGE21`; auto-discovered beside denoiser when unset).";
+            description = "Optional explicit Qwen3-VL-8B GGUF path (`images.llm`; auto-discovered beside denoiser when unset).";
           };
 
           imageLlmVisionPath = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional Qwen3-VL-8B vision mmproj GGUF path (`INFERENIX_IMAGE_LLM_VISION_QWENIMAGE21`; required for `/v1/images/edits`).";
+            description = "Optional Qwen3-VL-8B vision mmproj GGUF path (`images.llm_vision`; required for `/v1/images/edits`).";
           };
 
           imageModelName = lib.mkOption {
             type = lib.types.nullOr lib.types.nonEmptyStr;
             default = null;
-            description = "Optional `/v1/models` ID (`INFERENIX_IMAGE_MODEL_NAME_QWENIMAGE21`, runner default `qwen-image-2.1-turbo`).";
+            description = "Optional `/v1/models` ID (`images.model_name`, runner default `qwen-image-2.1-turbo`).";
           };
 
           imageOffload = lib.mkOption {
             type = lib.types.nullOr lib.types.bool;
             default = null;
-            description = "Stage weights through RAM via `--offload-to-cpu` (`INFERENIX_IMAGE_OFFLOAD_QWENIMAGE21`, runner default true).";
+            description = "Stage weights through RAM via `--offload-to-cpu` (`images.offload`, runner default true).";
           };
 
           imageMmap = lib.mkOption {
             type = lib.types.nullOr lib.types.bool;
             default = null;
-            description = "Memory-map GGUF weights via `--mmap` (`INFERENIX_IMAGE_MMAP_QWENIMAGE21`, runner default true).";
+            description = "Memory-map GGUF weights via `--mmap` (`images.mmap`, runner default true).";
           };
 
           imageVaeTiling = lib.mkOption {
             type = lib.types.nullOr lib.types.bool;
             default = null;
-            description = "Enable `--vae-tiling --vae-tile-overlap 0.25` (`INFERENIX_IMAGE_VAE_TILING_QWENIMAGE21`, runner default false).";
+            description = "Enable `--vae-tiling --vae-tile-overlap 0.25` (`images.vae_tiling`, runner default false).";
           };
 
           steps = lib.mkOption {
             type = lib.types.nullOr lib.types.ints.positive;
             default = null;
-            description = "Optional default sampling steps (`INFERENIX_IMAGE_STEPS_QWENIMAGE21`, runner default `8` with Turbo sigmas).";
+            description = "Optional default sampling steps (`qwenimage21.steps`, runner default `8` with Turbo sigmas).";
           };
 
           width = lib.mkOption {
             type = lib.types.nullOr lib.types.ints.positive;
             default = null;
-            description = "Optional default width (`INFERENIX_IMAGE_WIDTH_QWENIMAGE21`, runner default `1024`).";
+            description = "Optional default width (`qwenimage21.width`, runner default `1024`).";
           };
 
           height = lib.mkOption {
             type = lib.types.nullOr lib.types.ints.positive;
             default = null;
-            description = "Optional default height (`INFERENIX_IMAGE_HEIGHT_QWENIMAGE21`, runner default `1024`).";
+            description = "Optional default height (`qwenimage21.height`, runner default `1024`).";
           };
 
           environment = lib.mkOption {
@@ -775,18 +751,13 @@
           extraArgs = lib.mkOption {
             type = lib.types.listOf lib.types.str;
             default = [ ];
-            description = "Additional CLI arguments appended after `--env-file`.";
+            description = "Additional CLI arguments appended after `--config`.";
           };
 
-          extraSettings = lib.mkOption {
-            type = lib.types.attrsOf (
-              lib.types.oneOf [
-                lib.types.str
-                lib.types.int
-              ]
-            );
-            default = { };
-            description = "Additional `INFERENIX_*` settings merged into the generated env file.";
+          configFile = lib.mkOption {
+            type = lib.types.nullOr lib.types.path;
+            default = null;
+            description = "Versioned TOML config file used instead of generated settings.";
           };
         };
       };
@@ -798,13 +769,21 @@
             message = "inference: cannot enable autoStart on more than one model service simultaneously.";
           }
           {
+            assertion = !q4.enable || q4.configFile != null || (q4.modelPath != null && q4.preparedDir != null);
+            message = "inference.qwen4: set configFile or both modelPath and preparedDir.";
+          }
+          {
+            assertion = !q38.enable || q38.configFile != null || (q38.modelPath != null && q38.preparedDir != null);
+            message = "inference.qwen38: set configFile or both modelPath and preparedDir.";
+          }
+          {
             assertion =
               !(
                 q21.enable
+                && q21.configFile == null
                 && q21.imageModelPath == null
-                && !(q21.extraSettings ? INFERENIX_IMAGE_MODEL_QWENIMAGE21)
               );
-            message = "inference.qwenimage21: requires imageModelPath (or extraSettings.INFERENIX_IMAGE_MODEL_QWENIMAGE21).";
+            message = "inference.qwenimage21: requires imageModelPath or configFile.";
           }
           {
             assertion =
@@ -829,20 +808,20 @@
               !(
                 q38.enable
                 && q38.enableImages
+                && q38.configFile == null
                 && q38.imageModelPath == null
-                && !(q38.extraSettings ? INFERENIX_IMAGE_MODEL_QWEN38)
               );
-            message = "inference.qwen38: enableImages requires imageModelPath (or extraSettings.INFERENIX_IMAGE_MODEL_QWEN38).";
+            message = "inference.qwen38: enableImages requires imageModelPath or configFile.";
           }
           {
             assertion =
               !(
                 q4.enable
                 && q4.enableImages
+                && q4.configFile == null
                 && q4.imageModelPath == null
-                && !(q4.extraSettings ? INFERENIX_IMAGE_MODEL_QWEN4)
               );
-            message = "inference.qwen4: enableImages requires imageModelPath (or extraSettings.INFERENIX_IMAGE_MODEL_QWEN4).";
+            message = "inference.qwen4: enableImages requires imageModelPath or configFile.";
           }
         ];
 
@@ -860,34 +839,23 @@
             memoryMax
             memorySwapMax
             environment
-            extraArgs
             ;
-          settings = {
-            INFERENIX_HOST_QWEN38 = q38.host;
-            INFERENIX_PORT_QWEN38 = q38.port;
-            INFERENIX_MODEL_QWEN38 = q38.modelPath;
-            INFERENIX_PREPARED_DIR_QWEN38 = q38.preparedDir;
-          }
-          // lib.optionalAttrs (q38.mmprojPath != null) {
-            INFERENIX_MMPROJ_QWEN38 = q38.mmprojPath;
-          }
-          // lib.optionalAttrs (q38.ctx != null) {
-            INFERENIX_CTX_QWEN38 = q38.ctx;
-          }
-          // lib.optionalAttrs (q38.ramCapGib != null) {
-            INFERENIX_RAM_CAP_GIB_QWEN38 = q38.ramCapGib;
-          }
-          // lib.optionalAttrs (q38.vramReserveMib != null) {
-            INFERENIX_VRAM_RESERVE_MIB_QWEN38 = q38.vramReserveMib;
-          }
-          // lib.optionalAttrs (q38.pleIo != null) {
-            INFERENIX_PLE_IO_QWEN38 = q38.pleIo;
-          }
-          // lib.optionalAttrs (q38.modelName != null) {
-            INFERENIX_MODEL_NAME_QWEN38 = q38.modelName;
-          }
-          // mkImageSettings "QWEN38" q38
-          // q38.extraSettings;
+          configFile = q38.configFile;
+          extraArgs = q38.extraArgs ++ [ "--port" (toString q38.port) ];
+          settings = if q38.configFile != null then { } else {
+            qwen38 = {
+              host = q38.host;
+              model = q38.modelPath;
+              prepared_dir = q38.preparedDir;
+            }
+            // lib.optionalAttrs (q38.mmprojPath != null) { mmproj = q38.mmprojPath; }
+            // lib.optionalAttrs (q38.ctx != null) { ctx = q38.ctx; }
+            // lib.optionalAttrs (q38.ramCapGib != null) { ram_cap_gib = q38.ramCapGib; }
+            // lib.optionalAttrs (q38.vramReserveMib != null) { vram_reserve_mib = q38.vramReserveMib; }
+            // lib.optionalAttrs (q38.pleIo != null) { ple_io = q38.pleIo; }
+            // lib.optionalAttrs (q38.modelName != null) { model_name = q38.modelName; };
+          } // lib.optionalAttrs q38.enableImages { images = mkImageSettings q38; };
+
         };
 
         services.inferenix.qwen4 = lib.mkIf q4.enable {
@@ -904,71 +872,36 @@
             memoryMax
             memorySwapMax
             environment
-            extraArgs
             ;
-          settings = {
-            INFERENIX_HOST_QWEN4 = q4.host;
-            INFERENIX_PORT_QWEN4 = q4.port;
-            INFERENIX_MODEL_QWEN4 = q4.modelPath;
-            INFERENIX_PREPARED_DIR_QWEN4 = q4.preparedDir;
-            INFERENIX_USE_MTP_QWEN4 = if q4.useMtp then 1 else 0;
-          }
-          // lib.optionalAttrs (q4.pleModelPath != null) {
-            INFERENIX_PLE_MODEL_QWEN4 = q4.pleModelPath;
-          }
-          // lib.optionalAttrs (q4.mmprojPath != null) {
-            INFERENIX_MMPROJ_QWEN4 = q4.mmprojPath;
-          }
-          // lib.optionalAttrs (q4.visionTokens != null) {
-            INFERENIX_VISION_TOKENS_QWEN4 = q4.visionTokens;
-          }
-          // lib.optionalAttrs (q4.visionThreads != null) {
-            INFERENIX_VISION_THREADS_QWEN4 = q4.visionThreads;
-          }
-          // lib.optionalAttrs (q4.ctx != null) {
-            INFERENIX_CTX_QWEN4 = q4.ctx;
-          }
-          // lib.optionalAttrs (q4.kv != null) {
-            INFERENIX_KV_QWEN4 = q4.kv;
-          }
-          // lib.optionalAttrs (q4.prefill != null) {
-            INFERENIX_PREFILL_QWEN4 = q4.prefill;
-          }
-          // lib.optionalAttrs (q4.ramCapGib != null) {
-            INFERENIX_RAM_CAP_GIB_QWEN4 = q4.ramCapGib;
-          }
-          // lib.optionalAttrs (q4.vramReserveMib != null) {
-            INFERENIX_VRAM_RESERVE_MIB_QWEN4 = q4.vramReserveMib;
-          }
-          // lib.optionalAttrs (q4.pleIo != null) {
-            INFERENIX_PLE_IO_QWEN4 = q4.pleIo;
-          }
-          // lib.optionalAttrs (q4.spec != null) {
-            INFERENIX_SPEC_QWEN4 = q4.spec;
-          }
-          // lib.optionalAttrs (q4.mtpSource != null) {
-            INFERENIX_MTP_SOURCE_QWEN4 = q4.mtpSource;
-          }
-          // lib.optionalAttrs q4.useDflash2 {
-            INFERENIX_USE_DFLASH2_QWEN4 = 1;
-          }
-          // lib.optionalAttrs (q4.dflash2Source != null) {
-            INFERENIX_DFLASH2_SOURCE_QWEN4 = q4.dflash2Source;
-          }
-          // lib.optionalAttrs (q4.dflash2Model != null) {
-            INFERENIX_DFLASH2_MODEL_QWEN4 = q4.dflash2Model;
-          }
-          // lib.optionalAttrs (q4.draftConf != null) {
-            INFERENIX_DRAFT_CONF_QWEN4 = q4.draftConf;
-          }
-          // lib.optionalAttrs (q4.modelName != null) {
-            INFERENIX_MODEL_NAME_QWEN4 = q4.modelName;
-          }
-          // lib.optionalAttrs (q4.allowedHosts != [ ]) {
-            INFERENIX_ALLOWED_HOSTS_QWEN4 = lib.concatStringsSep "," q4.allowedHosts;
-          }
-          // mkImageSettings "QWEN4" q4
-          // q4.extraSettings;
+          configFile = q4.configFile;
+          extraArgs = q4.extraArgs ++ [ "--port" (toString q4.port) ];
+          settings = if q4.configFile != null then { } else {
+            qwen4 = {
+              host = q4.host;
+              model = q4.modelPath;
+              prepared_dir = q4.preparedDir;
+              use_mtp = q4.useMtp;
+            }
+            // lib.optionalAttrs (q4.pleModelPath != null) { ple_model = q4.pleModelPath; }
+            // lib.optionalAttrs (q4.mmprojPath != null) { mmproj = q4.mmprojPath; }
+            // lib.optionalAttrs (q4.visionTokens != null) { vision_tokens = q4.visionTokens; }
+            // lib.optionalAttrs (q4.visionThreads != null) { vision_threads = q4.visionThreads; }
+            // lib.optionalAttrs (q4.ctx != null) { ctx = q4.ctx; }
+            // lib.optionalAttrs (q4.kv != null) { kv = q4.kv; }
+            // lib.optionalAttrs (q4.prefill != null) { prefill = q4.prefill; }
+            // lib.optionalAttrs (q4.ramCapGib != null) { ram_cap_gib = q4.ramCapGib; }
+            // lib.optionalAttrs (q4.vramReserveMib != null) { vram_reserve_mib = q4.vramReserveMib; }
+            // lib.optionalAttrs (q4.pleIo != null) { ple_io = q4.pleIo; }
+            // lib.optionalAttrs (q4.spec != null) { spec = q4.spec; }
+            // lib.optionalAttrs (q4.mtpSource != null) { mtp_source = q4.mtpSource; }
+            // lib.optionalAttrs q4.useDflash2 { use_dflash2 = true; }
+            // lib.optionalAttrs (q4.dflash2Source != null) { dflash2_source = q4.dflash2Source; }
+            // lib.optionalAttrs (q4.dflash2Model != null) { dflash2_model = q4.dflash2Model; }
+            // lib.optionalAttrs (q4.draftConf != null) { draft_conf = builtins.fromJSON q4.draftConf; }
+            // lib.optionalAttrs (q4.modelName != null) { model_name = q4.modelName; }
+            // lib.optionalAttrs (q4.allowedHosts != [ ]) { allowed_hosts = q4.allowedHosts; };
+          } // lib.optionalAttrs q4.enableImages { images = mkImageSettings q4; };
+
         };
 
         services.inferenix.qwenimage21 = lib.mkIf q21.enable {
@@ -983,46 +916,21 @@
             memoryMax
             memorySwapMax
             environment
-            extraArgs
             ;
-          settings = {
-            INFERENIX_HOST_QWENIMAGE21 = q21.host;
-            INFERENIX_PORT_QWENIMAGE21 = q21.port;
-          }
-          // lib.optionalAttrs (q21.imageModelPath != null) {
-            INFERENIX_IMAGE_MODEL_QWENIMAGE21 = q21.imageModelPath;
-          }
-          // lib.optionalAttrs (q21.imageVaePath != null) {
-            INFERENIX_IMAGE_VAE_QWENIMAGE21 = q21.imageVaePath;
-          }
-          // lib.optionalAttrs (q21.imageLlmPath != null) {
-            INFERENIX_IMAGE_LLM_QWENIMAGE21 = q21.imageLlmPath;
-          }
-          // lib.optionalAttrs (q21.imageLlmVisionPath != null) {
-            INFERENIX_IMAGE_LLM_VISION_QWENIMAGE21 = q21.imageLlmVisionPath;
-          }
-          // lib.optionalAttrs (q21.imageModelName != null) {
-            INFERENIX_IMAGE_MODEL_NAME_QWENIMAGE21 = q21.imageModelName;
-          }
-          // lib.optionalAttrs (q21.imageOffload != null) {
-            INFERENIX_IMAGE_OFFLOAD_QWENIMAGE21 = if q21.imageOffload then 1 else 0;
-          }
-          // lib.optionalAttrs (q21.imageMmap != null) {
-            INFERENIX_IMAGE_MMAP_QWENIMAGE21 = if q21.imageMmap then 1 else 0;
-          }
-          // lib.optionalAttrs (q21.imageVaeTiling != null) {
-            INFERENIX_IMAGE_VAE_TILING_QWENIMAGE21 = if q21.imageVaeTiling then 1 else 0;
-          }
-          // lib.optionalAttrs (q21.steps != null) {
-            INFERENIX_IMAGE_STEPS_QWENIMAGE21 = q21.steps;
-          }
-          // lib.optionalAttrs (q21.width != null) {
-            INFERENIX_IMAGE_WIDTH_QWENIMAGE21 = q21.width;
-          }
-          // lib.optionalAttrs (q21.height != null) {
-            INFERENIX_IMAGE_HEIGHT_QWENIMAGE21 = q21.height;
-          }
-          // q21.extraSettings;
+          configFile = q21.configFile;
+          extraArgs = q21.extraArgs ++ [ "--port" (toString q21.port) ];
+          settings = if q21.configFile != null then { } else {
+            qwenimage21 = {
+              host = q21.host;
+            }
+            // lib.optionalAttrs (q21.steps != null) { steps = q21.steps; }
+            // lib.optionalAttrs (q21.width != null) { width = q21.width; }
+            // lib.optionalAttrs (q21.height != null) { height = q21.height; };
+            images = mkImageSettings q21
+              // lib.optionalAttrs (q21.imageLlmVisionPath != null) { llm_vision = q21.imageLlmVisionPath; }
+              // lib.optionalAttrs (q21.imageMmap != null) { mmap = q21.imageMmap; };
+          };
+
         };
 
         # Belt-and-suspenders systemd mutual exclusion so enabled model services
