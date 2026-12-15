@@ -582,6 +582,30 @@
               description = "Optional MTP sidecar GGUF path used by `inference prepare qwen4` (`INFERENIX_MTP_SOURCE_QWEN4`).";
             };
 
+            useDflash2 = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Whether to enable DFlash2 block drafting (`INFERENIX_USE_DFLASH2_QWEN4=1`). Supersedes MTP when active.";
+            };
+
+            dflash2Source = lib.mkOption {
+              type = lib.types.nullOr lib.types.nonEmptyStr;
+              default = null;
+              description = "Optional DFlash2 HuggingFace source directory or pre-packed `.pack` file used by `inference prepare qwen4` (`INFERENIX_DFLASH2_SOURCE_QWEN4`).";
+            };
+
+            dflash2Model = lib.mkOption {
+              type = lib.types.nullOr lib.types.nonEmptyStr;
+              default = null;
+              description = "Optional explicit DFlash2 `.pack` file path (`INFERENIX_DFLASH2_MODEL_QWEN4`). Auto-discovered under `<preparedDir>/dflash2/` when unset.";
+            };
+
+            draftConf = lib.mkOption {
+              type = lib.types.nullOr lib.types.nonEmptyStr;
+              default = null;
+              description = "Optional DFlash2 confidence threshold (`INFERENIX_DRAFT_CONF_QWEN4`, runner default `0.5`).";
+            };
+
             visionTokens = lib.mkOption {
               type = lib.types.nullOr lib.types.ints.positive;
               default = null;
@@ -924,6 +948,18 @@
           }
           // lib.optionalAttrs (q4.mtpSource != null) {
             INFERENIX_MTP_SOURCE_QWEN4 = q4.mtpSource;
+          }
+          // lib.optionalAttrs q4.useDflash2 {
+            INFERENIX_USE_DFLASH2_QWEN4 = 1;
+          }
+          // lib.optionalAttrs (q4.dflash2Source != null) {
+            INFERENIX_DFLASH2_SOURCE_QWEN4 = q4.dflash2Source;
+          }
+          // lib.optionalAttrs (q4.dflash2Model != null) {
+            INFERENIX_DFLASH2_MODEL_QWEN4 = q4.dflash2Model;
+          }
+          // lib.optionalAttrs (q4.draftConf != null) {
+            INFERENIX_DRAFT_CONF_QWEN4 = q4.draftConf;
           }
           // lib.optionalAttrs (q4.modelName != null) {
             INFERENIX_MODEL_NAME_QWEN4 = q4.modelName;

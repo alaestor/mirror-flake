@@ -29,7 +29,7 @@ in
       modelPath = "/home/${username}/Documents/llm/qwen4/unsloth/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf";
       preparedDir = "/home/${username}/.local/share/inferenix/qwen4-ud-iq4xs";
       mmprojPath = "/home/${username}/Documents/llm/qwen4/unsloth/mmproj-BF16.gguf";
-      mtpSource = "/home/${username}/Documents/llm/qwen4/unsloth/mtp-Qwen4-35B-A3B-Q8_0.gguf";
+      dflash2Source = "/home/${username}/Documents/llm/qwen4/RadixArk/Qwen4-35B-A3B-Dflash2";
       modelName = "qwen4-35b-a3b-iq4xs";
       visionThreads = 4;
       ctx = 180224;
@@ -37,11 +37,11 @@ in
       prefill = 4096;
       vramReserveMib = 1024;
       pleIo = "direct";
-      spec = 3;
-      useMtp = true;
+      spec = 4;
+      useMtp = false;
+      useDflash2 = true;
+      draftConf = "0.5";
       extraSettings = {
-        INFERENIX_MTP_EXPERTS_QWEN4 = "iq4_nl";
-        INFERENIX_SPEC_MIN_P_QWEN4 = "0.5";
         INFERENIX_SPEC_COST_QWEN4 = 1;
       };
       memoryMax = "48G";
