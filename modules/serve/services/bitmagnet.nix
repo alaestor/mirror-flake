@@ -7,8 +7,8 @@
 
   This is a private host service, not a public domain composition. Ingress
   policy (which networks may reach the mapped ports) stays with the namespace
-  owner or the host; Bitmagnet only contributes its own egress, port mapping,
-  and DHT ports.
+  owner or the host. Bitmagnet opens the PostgreSQL port on its private
+  host-side bridge for the database connection.
  */
 { inputs, self, ... }:
 {
@@ -20,6 +20,7 @@
       # an existing owner (serve-torrenting) wins; reading its addresses here is
       # safe because Bitmagnet declares the namespace itself when enabled.
       ns = config.vpnNamespaces.${cfg.namespace};
+      postgresPort = config.services.postgresql.settings.port;
     in
     {
       imports = [
@@ -126,15 +127,18 @@
             dht_server.port = cfg.dhtPort;
             postgres = {
               host = toString ns.bridgeAddress;
+              port = postgresPort;
               name = "bitmagnet";
               user = "bitmagnet";
             };
           };
         };
 
-        # Postgres listens on the namespace bridge only and trusts the Bitmagnet
-        # role over the private veth. That link connects only the namespace and
-        # the host, so it is not reachable off-host; no password is needed.
+        # VPN-Confinement names the host-side bridge after the namespace.
+        networking.firewall.interfaces."${cfg.namespace}-br".allowedTCPPorts = [ postgresPort ];
+
+        # Postgres listens on loopback and the namespace bridge. The trust rule
+        # admits only the Bitmagnet database and role from the namespace IP.
         #
         # Upgrade gotcha: postgresql-setup creates the bitmagnet database from
         # template1. After a glibc collation upgrade, PostgreSQL refuses

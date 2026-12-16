@@ -156,8 +156,11 @@ without updating inputs.
 
 A host may import `serve-<name>` directly without a domain. This is appropriate
 for LAN-only applications, VPN-confined workloads, or services exposed by some
-other mechanism. In that case the host owns all ingress policy: interfaces,
-firewall rules, proxying, authentication, and reachability.
+other mechanism. In that case the host owns client ingress policy: interfaces,
+firewall rules, proxying, authentication, and reachability. The service still
+owns private connectivity to dependencies it provisions. For example, a
+VPN-confined service can allow its database port on the namespace bridge
+without opening it on public or LAN interfaces.
 
 The absence of a domain module does not permit a service module to expose itself
 publicly by default.

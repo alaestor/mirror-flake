@@ -64,6 +64,7 @@
       loki = 3101;
       matrix = 6167;
       node-exporter = 19100;
+      postgresql = 5432;
       prometheus = 9090;
       telemetry-ingress-backend = 13100;
 

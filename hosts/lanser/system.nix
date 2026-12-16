@@ -176,14 +176,15 @@ in
       wireguardConfigFile = config.age.secrets.lanser-torrenting-wireguard-config.path;
     };
     # Shares the wgp2p namespace (and its WireGuard config and LAN ingress) with
-    # torrenting; contributes only its web port mapping, DHT ports, and the
-    # host-Postgres egress route.
+    # torrenting; the module also wires its private host-Postgres connection.
     bitmagnet = {
       enable = true;
       webuiPort = ports.bitmagnet-web;
       dhtPort = ports.bitmagnet-dht;
     };
   };
+
+  services.postgresql.settings.port = ports.postgresql;
 
   # Forgejo state is on the NAS. Stop its units before the share is detached.
   systemd.services = (lib.genAttrs [ "forgejo-secrets" "forgejo" ] (_: {
