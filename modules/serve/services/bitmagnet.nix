@@ -125,6 +125,7 @@
             # http_server.local_address; set the key Bitmagnet actually uses.
             http_server.local_address = ":${toString cfg.webuiPort}";
             dht_server.port = cfg.dhtPort;
+            tmdb.enabled = false;
             postgres = {
               host = toString ns.bridgeAddress;
               port = postgresPort;
