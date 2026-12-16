@@ -34,6 +34,7 @@ in
         domain-bokunopi
         domain-remotehost
         serve-torrenting
+        serve-bitmagnet
       ])
       ++ hostFragments.nixos;
   };

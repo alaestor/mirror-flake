@@ -175,6 +175,14 @@ in
       torrentingPort = ports.qbittorrent-peers;
       wireguardConfigFile = config.age.secrets.lanser-torrenting-wireguard-config.path;
     };
+    # Shares the wgp2p namespace (and its WireGuard config and LAN ingress) with
+    # torrenting; contributes only its web port mapping, DHT ports, and the
+    # host-Postgres egress route.
+    bitmagnet = {
+      enable = true;
+      webuiPort = ports.bitmagnet-web;
+      dhtPort = ports.bitmagnet-dht;
+    };
   };
 
   # Forgejo state is on the NAS. Stop its units before the share is detached.

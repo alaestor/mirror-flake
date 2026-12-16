@@ -67,9 +67,12 @@
       prometheus = 9090;
       telemetry-ingress-backend = 13100;
 
-      # VPN namespace; the web port is mapped back to the host.
+      # VPN namespace listeners. The web ports are mapped back to the host; the
+      # peer and DHT ports are inbound on the VPN interface.
       qbittorrent-peers = 16868;
       qbittorrent-web = 58080;
+      bitmagnet-web = 3333;
+      bitmagnet-dht = 3334;
     };
 
     bootstrap.ssh = 22;
