@@ -10,9 +10,13 @@ let
   # These entries own each route's capacity and reservation, which is what the
   # compaction trigger arithmetic reads. Under the dials the vendored lean
   # presets ship (headroom 16384, thresholdRatio 0.7) the trigger is the lesser
-  # of 0.7 x contextWindow and contextWindow - maxTokens - 16384. Both routes
-  # declare maxTokens close to contextWindow, so their pressure budgets are
-  # negative and condensation is effectively disabled under the lean presets.
+  # of 0.7 x contextWindow and contextWindow - reservedCompletion - 16384. No
+  # entry declares maxTokens on purpose: mirroring a local server's advertised
+  # max_tokens (llama.cpp reports n_ctx - 8) reserves the whole window, leaves
+  # no pressure budget, and silently disables condensation for that route under
+  # every preset. With no reservation either route triggers at 0.7 x 180224 =
+  # 126156, and the summary call keeps the preset's 8192-token output cap with
+  # the window remainder far above it.
   strataProviders = {
     local-strata = {
       displayName = "Strata (local)";
@@ -21,10 +25,12 @@ let
       apiKeyEnv = "LOCAL_STRATA_API_KEY";
       models = [
         {
-          id = "swift-qwen3.8-iq3s";
-          name = "APC: Q3.8-FN Swift IQ3S";
-          contextWindow = 163840;
-          maxTokens = 163832;
+          # What APC's inferenix qwen4 unit serves; verified against the
+          # endpoint's `GET /v1/models` (n_ctx 180224, advertised output limit
+          # 180216, which deliberately stays undeclared).
+          id = "ista-qwen4-35b-a3b-gsq-rco-iq3s";
+          name = "APC: Qwen4 ISTA 35B IQ3S";
+          contextWindow = 180224;
           input = [
             "text"
             "image"
@@ -32,7 +38,7 @@ let
           reasoningEfforts = {
             "off" = null;
             low = "low";
-            medium = "medium";
+            high = "high";
             xhigh = "xhigh";
           };
         }
@@ -45,10 +51,11 @@ let
       apiKeyEnv = "STRATA_ARMATUS_API_KEY";
       models = [
         {
-          id = "swift-qwen4-35b-a3b-iq3s";
-          name = "Armatus: Swift Qwen4 35B A3B IQ3S";
+          # model_name and ctx from data/features/inference/inferenix-armatus.toml
+          # (ISTA Qwen4 IQ3 XXS, selected in 3b2fbe0).
+          id = "ista-qwen4-35b-a3b-gsq-rco-iq3xxs";
+          name = "Armatus: Qwen4 ISTA 35B IQ3XXS";
           contextWindow = 180224;
-          maxTokens = 180216;
           input = [
             "text"
             "image"
@@ -105,8 +112,9 @@ in
         id = "agent-default-model";
         name = "@deepseek-ai/dsh-agent-default-model";
         config = {
-          provider = "strata-armatus";
-          model = "swift-qwen4-35b-a3b-iq3s";
+          provider = "local-strata";
+          model = "ista-qwen4-35b-a3b-gsq-rco-iq3s";
+          reasoningEffort = "low";
         };
       }
     ];

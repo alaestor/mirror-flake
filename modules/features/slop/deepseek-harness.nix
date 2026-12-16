@@ -415,7 +415,7 @@
                 };
               });
               default = [ ];
-              example = [ { provider = "strata-armatus"; model = "swift-qwen4-35b-a3b-iq3s"; } ];
+              example = [ { provider = "strata-armatus"; model = "ista-qwen4-35b-a3b-gsq-rco-iq3xxs"; } ];
               description = ''
                 Exact provider/model routes a delegation may select, and the
                 catalog `list_subagent_models` intersects. An enabled selection
