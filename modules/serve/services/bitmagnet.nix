@@ -155,6 +155,14 @@
           '';
         };
 
+        # The namespace oneshot assigns the bridge IP. PostgreSQL binds only
+        # at startup and otherwise silently keeps just its loopback listener.
+        # Do not depend on the tunnel: the database path is local to the host.
+        systemd.services.postgresql = {
+          wants = [ "${cfg.namespace}.service" ];
+          after = [ "${cfg.namespace}.service" ];
+        };
+
         systemd.services.bitmagnet = {
           requires = [ "apparmor.service" ];
           # Order after the tunnel so shutdown stops Bitmagnet before WireGuard
