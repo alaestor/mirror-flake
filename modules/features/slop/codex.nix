@@ -70,6 +70,9 @@
 
       # Case arms handed to `agents.mkSelectorLoop`; `--cx-help`/`--`/catch-all
       # are the loop's own job, not the harness's — see selector-loop.nix.
+      # A selector overrides the model via --model; with no selector the wrapper
+      # passes none and Codex falls back to the default stored in the config file
+      # (data/programs/codex/config.toml, `model = ...`), not set here.
       codexCaseArms = ''
         luna) model="gpt-6-luna" ;;
         terra) model="gpt-6.1-terra" ;;

@@ -1,4 +1,4 @@
-model = "gpt-6-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "low"
 # Native auto-compaction at 176,800 tokens. GPT-6.1 Sol defaults to a
 # 500,000-token window, so this threshold is about 35% of its window.
