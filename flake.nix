@@ -40,9 +40,6 @@
   android-nixpkgs = {
     url = "https://channels.nixos.org/nixos-26.05/nixexprs.tar.zst";
   };
-  codex-nixpkgs = {
-    url = "github:NixOS/nixpkgs/master";
-  };
   cryptid-nixpkgs = {
     url = "nixpkgs/4c1018dae018162ec878d42fec712642d214fdfa";
   };

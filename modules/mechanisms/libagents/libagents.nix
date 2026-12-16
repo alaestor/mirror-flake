@@ -48,7 +48,6 @@
 {
   lib,
   self,
-  inputs,
   config,
   ...
 }:
@@ -122,11 +121,6 @@ let
       }
     '';
 
-  # Leaf artifacts from this author's personal package overlay (`alpkgs`),
-  # kept a separate package boundary from the consumer's `pkgs` — same
-  # pattern as `preferences/alaestor.nix` and `app-config/mpv.nix`.
-  alpkgsFor = pkgs: inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system};
-
   tools =
     pkgs:
     (with pkgs; [
@@ -151,8 +145,6 @@ let
       tokei
       procs
       dust
-    ])
-    ++ (with alpkgsFor pkgs; [
       readability-cli
     ])
     ++ [ (config.flake.lib.agents.memory pkgs) ];

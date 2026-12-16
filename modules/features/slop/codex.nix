@@ -1,11 +1,8 @@
 /**
   Codex CLI with shared agent tools, prompts, and model selectors.
 */
-{ inputs, self, ... }:
+{ self, ... }:
 {
-  # Temporary until Codex 0.177.4 reaches the regular nixpkgs input.
-  nucleus.inputs.codex-nixpkgs.url = "github:NixOS/nixpkgs/master";
-
   flake.modules.homeManager.codex =
     {
       config,
@@ -17,7 +14,6 @@
       agents = self.lib.agents;
       cfg = config.codex;
       codexPackage = config.programs.codex.package;
-      upstreamCodex = inputs.codex-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.codex;
 
       instructionFiles = {
         small = self.data.path "programs/codex/codex-instructions-small.md";
@@ -227,7 +223,7 @@
     in
     {
       imports = [
-        inputs.self.modules.homeManager.agents-prompt-preview
+        self.modules.homeManager.agents-prompt-preview
       ];
 
       # Calling `codex features list` shows current feature flags.
@@ -262,7 +258,7 @@
           enable = lib.mkDefault true;
           package = lib.mkDefault (
             if cfg.patchedStatusLine then
-              upstreamCodex.overrideAttrs (old: {
+              pkgs.codex.overrideAttrs (old: {
                 patches = (old.patches or [ ]) ++ [
                   (pkgs.writeText "codex-context-budget.patch" (
                     self.data.read "programs/codex/patches/context-budget.patch"
@@ -270,7 +266,7 @@
                 ];
               })
             else
-              upstreamCodex
+              pkgs.codex
           );
           context = resolvedPrompts.plain.context;
           skills = agents.skills;

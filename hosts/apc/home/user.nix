@@ -153,10 +153,10 @@ in
         element-desktop
         jellyfin-desktop
         ripgrep
+        readability-cli
       ]
       ++ (with inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}; [
         ffmpeg-hdr
-        readability-cli
       ]);
   };
 

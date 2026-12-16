@@ -30,11 +30,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797191602,
-        "narHash": "sha256-IEoxprUBuHoJo6EVEettyup5JSemk4U8Ks6fZwo7MZ8=",
+        "lastModified": 1797462182,
+        "narHash": "sha256-TlUZ7ZpzKAjcYWW5ZJkI+9uNx9Vh+9vmT9vvxaH9j7c=",
         "ref": "refs/heads/main",
-        "rev": "661fb9fd75bce5442f8ae93b5c57a737fb426629",
-        "revCount": 79,
+        "rev": "ef3ef82e437f5d2de2fd0b7dbcd605f520047106",
+        "revCount": 81,
         "type": "git",
         "url": "https://git.0x04.cc/alaestor/pkgs.git"
       },
@@ -77,22 +77,6 @@
         "url": "https://channels.nixos.org/nixos-26.05/nixexprs.tar.zst"
       }
     },
-    "codex-nixpkgs": {
-      "locked": {
-        "lastModified": 1797369930,
-        "narHash": "sha256-jKCQIX3zXPXNBMHX1brbEpzs6oh9mi+C/0L9nMHvCNY=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "a7c2154d870124554730f7aa94ae4ffe0cd0a0a3",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "master",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
     "cryptid-nixpkgs": {
       "locked": {
         "lastModified": 1775710090,
@@ -119,11 +103,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1797340519,
-        "narHash": "sha256-uZmRcIVuGOBtprsLK7gYtPafLfzJHo4hi45f9lS2OXo=",
+        "lastModified": 1797431940,
+        "narHash": "sha256-Xo2Ry2FPODcGFTXCXt3hP4jnZRzNEcZ9lBRir1V1XOE=",
         "owner": "Moraxyc",
         "repo": "deepseek-harness.nix",
-        "rev": "36bce5bb084dc3eb2ceed79011f0dbcbf0a5a14d",
+        "rev": "22d9c5792f36acbec5f01e22fb74e6f9147bc320",
         "type": "github"
       },
       "original": {
@@ -201,11 +185,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797370778,
-        "narHash": "sha256-/RqnUcC46QZzywjG6/dstcsQnTiZO0uEe0aGa5U0kLQ=",
+        "lastModified": 1797463302,
+        "narHash": "sha256-LF25HKK2acBeLniT19h2fOZFaoz1dwPObvIo6xvnkhA=",
         "ref": "refs/heads/main",
-        "rev": "48bbe36048091a6f3b75bec034ea197c21cb9ac5",
-        "revCount": 84,
+        "rev": "257917ad4e3cfec094765741905261dac139978b",
+        "revCount": 86,
         "type": "git",
         "url": "https://git.0x04.cc/alaestor/inferenix.git"
       },
@@ -334,11 +318,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1797189117,
-        "narHash": "sha256-zsKOzohNknKI3FfrbWAdSFvq2di/VyGUHtca4IMzQO8=",
-        "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+        "lastModified": 1797333387,
+        "narHash": "sha256-Tc0WyYoS6/KxHqm+f/ooxVXN+gkCKskTbI52wMeiFdI=",
+        "rev": "0e38b80e89954d74990f056730ca713b6d95cdd6",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1142255.39b5f66b5e5b/nixexprs.tar.zst"
+        "url": "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143173.0e38b80e8995/nixexprs.tar.zst"
       },
       "original": {
         "type": "tarball",
@@ -444,7 +428,6 @@
         "alpkgs": "alpkgs",
         "android-home-manager": "android-home-manager",
         "android-nixpkgs": "android-nixpkgs",
-        "codex-nixpkgs": "codex-nixpkgs",
         "cryptid-nixpkgs": "cryptid-nixpkgs",
         "deepseek-harness": "deepseek-harness",
         "disko": "disko",
@@ -555,11 +538,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797319809,
-        "narHash": "sha256-T/W6s4fheYYbXMl5tEBDze285vLfC+EenwV7xyW8bRU=",
+        "lastModified": 1797414674,
+        "narHash": "sha256-thQ5ByiHf5zinfMJowaRq2KdJ9BIi/bqYUQ6l2/ZwkY=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "e2161c597c8ffcb518c28dd47bbd16db28a7cc9c",
+        "rev": "e101d9a9c6366e12006d2e540d8491b6396fe568",
         "type": "github"
       },
       "original": {
