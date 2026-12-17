@@ -85,10 +85,10 @@ in
       ];
 
       serve = {
-        matrix.serverName = domain;
-        cinny.homeserver = domain;
-        forgejo.domain = "git.${domain}";
-        llm-gateway.domain = lib.mkDefault "llm.${domain}";
+        matrix.serverName = lib.mkIf matrixEnabled domain;
+        cinny.homeserver = lib.mkIf cinnyEnabled domain;
+        forgejo.domain = lib.mkIf forgejoEnabled "git.${domain}";
+        llm-gateway.domain = lib.mkIf llmGatewayEnabled (lib.mkDefault "llm.${domain}");
       };
 
       networking.firewall.allowedTCPPorts =

@@ -495,7 +495,14 @@ let
 
   serviceAssertions = lib.concatMap harness.serviceCase cases;
 
-  domainDisabled = harness.evaluate [ nixos.domain-0x04 ];
+  domainDisabled = harness.evaluate [
+    nixos.domain-0x04
+    {
+      serve.matrix.serverName = lib.mkDefault "other.test";
+      serve.cinny.homeserver = lib.mkDefault "other.test";
+      serve.forgejo.domain = lib.mkDefault "git.other.test";
+    }
+  ];
   domainStatic = harness.evaluate [
     nixos.domain-0x04
     { serve.static-site-0x04 = { enable = true; root = "/srv/site-fixture"; }; }
@@ -631,26 +638,34 @@ let
       message = "cache without a signing key must stay closed and warn rather than serve unsigned paths";
     }
     {
+      assertion = with domainDisabled.serve;
+        matrix.serverName == "other.test"
+        && cinny.homeserver == "other.test"
+        && forgejo.domain == "git.other.test"
+        && llm-gateway.domain == null;
+      message = "domain-0x04 assigns public names to disabled services";
+    }
+    {
       assertion = domainDisabled.services.caddy.virtualHosts == { };
-      message = "domain-0x04cc creates routes with all members disabled";
+      message = "domain-0x04 creates routes with all members disabled";
     }
     {
       assertion = domainDisabled.networking.firewall.allowedTCPPorts == [ ];
-      message = "domain-0x04cc opens public ingress with all members disabled";
+      message = "domain-0x04 opens public ingress with all members disabled";
     }
     {
       assertion = builtins.attrNames domainStatic.services.caddy.virtualHosts == [ "0x04.cc" ]
         && lib.hasInfix "root * /srv/site-fixture" domainStatic.services.caddy.virtualHosts."0x04.cc".extraConfig
         && domainStatic.networking.firewall.allowedTCPPorts == [ 80 443 ];
-      message = "domain-0x04cc did not expose only the configured static content root";
+      message = "domain-0x04 did not expose only the configured static content root";
     }
     {
       assertion = builtins.attrNames domainHeadscale.services.caddy.virtualHosts == [ "headscale.0x04.cc" ];
-      message = "domain-0x04cc did not create only the Headscale route";
+      message = "domain-0x04 did not create only the Headscale route";
     }
     {
       assertion = domainHeadscale.networking.firewall.allowedTCPPorts == [ 80 443 ];
-      message = "domain-0x04cc Headscale ingress differs from ports 80 and 443";
+      message = "domain-0x04 Headscale ingress differs from ports 80 and 443";
     }
     {
       assertion = domainHeadscale.services.headscale.settings.server_url == "https://headscale.0x04.cc"
@@ -666,11 +681,11 @@ let
     }
     {
       assertion = domainMatrix.services.matrix-tuwunel.enable;
-      message = "domain-0x04cc did not configure Matrix when enabled";
+      message = "domain-0x04 did not configure Matrix when enabled";
     }
     {
       assertion = domainMatrix.networking.firewall.allowedTCPPorts == [ 80 443 8448 ];
-      message = "domain-0x04cc Matrix ingress differs from ports 80, 443, and 8448";
+      message = "domain-0x04 Matrix ingress differs from ports 80, 443, and 8448";
     }
     {
       assertion = builtins.attrNames domainLlmGateway.services.caddy.virtualHosts == [ "llm.0x04.cc" ]
