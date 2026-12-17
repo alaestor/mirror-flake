@@ -51,17 +51,22 @@ pkgs.testers.runNixOSTest {
         projectMounts = [ "/mnt/volume" "/mnt/absent" "/mnt/unmounted" ];
         stateDirs = [ "/home/fixture/shared-state" ];
         localStateDirs = [ { path = "/home/fixture/local-state"; size = 64; } ];
-        authorizedKeys = [ (builtins.readFile "${keys}/id_ed25519.pub") ];
         vcpu = 2;
         mem = 768;
         lifecycle = { lingerSeconds = 4; readyTimeoutSeconds = 180; };
         hostKey.file = null;
         channels.gpgAgent = {
-          certificates = [ (builtins.readFile "${keys}/public.asc") ];
+          certificates = [ { file = "${keys}/public.asc"; } ];
           ultimatelyTrusted = [ ];
         };
       };
       microvm.vms.acceptance.extraModules = [ ({ lib, pkgs, ... }: {
+        # NixOS reads users.*.openssh.authorizedKeys.keyFiles during evaluation.
+        # Keep the directory containing the private half out of the guest closure.
+        environment.etc."ssh/authorized_keys.d/fixture".source = pkgs.runCommand "fixture.pub" { } ''
+          cp ${keys}/id_ed25519.pub "$out"
+        '';
+        environment.etc."ssh/authorized_keys.d/fixture".mode = "0444";
         # The real production machine and CPU settings require nested KVM.
         environment.systemPackages = [ pkgs.util-linux pkgs.curl ];
         systemd.services.sshd.preStart = lib.mkBefore "sleep 7";

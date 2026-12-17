@@ -166,13 +166,14 @@
         '') projectMounts}
         exec ${runner}/bin/virtiofsd-run "$@"
       '';
-      hostPublicKey =
+      hostPublicKeyFile =
         if cfg.hostKey.file != null && committedHostPublicKey != null then
-          lib.removeSuffix "\n" committedHostPublicKey
+          pkgs.writeText "agent-vm-host.pub" committedHostPublicKey
         else
-          (self.lib.agents.mkAgentVmHostKey pkgs cfg.name).publicKey;
-      knownHosts = pkgs.writeText "agent-vm-known-hosts-${cfg.name}" ''
-        [localhost]:${toString cfg.sshHostPort} ${hostPublicKey}
+          (self.lib.agents.mkAgentVmHostKey pkgs cfg.name).publicKeyPath;
+      knownHosts = pkgs.runCommand "agent-vm-known-hosts-${cfg.name}" { } ''
+        printf '[localhost]:${toString cfg.sshHostPort} ' > "$out"
+        cat ${hostPublicKeyFile} >> "$out"
       '';
       lifecycle = self.lib.agents.mkVmLifecycle pkgs {
         inherit (cfg) name hostUser sshHostPort;
@@ -427,12 +428,14 @@
             };
 
             certificates = lib.mkOption {
-              type = lib.types.listOf lib.types.nonEmptyStr;
+              type = lib.types.listOf (lib.types.either lib.types.nonEmptyStr (lib.types.submodule {
+                options.file = lib.mkOption { type = lib.types.path; };
+              }));
               default = [ self.data.vars.identities.administrative.pgp.certificate ];
               defaultText = lib.literalExpression "the administrative OpenPGP certificate";
               description = ''
                 Armored public certificates to build the guest's keyring
-                from. Public material only, and from the repository rather
+                from, as text or { file = path; }. Public material only, and from the repository rather
                 than from anyone's `$HOME`.
               '';
             };

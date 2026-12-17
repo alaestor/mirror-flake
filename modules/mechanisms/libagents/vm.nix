@@ -176,10 +176,14 @@ let
   # being whatever state a developer's keyring had accumulated.
   gpgPublicHome =
     pkgs: certificates: ultimatelyTrusted:
+    let
+      certs = map (
+        cert: if builtins.isString cert then pkgs.writeText "agent-vm-certificate.asc" cert else cert.file
+      ) certificates;
+    in
     pkgs.runCommand "agent-vm-gnupg-public"
       {
         nativeBuildInputs = [ pkgs.gnupg ];
-        certs = pkgs.writeText "agent-vm-certificates.asc" (lib.concatStringsSep "\n" certificates);
         # Trailing newline is load-bearing: gpg reads ownertrust
         # line-wise and reports an unterminated final line as "line too
         # long" rather than as a missing newline.
@@ -189,7 +193,7 @@ let
       }
       ''
         export GNUPGHOME=$(mktemp -d)
-        gpg --batch --quiet --import "$certs"
+        gpg --batch --quiet --import ${lib.escapeShellArgs certs}
         gpg --batch --quiet --import-ownertrust "$ownertrust"
         # gpg only materializes the trustdb lazily; force it so the guest
         # gets a complete keyring rather than one that rebuilds (and warns)
@@ -254,15 +258,8 @@ let
       ];
     };
 
-  # A deterministic, reproducible Ed25519 keypair for one VM's sshd host
-  # identity, generated at build time rather than left to sshd's own
-  # first-boot generation. Pure in `pkgs` and `name`: called identically
-  # from this guest's own config (below) and from `vm-host.nix`'s
-  # `agent-vm-session`, so both sides derive the same key without one
-  # copying it from the other. Not a secret in any meaningful sense — its
-  # only job is a stable identity behind a host-only port forward that is
-  # already inside the trust boundary — so living in the world-readable
-  # Nix store costs nothing real.
+  # Disposable only: both sides reference the same random build output.
+  # The private half is world-readable in the store.
   mkAgentVmHostKey =
     pkgs: name:
     let
@@ -281,11 +278,6 @@ let
       path = "${dir}/ssh_host_ed25519_key";
       privateKeyPath = "${dir}/ssh_host_ed25519_key";
       publicKeyPath = "${dir}/ssh_host_ed25519_key.pub";
-      # Forces the tiny keygen derivation to build at evaluation time
-      # (import-from-derivation) so the literal key text is available to
-      # embed in a known-hosts file; acceptable for something this small
-      # and this rarely rebuilt (only when `name` changes).
-      publicKey = lib.removeSuffix "\n" (builtins.readFile "${dir}/ssh_host_ed25519_key.pub");
     };
 
   mkAgentVm =

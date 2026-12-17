@@ -55,7 +55,7 @@ with subtest("a scope protects slow startup and sessions longer than idle linger
     machine.wait_until_succeeds(user("systemctl --user list-units 'agent-vm-session-*.scope' --state=active --no-legend | grep ."), timeout=15)
     time.sleep(6)
     machine.succeed("systemctl is-active microvm@acceptance.service")
-    machine.wait_for_file("/home/fixture/Projects/started", timeout=200)
+    machine.wait_until_succeeds("test -f /home/fixture/Projects/started || { cat /home/fixture/long.err; exit 1; }", timeout=200)
     machine.succeed("systemctl is-active microvm@acceptance.service")
     first_pid = machine.succeed("systemctl show microvm@acceptance -p MainPID --value").strip()
     assert "second-session" in remote("echo second-session")
