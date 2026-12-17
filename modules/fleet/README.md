@@ -42,6 +42,10 @@ own fragment.
 
 Maximum history shared by local journals and the central log collector.
 
+## nix-cache
+
+Public cache identity shared by the signer and its clients.
+
 ## ports
 
 Fixed port assignments for concrete deployments. Local and remote ports

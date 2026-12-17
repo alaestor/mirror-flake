@@ -15,10 +15,6 @@ Home Manager aspect for a coding environment.
 This composes developer-oriented capabilities without introducing a new
 configuration interface of its own.
 
-## crypto
-
-Composes cryptographic capabilities, currently YubiKey tooling and stubs.
-
 ## tailnet-client
 
 Fleet-aware Tailscale client composition.

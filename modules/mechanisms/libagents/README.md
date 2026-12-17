@@ -32,8 +32,9 @@ in the harness layer is therefore the only place both sides can agree on.
 table argument as `stateDirs`: the wrapper that binds it and the
 firewall rule that scopes it live on opposite sides of the Home
 Manager/NixOS split, and neither can read the other back.
-- `environmentFor` — environment variables that must hold the *same* value
-on the host and inside the guest, for one home directory.
+- `vmContributionsFor` resolves named records through `resolveContributions`.
+Select only the current harness for native settings. The compatibility
+projection `environmentFor` combines every provider.
 - `sandboxWritableRootsFor` — the trees in which harness wrappers may start,
 shared with the host's agent VM declaration so its fixed shares cannot
 drift from the wrappers' admission check.
@@ -163,9 +164,9 @@ module declares `microvm.vms.<name>` exactly once. Harness modules must
 never declare a VM of their own: several harnesses are meant to share one
 guest, so a second declaration is either an outright conflict or an
 accidental merge, and anything that refcounts sessions over the instance
-becomes meaningless. Harnesses contribute the facts that are
-theirs — `projectRoots` and `stateDirs` — and may raise `enable` as an
-`mkDefault`. `hostUser`, `uid`, `vcpu`, `mem` and the vsock
+becomes meaningless. The host opts into isolation, chooses the writable
+work trees and supplies the selected harnesses' state contributions.
+`hostUser`, `uid`, `vcpu`, `mem` and the vsock
 CID are platform policy: this module's defaults, the host's to override, and
 never a harness's business.
 
@@ -278,7 +279,7 @@ QEMU in the foreground and tears the daemons down on exit.
 
 ```
 nix run .#agent-vm-run -- agent-vm-smoke-test
-ssh -p 2222 user@localhost
+ssh -p 2223 user@localhost
 ```
 
 **Privileged by default, and that matters.** The runner's
@@ -309,13 +310,13 @@ unevaluable).
 
 # `nixosConfigurations.agent-vm-smoke-test`
 
-An acceptance test target for a VM with correct path identity. It is not
+A manual path-identity and channel probe with writable personal shares. It is not
 part of the host registry
 (`modules/host-plumbing/registry.nix`): it isn't a real fleet host, has no
 `hostIdentity`, and is meant to be built and thrown away, not deployed.
 
 **Running it:** `nix run .#agent-vm-run -- agent-vm-smoke-test`, then
-`ssh -p 2222 user@localhost`. Plain
+`ssh -p 2223 user@localhost`. Plain
 `nix run .#...config.microvm.declaredRunner` is *not* enough — it starts
 QEMU without the `virtiofsd` daemons every `proto = "virtiofs"` share
 needs, and dies with `Failed to connect to
@@ -334,8 +335,7 @@ it on a machine that lacks them is fine but *running* it there is not:
 virtiofsd refuses a source directory that does not exist. On a host with
 `agent-vm.enable`, systemd-tmpfiles has already made them.
 
-The in-guest acceptance checks themselves live in untracked working notes
-(not part of this repository).
+Use the disposable agent-vm check for automated isolation tests.
 
 ## vm
 
@@ -348,7 +348,7 @@ configuration; it must never be handed a harness's prompt text or tool
 list.
 
 `mkAgentVm { name, hostUser, projectRoots, hostKey, uid ? null,
-authorizedKeys ? [], vcpu ? 2, mem ? 4096, stateDirs ? [],
+authorizedKeys ? [], vcpu ? 2, mem ? 4096, projectMounts ? [], stateDirs ? [],
 localStateDirs ? [], guestEnvironment ? {}, guestEtc ? {}, channels ? {} }`
 returns a NixOS module (a plain guest config, not a `nixosConfigurations.*`
 entry — the caller decides how to instantiate it, matching how every other
@@ -413,14 +413,13 @@ for state, such as SQLite WAL databases, that cannot safely use virtiofs.
 
 This function must never *name* one of those directories: which state a
 harness keeps, and where, is the harness layer's fact
-(`flake.lib.agents.stateDirs`). Same for `guestEnvironment`, an opaque
+(`flake.lib.agents.vmContributionsFor`). Same for `guestEnvironment`, an opaque
 attrset of `name = value` pairs written into the guest's
-`environment.variables`; the host passes `CLAUDE_CONFIG_DIR` through it
-without this layer learning what claude is.
+`environment.variables`.
 
 The guest runs **no Home Manager**, and that is load-bearing rather than
 incidental: Home Manager symlinks at file granularity, so a guest
-generation over the same shared `~/.claude` would rename the host
+generation over the same shared `~/.tool` would rename the host
 generation's `settings.json` out of the way on every boot. The host's
 generation is the sole manager; the guest gets packages and wrappers only.
 

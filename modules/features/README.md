@@ -54,7 +54,7 @@ Use `networking.wireless.enable = lib.mkForce true;` if you want to re-enable `w
 # local-cache
 
 Exports enabled-on-import NixOS and Nix-on-Droid modules for a trusted HTTP
-binary cache. Defaults target APC's tailnet cache and first signing-key
+binary cache. Defaults follow the fleet cache endpoint and signing-key
 rotation. If the public key has not been committed yet, the module warns and
 leaves Nix's substituters unchanged.
 
@@ -140,15 +140,10 @@ Repository-managed common, tailnet, and fleet-wide host keys are enabled
 independently through `knowCommonHosts`, `knowTailnetHosts`, and
 `knowFleetHosts`.
 
-Design tradeoff: `~/.ssh/known_hosts` is rendered as a read-only Nix
-store symlink from `ssh-client.knownHosts`, so `ssh` cannot append a TOFU
-entry for any host not declared in the repository — connecting to an
-undeclared host is a hard failure until the flake is edited (or you use
-`sshu`, a shell app from `standard-terminal`'s script catalog, which
-disables host-key checking entirely rather than recording a key). This is
-deliberate: it keeps known-hosts state reproducible and
-auditable instead of accreting client-local TOFU state. See
-`docs/secrets.md` for the escape hatches.
+Home Manager links `~/.ssh/known_hosts` to the read-only Nix store.
+SSH cannot persist new keys there, but this does not set
+`StrictHostKeyChecking`. See “Verifying SSH host keys” in
+`docs/secrets.md` for verification, recovery and the `sshu` exception.
 
 ## ssh-host
 
@@ -275,6 +270,8 @@ project symlinks and manual roots alone. Store GC itself is not age-limited.
 `ts-sock` toggles durable OpenSSH ControlMaster sockets at
 `~/.ssh/<hostname>_<username>.sock` for tailnet hosts, lists active sockets
 with `--list`, and durably closes or cleans all managed sockets with `--exit`.
+Prefix any operation with `--vm` to run it in the shared agent guest instead.
+Guest connections are independent and last at most until guest shutdown.
 
 ## steam-gaming
 
