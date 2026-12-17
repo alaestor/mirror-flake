@@ -303,8 +303,23 @@ of these identities. Its physical-media and lifecycle model is documented in
 
 ## Stable host keys during `nixos-anywhere` deployment
 
-Run `deploy-<host>` from inside the writable flake checkout. Before connecting
-to the installer or partitioning, it stages the stable system identity at
+Run `deploy-<host>` from inside the writable flake checkout. Supply a dedicated
+OpenSSH known-hosts file for the **live installer**, not the installed system
+or initrd. Verify the key independently at the installer console before use;
+see [Verifying SSH host keys](#verifying-ssh-host-keys). For example, after
+checking the target disk and backups for a host named `example`:
+
+```sh
+nix run .#deploy-example -- root@192.0.2.10 /path/to/installer_known_hosts
+```
+
+The pin applies from initial authorization through installation. Prefer
+booting directly into trusted installer media. A kexec environment must
+preserve the verified identity; never bypass a mismatch. On ephemeral
+systems, the installer checks the mapped device and persist subvolume
+before extracting the staged keys.
+
+Before connecting or partitioning, the deployer stages the system identity at
 `ssh-host.hostKeyPath` and, when enabled, the separate initrd identity at
 `ssh-host.initrd.hostKeyPath`.
 
@@ -344,5 +359,7 @@ have mode `0600`. Cleanup runs on success, failure, and handled termination
 signals. Only persistent host keys enter `--extra-files`; the ephemeral SSH
 identity and temporary LUKS passphrase stay in a separate directory. Disko
 receives the passphrase through `--disk-encryption-keys`, not the installed
-root. The initrd host key still enters unencrypted boot-accessible material
-as described above.
+root. The default installer path is `/run/standard-disk/luks-password`.
+The prompt preserves spaces and rejects empty input and option-like values
+that Disko's password reader would turn into an empty key. The initrd host
+key still enters unencrypted boot-accessible material as described above.

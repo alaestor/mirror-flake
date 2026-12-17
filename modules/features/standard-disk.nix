@@ -77,10 +77,11 @@ in with lib;
 
       luks-setup-password-file = mkOption {
         type = types.path;
-        default = "/tmp/secret.key";
+        default = "/run/standard-disk/luks-password";
         description = ''
           The path to a file containing the passphrase to encrypt the LUKS partition with.
-          Ensure there's no trailing newline. For example, use `echo -n "password" > /tmp/secret.key`
+          Use a root-only file without a trailing newline. The deployer creates
+          it on the live installer, not the installed filesystem.
         '';
       };
 

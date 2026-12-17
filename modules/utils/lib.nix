@@ -262,16 +262,44 @@ in
       name,
       pkgs,
       system-config,
-    }: pkgs.writeShellApplication {
+    }: let
+      disk = system-config.standard-disk;
+      ssh = system-config.ssh-host;
+      # Check the exact mount, not the containing filesystem: /mnt is on
+      # the same Btrfs device but its /root subvolume won't survive boot.
+      verifyPersist = lib.optionalString disk.impermanence.enable (
+        "runSshNoTty " + lib.escapeShellArg ''
+          test "$(findmnt -rn -t btrfs -o FSROOT \
+            -S ${lib.escapeShellArg "/dev/mapper/${disk.luks-name}"} \
+            -M ${lib.escapeShellArg "/mnt${disk.impermanence.persist-mountpoint}"})" = /persist || {
+            echo "Refusing to install host keys without the persist subvolume" >&2
+            exit 1
+          }
+        ''
+      );
+      # OpenSSH takes the FIRST value. Remove the upstream bypass before
+      # adding our options, including for ssh-copy-id and NIX_SSHOPTS.
+      anywhere = pkgs.nixos-anywhere.overrideAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace src/nixos-anywhere.sh \
+            --replace-fail '"-o" "UserKnownHostsFile=/dev/null" "-o" "StrictHostKeyChecking=no"' "" \
+            --replace-fail 'step Copying extra files' ${lib.escapeShellArg ''
+              step Copying extra files
+              ${verifyPersist}
+            ''}
+        '';
+      });
+    in pkgs.writeShellApplication {
       name = "deploy-${name}";
-      runtimeInputs = with pkgs; [ age age-plugin-yubikey coreutils nixos-anywhere openssh ];
+      runtimeInputs = with pkgs; [ age age-plugin-yubikey coreutils anywhere openssh ];
       text = ''
-        if [ -z "''${1:-}" ]; then
-          printf "Requires one positional argument: <user>@<ip>\n\nUsage: nix run .#deploy-${name} -- root@192.168.0.5\n"
+        if [[ -z ''${1:-} || ! -s ''${2:-} ]]; then
+          echo "Usage: nix run .#deploy-${name} -- root@192.168.0.5 <verified-installer-known-hosts> [options]" >&2
           exit 1
         fi
         TARGET=$1
-        shift
+        INSTALLER_PINS=$2
+        shift 2
 
         echo "[$(date +%Y%m%dT%H%M%S)] Starting deploying '${name}' to '$TARGET'"
 
@@ -295,6 +323,19 @@ in
         STAGING_DIR=$(mktemp -d)
         DEPLOY_KEY_DIR=$(mktemp -d)
         DEPLOY_KEY="$DEPLOY_KEY_DIR/nixos-anywhere"
+        KNOWN_HOSTS="$DEPLOY_KEY_DIR/known_hosts"
+        cp -- "$INSTALLER_PINS" "$KNOWN_HOSTS"
+        pin_options=(
+          "UserKnownHostsFile=$KNOWN_HOSTS" GlobalKnownHostsFile=/dev/null
+          StrictHostKeyChecking=yes UpdateHostKeys=no VerifyHostKeyDNS=no
+          KnownHostsCommand=none ControlPath=none
+        )
+        ssh_options=()
+        anywhere_options=()
+        for option in "''${pin_options[@]}"; do
+          ssh_options+=(-o "$option")
+          anywhere_options+=(--ssh-option "$option")
+        done
 
         FLAKE_ROOT="$PWD"
         while [ "$FLAKE_ROOT" != / ] && [ ! -f "$FLAKE_ROOT/flake.nix" ]; do
@@ -312,9 +353,10 @@ in
 
         ${self.data.read "utils/deploy/stage-host-key.sh"}
 
-        stage_host_key "ssh_host_ed25519_key_$HOST" ${lib.escapeShellArg (toString system-config.ssh-host.hostKeyPath)} "$HOST"
+        SYSTEM_KEY=${lib.escapeShellArg (toString ssh.hostKeyPath)}
+        stage_host_key "ssh_host_ed25519_key_$HOST" "$SYSTEM_KEY" "$HOST"
 
-        ${lib.optionalString system-config.ssh-host.initrd.enable ''
+        ${lib.optionalString ssh.initrd.enable ''
           LEGACY_AGE_FILE="$FLAKE_ROOT/secrets/hosts/$HOST/initrd-hostkey.age"
           LEGACY_PUBLIC_KEY_FILE="$FLAKE_ROOT/secrets/hosts/$HOST/initrd-hostkey.pub"
           if [ -e "$LEGACY_AGE_FILE" ] || [ -e "$LEGACY_PUBLIC_KEY_FILE" ]; then
@@ -322,7 +364,12 @@ in
             echo "Migrate them to secrets/ssh-host and data/identities/ssh-host before deploying." >&2
             exit 1
           fi
-          stage_host_key "ssh_host_ed25519_key_''${HOST}_initrd" ${lib.escapeShellArg (toString system-config.ssh-host.initrd.hostKeyPath)} "''${HOST}_initrd"
+          INITRD_KEY=${lib.escapeShellArg (toString ssh.initrd.hostKeyPath)}
+          stage_host_key "ssh_host_ed25519_key_''${HOST}_initrd" "$INITRD_KEY" "''${HOST}_initrd"
+          if [[ $(< "$STAGING_DIR$SYSTEM_KEY.pub") == "$(< "$STAGING_DIR$INITRD_KEY.pub")" ]]; then
+            echo "ERROR: system and initrd host identities must differ." >&2
+            exit 1
+          fi
         ''}
 
         # Generate an ephemeral deployment identity.
@@ -335,10 +382,8 @@ in
 
         echo "Authorizing ephemeral deployment key on $TARGET..."
 
-        KNOWN_HOSTS="$DEPLOY_KEY_DIR/known_hosts"
-
         # This is the only connection that should require the YubiKey.
-        ssh -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=accept-new "$TARGET" '
+        ssh "''${ssh_options[@]}" "$TARGET" '
           umask 077
           mkdir -p ~/.ssh
           touch ~/.ssh/authorized_keys
@@ -346,21 +391,27 @@ in
         ' < "$DEPLOY_KEY.pub"
 
         # Confirm that SSH can authenticate exclusively with the ephemeral key.
-        ssh \
+        ssh -n \
           -i "$DEPLOY_KEY" \
           -o IdentitiesOnly=yes \
           -o IdentityAgent=none \
-          -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=accept-new \
+          "''${ssh_options[@]}" \
           -o BatchMode=yes \
           "$TARGET" true
 
         # create the password file for luks setup
         while true; do
-          echo -n "Enter LUKS passphrase for partitioning: "
-          read -r -s PASSPHRASE
+          printf 'Enter LUKS passphrase for partitioning: '
+          IFS= read -r -s PASSPHRASE
           echo
-          echo -n "Confirm LUKS passphrase: "
-          read -r -s PASSPHRASE_CONFIRM
+          # Disko's passwordFile reader still uses Bash echo -n. A value
+          # consisting solely of echo flags would become an empty key.
+          if [[ -z $PASSPHRASE || $PASSPHRASE =~ ^-[neE]+$ ]]; then
+            echo "Empty or unsupported Disko passphrase. Please try again." >&2
+            continue
+          fi
+          printf 'Confirm LUKS passphrase: '
+          IFS= read -r -s PASSPHRASE_CONFIRM
           echo
           if [ "''${PASSPHRASE}" = "''${PASSPHRASE_CONFIRM}" ]; then
             break
@@ -371,7 +422,8 @@ in
         # --extra-files is copied only to the installed system, after disko has
         # run. Disko needs this file in the live installer instead.
         LUKS_KEY_FILE="$DEPLOY_KEY_DIR/luks-setup-password"
-        echo -n "''${PASSPHRASE}" > "$LUKS_KEY_FILE"
+        printf '%s' "$PASSPHRASE" > "$LUKS_KEY_FILE"
+        unset PASSPHRASE PASSPHRASE_CONFIRM
         chmod 600 "$LUKS_KEY_FILE"
 
         # run nixos-anywhere
@@ -380,8 +432,7 @@ in
           --ssh-option IdentitiesOnly=yes \
           --ssh-option IdentityAgent=none \
           --ssh-option BatchMode=yes \
-          --ssh-option "UserKnownHostsFile=$KNOWN_HOSTS" \
-          --ssh-option StrictHostKeyChecking=accept-new \
+          "''${anywhere_options[@]}" \
           --disk-encryption-keys \
             "${system-config.standard-disk.luks-setup-password-file}" \
             "$LUKS_KEY_FILE" \
