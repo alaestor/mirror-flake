@@ -14,7 +14,7 @@
         imports = [ inputs.self.modules.nixos.agenix ];
 
         age.identityPaths = lib.mkDefault [
-          "/etc/ssh/ssh_host_ed25519_key_${lib.toLower config.hostIdentity.name}"
+          (config.ssh-host.hostKeyPath or "/etc/ssh/ssh_host_ed25519_key_${lib.toLower config.hostIdentity.name}")
         ];
       };
     homeManager.agenix.imports = [ inputs.agenix.homeManagerModules.default ];

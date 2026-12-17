@@ -89,9 +89,18 @@ in
     > The initrd copy of this SSH host key is stored unencrypted in bootloader-accessible material. If an attacker gains physical access to it, they could impersonate the server and intercept your LUKS passphrase.
   */
 
-  flake.modules.nixos."${module-name}" = {config, lib, ...}: let cfg = config."${module-name}"; in with lib;
+  flake.modules.nixos."${module-name}" = {config, lib, ...}:
+  let
+    cfg = config."${module-name}";
+    ephemeral = config.standard-disk.impermanence.enable or false;
+    persist = config.standard-disk.impermanence.persist-mountpoint;
+    keyDir = "${persist}/keys";
+  in with lib;
   {
-    options."${module-name}" = commonOptions { inherit config lib; } // {
+    options."${module-name}" = commonOptions {
+      inherit config lib;
+      hostKeyDirectory = if ephemeral then keyDir else "/etc/ssh";
+    } // {
       initrd = {
 
         enable = mkOption {
@@ -108,10 +117,10 @@ in
 
         hostKeyPath = mkOption {
           type = types.path;
-          default = "/etc/secrets/initrd/ssh_host_ed25519_key_${toLower config.hostIdentity.name}_initrd";
+          default = "${if ephemeral then keyDir else "/etc/secrets/initrd"}/ssh_host_ed25519_key_${toLower config.hostIdentity.name}_initrd";
           description = ''
-            The absolute filepath of the automatically generated ed25519 initrd host key.
-            It is staged by the deployer on the encrypted root filesystem, then
+            The absolute path of the Ed25519 initrd host key.
+            It is staged by the deployer on encrypted persistent storage, then
             copied into bootloader-accessible initrd secret material.
           '';
         };
@@ -120,8 +129,9 @@ in
           type = types.bool;
           default = true;
           description = ''
-            Force the SSH session to only allow LUKS passphrase entry via
-            `systemd-tty-ask-password-agent`. Alternatively, you can do this from the
+            Disable forwarding and wait for system password requests, including
+            LUKS, via `systemd-tty-ask-password-agent --watch`. Connect with
+            `ssh -tt` to allocate a terminal. Alternatively, you can do this from the
             client-side: `ssh -tt <user>@<ip> <command>` or by configuring an
             initrd-specific sshconfig `Host` with a `RemoteCommand` field.
 
@@ -148,6 +158,7 @@ in
         fail2ban.enable = mkDefault true;
         openssh = {
           enable               = true;
+          generateHostKeys     = mkIf ephemeral false;
           openFirewall         = true;
           ports                = [ cfg.port ];
           hostKeys             = [ {comment = cfg.comment; type = "ed25519"; path = cfg.hostKeyPath; } ];
@@ -176,15 +187,21 @@ in
 
       # Initrd host keys may be provisioned during installation, so do not
       # require the target path to exist on the machine evaluating this config.
-      assertions = map (a: mkIf cfg.initrd.enable a) [
+      assertions = [
         {
+          assertion = !ephemeral || all (path: hasPrefix "${persist}/" path) (
+            [ cfg.hostKeyPath ] ++ optional cfg.initrd.enable cfg.initrd.hostKeyPath
+          );
+          message = "With standard-disk impermanence, provision SSH host keys directly on the persist mount.";
+        }
+        (mkIf cfg.initrd.enable {
           assertion = cfg.hostKeyPath != cfg.initrd.hostKeyPath;
           message = ''
             ${module-name}.initrd.hostKeyPath and ${module-name}.hostKeyPath must be different.
             The `initrd.hostKeyPath` is stored unencrypted in the initrd image.
             Don't use your system main key for this!
           '';
-        }
+        })
       ];
 
       boot.initrd = mkIf cfg.initrd.enable {
@@ -199,7 +216,8 @@ in
             ++ cfg.authorizedKeys
           );
           extraConfig = mkIf cfg.initrd.forceLuksPrompt ''
-            ForceCommand systemd-tty-ask-password-agent
+            DisableForwarding yes
+            ForceCommand systemd-tty-ask-password-agent --watch
           '';
         };
       };

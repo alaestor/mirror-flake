@@ -134,8 +134,10 @@ in with lib;
           };
           files = mkOption {
             type = types.listOf types.str;
-            default = [ "/etc/machine-id" ] ++ map (k: k.path) (config.services.openssh.hostKeys or []);
-            defaultText = literalExpression "[ \"/etc/machine-id\" ] ++ map (k: k.path) (config.services.openssh.hostKeys or []);";
+            default = [ "/etc/machine-id" ] ++ filter
+              (path: !hasPrefix "${imp.persist-mountpoint}/" path)
+              (map (k: k.path) config.services.openssh.hostKeys);
+            defaultText = "Machine ID and SSH host keys not already on the persist mount.";
             description = "System files to persist.";
           };
           users = mkOption {

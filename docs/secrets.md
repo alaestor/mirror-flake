@@ -308,6 +308,20 @@ to the installer or partitioning, it stages the stable system identity at
 `ssh-host.hostKeyPath` and, when enabled, the separate initrd identity at
 `ssh-host.initrd.hostKeyPath`.
 
+With `standard-disk.impermanence.enable`, both paths default to the early
+persist mount under `keys/`. Agenix reads the system private key directly
+there, before Impermanence binds individual files. OpenSSH generation is
+disabled: a missing identity must be restored, not replaced. Before enabling
+this on an existing install, provision the persist subvolume and copy both
+identities and their public files to their new paths as root. Verify their
+fingerprints and rebuild the initrd before rebooting. Changing the persist
+mount or disabling impermanence also requires migrating these keys.
+
+For remote unlock, pin the distinct initrd identity and connect with
+`ssh -tt -o StrictHostKeyChecking=yes -p <initrd-port> root@<host>`. The
+restricted session waits for system password requests even if cryptsetup
+has not started yet. Expect disconnection when boot leaves the initrd.
+
 Backups live at `secrets/ssh-host/ssh_host_ed25519_key_<host>.age`; public
 identities live at `data/identities/ssh-host/ssh_host_ed25519_key_<host>.pub`.
 Initrd filenames add `_initrd`. Existing backups require the administrative

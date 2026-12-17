@@ -29,6 +29,7 @@ let
     ];
   }).config;
   reset = fixture.boot.initrd.systemd.services.reset-root;
+  ssh = fixture.ssh-host;
   roots = pkgs.writeShellApplication {
     name = "roots";
     runtimeInputs = with pkgs; [ btrfs-progs util-linux coreutils ];
@@ -39,6 +40,12 @@ in
 assert builtins.isString fixture.system.build.toplevel.drvPath;
 assert builtins.elem "sysroot.mount" reset.requiredBy && builtins.elem "sysroot.mount" reset.before;
 assert fixture.fileSystems."/state".neededForBoot;
+assert ssh.hostKeyPath == "/state/keys/ssh_host_ed25519_key_fixture";
+assert fixture.age.identityPaths == [ ssh.hostKeyPath ];
+assert !fixture.services.openssh.generateHostKeys;
+assert fixture.standard-disk.impermanence.persist.files == [ "/etc/machine-id" ];
+assert ssh.initrd.hostKeyPath == "/state/keys/ssh_host_ed25519_key_fixture_initrd";
+assert fixture.boot.initrd.secrets.${ssh.initrd.hostKeyPath} == ssh.initrd.hostKeyPath;
 pkgs.testers.runNixOSTest {
   name = "standard-disk";
   nodes.machine = {
