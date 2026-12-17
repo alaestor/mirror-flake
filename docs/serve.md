@@ -158,9 +158,9 @@ A host may import `serve-<name>` directly without a domain. This is appropriate
 for LAN-only applications, VPN-confined workloads, or services exposed by some
 other mechanism. In that case the host owns client ingress policy: interfaces,
 firewall rules, proxying, authentication, and reachability. The service still
-owns private connectivity to dependencies it provisions. For example, a
-VPN-confined service can allow its database port on the namespace bridge
-without opening it on public or LAN interfaces.
+owns private connectivity to dependencies it provisions. Prefer a filesystem
+socket for a local dependency when possible: it can cross network namespaces
+without opening a port or adding a VPN egress exception.
 
 The absence of a domain module does not permit a service module to expose itself
 publicly by default.
@@ -184,6 +184,16 @@ the consumers of that namespace: the pinned VPN-Confinement module creates
 units for every declared namespace, even with `enable = false`. An enabled
 service rejects an explicitly disabled namespace. To use separate tunnels,
 set each service's `namespace` and supply the corresponding host policy.
+
+Bitmagnet connects to local PostgreSQL through `/run/postgresql` using peer
+authentication. Keep its Unix account and database role aligned. The configured
+PostgreSQL port selects the socket filename, even when TCP is disabled. The
+host retains control of PostgreSQL's listeners.
+
+If initial database creation fails after a glibc upgrade, check
+`postgresql-setup.service` for a collation version mismatch in `template1`.
+Resolve the affected databases' collation mismatch before retrying setup;
+changing VPN or socket permissions cannot fix a failed database creation.
 
 ## Data and secrets
 

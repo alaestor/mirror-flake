@@ -277,6 +277,20 @@ production SSH port forwarding. After an approved rollout, repeat the workflows
 against a new private repository on the live NAS-backed service and inspect its
 audit log before relying on SSH for normal pushes.
 
+### Bitmagnet
+
+Bitmagnet uses the host PostgreSQL socket from inside its VPN namespace.
+AppArmor sees the server's socket as a disconnected path across the service
+mount namespaces. The profile uses `attach_disconnected` and permits reads
+and writes to the exact `/run/postgresql/.s.PGSQL.<port>` path, not the
+whole directory. Peer authentication checks the Unix account; no namespace
+address receives database trust.
+
+Run `nix build .#checks.x86_64-linux.bitmagnet --no-link` to exercise the
+daemon with AppArmor enforcing, PostgreSQL TCP disabled and a nondefault
+socket port. The VM checks service health, the live database connection and
+rejection of another Unix account. It has no external WireGuard peer.
+
 ### Media services
 
 Media services treat their libraries as read-only input. Filebrowser writes its

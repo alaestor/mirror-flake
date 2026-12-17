@@ -2,13 +2,12 @@
   Bitmagnet DHT indexer and torrent search engine confined to a WireGuard VPN
   namespace, sharing the namespace with qBittorrent when present. Bitmagnet
   crawls the DHT (it does not scrape tracker websites) and serves a web UI and
-  GraphQL API. Its Postgres index runs on the host and is reached over the
-  namespace's private veth, exempt from the tunnel kill switch.
+  GraphQL API. Its Postgres index runs on the host and is reached through a
+  Unix socket using peer authentication.
 
   This is a private host service, not a public domain composition. Ingress
   policy (which networks may reach the mapped ports) stays with the namespace
-  owner or the host. Bitmagnet opens the PostgreSQL port on its private
-  host-side bridge for the database connection.
+  owner or the host.
  */
 { inputs, self, ... }:
 {
@@ -53,7 +52,8 @@
         security.apparmor = {
           enable = true;
           policies.serve-bitmagnet.profile = ''
-            profile serve-bitmagnet {
+            # The server socket belongs to PostgreSQL's mount namespace.
+            profile serve-bitmagnet flags=(attach_disconnected) {
               ${lib.getExe config.services.bitmagnet.package} rix,
               ${builtins.storeDir}/** r,
               # Qt-free Go binary, but shared libraries must still map executable.
@@ -61,6 +61,8 @@
               ${builtins.storeDir}/**/lib64/** mr,
               # nixpkgs writes the resolved config here, owned by the service user.
               /etc/xdg/bitmagnet/** r,
+              /etc/passwd r,
+              /run/postgresql/.s.PGSQL.${toString postgresPort} rw,
               owner /var/lib/bitmagnet/** rwk,
               owner /var/lib/bitmagnet/ rw,
               owner /tmp/** rwk,
@@ -93,8 +95,6 @@
 
         vpnNamespaces.${cfg.namespace} = {
           enable = lib.mkDefault true;
-          # Postgres on the host, reached over the veth instead of the tunnel.
-          allowedEgress = [ ns.bridgeAddress ];
           portMappings = [
             {
               from = cfg.webuiPort;
@@ -117,40 +117,12 @@
             dht_server.port = cfg.dhtPort;
             tmdb.enabled = false;
             postgres = {
-              host = toString ns.bridgeAddress;
+              host = "/run/postgresql";
               port = postgresPort;
               name = "bitmagnet";
-              user = "bitmagnet";
+              user = config.services.bitmagnet.user;
             };
           };
-        };
-
-        # VPN-Confinement names the host-side bridge after the namespace.
-        networking.firewall.interfaces."${cfg.namespace}-br".allowedTCPPorts = [ postgresPort ];
-
-        # Postgres listens on loopback and the namespace bridge. The trust rule
-        # admits only the Bitmagnet database and role from the namespace IP.
-        #
-        # Upgrade gotcha: postgresql-setup creates the bitmagnet database from
-        # template1. After a glibc collation upgrade, PostgreSQL refuses
-        # CREATE DATABASE while template1's recorded collation version lags the
-        # OS (and warns on postgres), so this service fails on its postgres
-        # dependency. Remedy once as superuser: run
-        # ALTER DATABASE <db> REFRESH COLLATION VERSION for the affected
-        # databases (template1, postgres, and bitmagnet once it exists).
-        services.postgresql = {
-          settings.listen_addresses = lib.mkForce "localhost,${toString ns.bridgeAddress}";
-          authentication = lib.mkAfter ''
-            host bitmagnet bitmagnet ${toString ns.namespaceAddress}/32 trust
-          '';
-        };
-
-        # The namespace oneshot assigns the bridge IP. PostgreSQL binds only
-        # at startup and otherwise silently keeps just its loopback listener.
-        # Do not depend on the tunnel: the database path is local to the host.
-        systemd.services.postgresql = {
-          wants = [ "${cfg.namespace}.service" ];
-          after = [ "${cfg.namespace}.service" ];
         };
 
         systemd.services.bitmagnet = {

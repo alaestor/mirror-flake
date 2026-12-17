@@ -24,7 +24,6 @@ in
       activationPaths,
       hardenedUnits,
       enabledConfig ? { },
-      enabledInterfaces ? { },
       enabledAssertions ? [ ],
     }:
     let
@@ -52,7 +51,7 @@ in
         message = "serve-${name} does not enroll its expected units";
       }
       {
-        assertion = ingress enabled == (baseline // { interfaces = baseline.interfaces // enabledInterfaces; });
+        assertion = ingress enabled == baseline;
         message = "serve-${name} has unexpected firewall openings";
       }
     ]

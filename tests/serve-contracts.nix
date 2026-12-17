@@ -238,7 +238,6 @@ let
       module = {
         imports = [ nixos.serve-bitmagnet ];
         vpnNamespaces.fixture = vpnPolicy;
-        services.postgresql.settings.port = 15432;
       };
       hardenedUnits = [ "bitmagnet" ];
       activationPaths = [
@@ -247,17 +246,13 @@ let
         [ "security" "apparmor" "enable" ]
       ];
       enabledConfig.namespace = "fixture";
-      enabledInterfaces.fixture-br = {
-        allowedTCPPorts = [ 15432 ];
-        allowedUDPPorts = [ ];
-        allowedTCPPortRanges = [ ];
-        allowedUDPPortRanges = [ ];
-      };
       enabledAssertions = [
         (checkVpn "fixture" [ "bitmagnet" ] [ 3333 ] [ 3334 ])
         (config: {
-          assertion = config.services.bitmagnet.settings.postgres.port == 15432;
-          message = "Bitmagnet must connect to the configured PostgreSQL port";
+          assertion = config.vpnNamespaces.fixture.allowedEgress == [ ]
+            && config.services.postgresql.settings.listen_addresses == "localhost"
+            && !(lib.elem "fixture.service" config.systemd.services.postgresql.after);
+          message = "Bitmagnet must not require VPN egress, a database listener or bridge ordering";
         })
       ];
     }
