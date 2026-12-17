@@ -35,8 +35,8 @@ in
     };
   };
 
-  # Public-facing host: passwordless autologin into LXQt is intentional here
-  # (kiosk-style access to the media/torrent services this host runs).
+  # Physical access is restricted, so prefer immediate console access
+  # without a password, even when no graphical desktop is enabled.
   auto-login.user = username;
 
   environment.systemPackages = with pkgs; [

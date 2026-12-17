@@ -236,10 +236,8 @@ let
   # env var directly from an activation script instead, ordered before
   # `checkLinkTargets` (the collision check itself, which runs before
   # `writeBoundary`) so it's honored on every activation path without
-  # per-file `force = true` or per-invocation flags. Also set
-  # `HOME_MANAGER_BACKUP_OVERWRITE` so a stale `*.hm-backup` from a
-  # previous activation is replaced rather than accumulating indefinitely
-  # every time the same unmanaged file reappears in the way.
+  # per-file `force = true` or per-invocation flags. The flake owns managed
+  # paths, so an existing backup must not block a repeat activation either.
   backupExistingHomeFilesModule =
     { lib, ... }:
     {

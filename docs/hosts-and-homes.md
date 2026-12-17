@@ -293,11 +293,13 @@ The registry constructs their effective Home Manager module list once and passes
 that same composition to either evaluator, so activation mode cannot change the
 environment's module graph.
 
-The registry sets Home Manager's backup extension to `hm-backup` and allows
-overwriting an existing backup. If activation moves an unmanaged file aside,
-look for `<filename>.hm-backup` beside the managed path. Copy any content you
-need elsewhere before retrying activation: a later collision can replace that
-backup. To restore an unmanaged file, stop managing that path first.
+Across all activation modes, the flake is the source of truth for paths Home
+Manager manages. An unmanaged file at one of those paths should not block
+activation, even if it reappears. The registry lets Home Manager move it to
+`<filename>.hm-backup` beside the managed path, replacing any previous backup.
+This is a convenience, not a retention policy. Copy anything worth keeping
+elsewhere before retrying activation. To restore an unmanaged file, stop
+managing that path first.
 
 ### Integrated
 
