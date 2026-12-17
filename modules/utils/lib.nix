@@ -20,6 +20,11 @@ let
     freeformType = types.attrsOf types.unspecified;
 
     options = {
+      escapeAppArmorPath = mkOption {
+        type = types.functionTo types.str;
+        description = "Escape a literal path within a double-quoted AppArmor rule.";
+      };
+
       zipLists = mkOption {
         type = types.functionTo (types.functionTo (types.listOf (types.attrsOf types.unspecified)));
         description = "Pairs two equal-length lists into `{ first, second }` records.";
@@ -73,6 +78,8 @@ in
   };
 
   config.flake.lib = rec {
+
+    escapeAppArmorPath = path: lib.escape [ "\\" "\"" "*" "?" "[" "]" "{" "}" ] (toString path);
 
     zipLists = first: second:
       if builtins.length first != builtins.length second then

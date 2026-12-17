@@ -14,7 +14,7 @@ in
   flake.modules.nixos.librewolf =
     { config, lib, pkgs, ... }:
     let
-      escapePath = path: lib.escape [ "\\" "\"" "*" "?" "[" "]" "{" "}" ] (toString path);
+      escapePath = self.lib.escapeAppArmorPath;
       home = escapePath config.users.users.${config.hostIdentity.primaryUser}.home;
       scratch = config.security.apparmor.desktopProfiles.librewolf.scratchDirectory;
     in

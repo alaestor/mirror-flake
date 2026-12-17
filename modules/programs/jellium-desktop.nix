@@ -7,7 +7,7 @@ in
   flake.modules.nixos.jellium-desktop =
     { config, lib, pkgs, ... }:
     let
-      escapePath = path: lib.escape [ "\\" "\"" "*" "?" "[" "]" "{" "}" ] (toString path);
+      escapePath = inputs.self.lib.escapeAppArmorPath;
       home = escapePath config.users.users.${config.hostIdentity.primaryUser}.home;
     in
     {

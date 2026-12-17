@@ -43,8 +43,11 @@ pkgs.testers.runNixOSTest {
     machine.succeed("systemd-run --unit=apc-jellium-test -p User=user -E HOME=/home/user -E XDG_RUNTIME_DIR=/run/user/1000 -E DISPLAY=:99 -E LIBGL_ALWAYS_SOFTWARE=1 -- ${jellium}/bin/jellium-desktop")
     machine.wait_for_unit("apc-jellium-test.service", timeout=90)
     machine.succeed("test \"$(cat /proc/$(systemctl show apc-jellium-test -p MainPID --value)/attr/current)\" = 'desktop-jellium-desktop (enforce)'")
-    # Xvfb has no usable GPU adapter for Jellium's CEF/MPV stack. We can
-    # verify initialization, not sustained playback in this VM.
-    machine.succeed("sleep 3; journalctl -u apc-jellium-test -o cat | grep -F 'Platform init ok'")
+    # The client queries X11 before requesting a GPU that Xvfb cannot supply.
+    # Require that specific stopping point, not just a failed process.
+    machine.wait_until_succeeds("journalctl -u apc-jellium-test -o cat | grep -F 'GPU device: no usable adapter available'", timeout=30)
+    machine.succeed("journalctl -u apc-jellium-test -o cat | grep -F 'Display backend: x11'")
+    machine.wait_until_succeeds("test $(systemctl show apc-jellium-test -p Result --value) = exit-code", timeout=10)
+    machine.succeed("test $(systemctl show apc-jellium-test -p ExecMainStatus --value) = 1")
   '';
 }

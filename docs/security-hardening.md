@@ -426,6 +426,11 @@ AppArmor. Set `security.apparmor.policies.desktop-<app>.state = "disable"` to
 opt an individual app out. Hosts supply extra access, such as media roots and
 scratch directories; app modules define the baseline.
 
+Keep personal applications such as Jellium opt-in. Pair the NixOS companion
+with the Home Manager program on the intended attachment, not in the shared
+workstation modules. Use `self.lib.escapeAppArmorPath` for literal paths inside
+quoted rules; each application owns its access grants.
+
 NixOS loads the policy and attaches it to the evaluated Nix-store executable.
 This covers ordinary desktop and shell launches without separate entry points.
 The profile uses the host's primary user's home directory and applies to every
@@ -458,7 +463,7 @@ considering the desktop rollout complete.
 Jellium's profile grants only its application state and cache under the user's
 home directory, plus display, audio, and network access needed for remote
 streaming. The VM verifies denied unrelated home access, automatic attachment,
-and frontend initialization under Xvfb. Xvfb supplies no usable GPU adapter
+and X11 backend selection under Xvfb. Xvfb supplies no usable GPU adapter
 for sustained CEF/MPV playback, even without the profile; playback remains a
 required live validation after activation.
 
