@@ -13,7 +13,10 @@ def main [script: path] {
     ^git -C $repo init --quiet
     cd $repo
 
-    mkdir modules/nested .scratch
+    mkdir modules/nested handwritten .scratch
+    let guide = "<!-- mkflakedocs: skip -->\n# Author guide\n"
+    $guide | save handwritten/README.md
+    "/** Not a replacement */\n{}\n" | save handwritten/module.nix
     ".scratch/\n*.ignored.nix\n" | save .gitignore
     "*.local.nix\n" | save --force .git/info/exclude
     "/** Root docs */\n{}\n" | save root.nix
@@ -36,11 +39,27 @@ def main [script: path] {
     }
     "/** Untracked docs */\n{}\n" | save 'modules/nested/untracked "name".nix'
     "{}\n" | save modules/nested/undocumented.nix
+    '{
+        profile = "
+            ${builtins.storeDir}/** rixm,
+            /etc/** r,
+            /var/*/cache/** rw,
+        ";
+        /** Real option docs
+            on two lines. */
+        example = true;
+    }' | save modules/nested/profile.nix
 
     let result = (^nu --no-config-file $script | complete)
     assert equal $result.exit_code 0 $result.stderr
     assert equal (open --raw modules/README.md | str trim) "## kept.ignored\n\nTracked despite ignore\n\n## tracked\n\nTracked docs"
-    assert equal (open --raw modules/nested/README.md | str trim) '## untracked "name"
+    assert equal (open --raw handwritten/README.md) $guide
+    assert equal (open --raw modules/nested/README.md | str trim) '## profile
+
+Real option docs
+on two lines.
+
+## untracked "name"
 
 Untracked docs'
     assert not ("README.md" | path exists)

@@ -2,8 +2,8 @@ def main [--include-root] {
     # Extract documentation strings from /** ... */ comment blocks
     def extract-docs [file: path] {
         let content = (open $file)
-        # (?s) enables dot to match newlines, .*? is non-greedy
-        let raw_docs = ($content | parse --regex '(?s)/\*\*(.*?)\*/' | get capture0)
+        # Start at a line's first nonblank token, not an AppArmor path glob.
+        let raw_docs = ($content | parse --regex '(?ms)^[ \t]*/\*\*(\s.*?)\*/' | get capture0)
 
         # Trim each line
         $raw_docs | each {|doc|
@@ -29,6 +29,11 @@ def main [--include-root] {
     # Process each directory - only document .nix files at that depth
     # Returns list of relative paths to created README files
     $dirs | each {|dir|
+        let readme_path = [$dir "README.md"] | path join
+        if ($readme_path | path exists) and (open --raw $readme_path | str starts-with "<!-- mkflakedocs: skip -->") {
+            return null
+        }
+
         # Reuse the filtered list so ignored siblings cannot slip back in.
         let nix_files = ($files | where {|f| ($f | path dirname) == $dir })
 
@@ -53,7 +58,6 @@ def main [--include-root] {
 
         # Write README.md only if there's content
         if ($full_doc | is-not-empty) {
-            let readme_path = [$dir "README.md"] | path join
             $full_doc + "\n" | save -f $readme_path
             # Return relative path
             $readme_path | path expand | path relative-to $env.PWD

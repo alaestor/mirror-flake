@@ -1,3 +1,4 @@
+<!-- mkflakedocs: skip -->
 # Prompt directives
 
 Directives run before the agent receives a user's turn. They are explicit
@@ -56,6 +57,5 @@ Run `agent-directives list --json` to inspect the packaged catalogue, or
 current directory. Terminal `run` preserves the command's stdout, stderr, and
 exit status; it does not apply hook turn control. Test the hook behavior with
 `nix build .#checks.x86_64-linux.agent-directives --no-link`. New files must
-be staged before Git-backed flake evaluation can see them. Do not run
-`mkflakedocs` to update this guide: it regenerates subdirectory READMEs from
-Nix docstrings and can overwrite hand-written text.
+be staged before Git-backed flake evaluation can see them. Edit this guide by
+hand; its first line tells `mkflakedocs` to skip it.
