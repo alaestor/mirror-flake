@@ -179,7 +179,7 @@
 
         maxRequestBytes = lib.mkOption {
           type = lib.types.ints.positive;
-          default = 33554432;
+          default = self.lib.units.IEC.bytes.MiB 32;
           description = "Maximum accepted JSON request body size in bytes (default 32 MiB for vision payloads).";
         };
 

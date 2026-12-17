@@ -126,6 +126,10 @@ the port plan below.
 
 Use `lib.mkDefault` for policy intended to be refined. Preferences and host-specific refinements usually use ordinary definitions. Module order is not “last definition wins”; use priorities, `lib.mkBefore`, and `lib.mkAfter`. Reserve `lib.mkForce` for deliberate conflict resolution.
 
+Keep the [units library](modules/utils/lib.nix) even with few consumers.
+Prefer explicit units such as `self.lib.units.IEC.bytes.MiB 32` for numeric
+byte counts. Match the receiving option's units; see [module ownership](docs/modules.md).
+
 ### Port assignments
 
 Read [`docs/ports.md`](docs/ports.md) before adding or changing a listener.

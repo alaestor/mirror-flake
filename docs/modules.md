@@ -106,6 +106,13 @@ that consumes it until more than one does, and then becomes flake-wide in
 `modules/utils/` at that point and not before. Promotion is evidence-driven, so
 that removing the sole consumer also removes what served it.
 
+The [units library](../modules/utils/lib.nix) is a deliberate exception.
+Keep it even with few consumers. For numeric byte or bit counts, prefer
+explicit units such as `self.lib.units.IEC.bytes.MiB 32` over `33554432` or
+repeated multiplication. Match the consumer's scale (SI or IEC) and quantity
+(bits or bytes). If the option already takes MiB or a string such as `"32MiB"`,
+use its native format instead of converting to bytes.
+
 ## Shared instances
 
 When several modules need one instance of a mechanism rather than one each,

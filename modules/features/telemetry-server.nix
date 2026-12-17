@@ -209,7 +209,7 @@ in
               grpc_listen_address = "127.0.0.1";
               # Full family vectors carry Explore links through the frontend.
               # Keep their transport budget bounded alongside max_query_series.
-              grpc_server_max_recv_msg_size = 32 * 1024 * 1024;
+              grpc_server_max_recv_msg_size = self.lib.units.IEC.bytes.MiB 32;
             };
             common = {
               path_prefix = config.services.loki.dataDir;
