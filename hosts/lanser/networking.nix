@@ -1,5 +1,14 @@
 { lan }:
+{ lib, ... }:
 {
+  # Remote unlock only needs the wired LAN. Don't bring up the NAS link in stage 1.
+  boot.initrd.systemd.network.networks = lib.mkForce {
+    "10-lan" = {
+      matchConfig.Name = "enp4s0";
+      networkConfig.DHCP = "ipv4";
+    };
+  };
+
   networking = {
     useDHCP = false;
     wireless.enable = false;

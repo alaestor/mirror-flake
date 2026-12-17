@@ -65,6 +65,8 @@ in
   users.users.${username} = {
     isNormalUser = true;
     description = username;
+    # Provision a root-owned password hash before the first boot; /etc/shadow is disposable.
+    hashedPasswordFile = "/persist/keys/admin-password.hash";
     extraGroups = [
       "networkmanager"
       "wheel"
@@ -75,6 +77,10 @@ in
     port = ports.ssh;
     allowUsers = [ username ];
     comment = "lanser-hostkey";
+    initrd = {
+      enable = true;
+      port = ports.ssh-initrd;
+    };
   };
 
   nas = {
@@ -120,7 +126,6 @@ in
     };
     forgejo = {
       enable = true;
-      dataRoot = "${config.nas.services.mountpoint}/forgejo";
       port = ports.forgejo;
       # Router forwards the advertised port to this host's sshd.
       sshPort = ports.forgejo-ssh-public;
@@ -189,10 +194,9 @@ in
 
   services.postgresql.settings.port = ports.postgresql;
 
-  # Forgejo state is on the NAS. Stop its units before the share is detached.
-  systemd.services = (lib.genAttrs [ "forgejo-secrets" "forgejo" ] (_: {
-    after = [ "nas-detach.service" ];
-  })) // {
+  systemd.services = {
+    # PostgreSQL can start for the logical restore without Bitmagnet writing to it.
+    bitmagnet.unitConfig.ConditionPathExists = "/persist/bitmagnet-db-ready";
     caddy = lib.mkIf config.serve.caddy.enable {
       after = lib.optional (staticRoots != [ ]) "nas-detach.service";
       unitConfig.RequiresMountsFor = staticRoots;
@@ -237,17 +241,6 @@ in
     };
   };
 
-  # sshd rejects the permissions on the NAS-backed authorized_keys file.
-  # Keep this storage-specific workaround alongside the dataRoot selection.
-  environment.etc."ssh/authorized_keys_command_forgejo" = {
-    mode = "0755";
-    text = ''
-      #!/bin/sh
-      ${pkgs.gnugrep}/bin/grep -Fxq 'serve-forgejo-ssh (enforce)' /sys/kernel/security/apparmor/profiles || exit 1
-      exec ${pkgs.coreutils}/bin/cat ${config.services.forgejo.stateDir}/.ssh/authorized_keys
-    '';
-  };
-
   services = {
     tailscale.port = ports.tailscale;
     prometheus.port = ports.prometheus;
@@ -257,14 +250,6 @@ in
     # TODO(workaround): use stable Tuwunel until unstable supplies system AWS-LC; tracked in [nixpkgs#570938](https://github.com/NixOS/nixpkgs/issues/570938) #READY
     matrix-tuwunel.package =
       inputs.stable-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.matrix-tuwunel;
-
-    openssh.extraConfig = lib.mkAfter ''
-      Match User forgejo
-        AuthorizedKeysFile none
-        AuthorizedKeysCommand /etc/ssh/authorized_keys_command_forgejo
-        AuthorizedKeysCommandUser root
-      Match all
-    '';
 
     headscale.settings = {
       dns = {

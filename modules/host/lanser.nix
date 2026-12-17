@@ -11,6 +11,7 @@ in
     description = "Home server and public service host.";
     primaryUser = "user";
     stateVersion = "24.11";
+    capabilities.nixosAnywhere = true;
 
     userEnvironment.${primaryUser} = {
       mode = "integrated";
@@ -26,6 +27,7 @@ in
         local-cache
         nas
         ssh-host
+        standard-disk
         server-hardening
         tailnet-client
         telemetry-server

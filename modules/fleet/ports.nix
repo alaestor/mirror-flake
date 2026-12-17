@@ -48,6 +48,7 @@
     lanser = {
       # Network-facing, externally advertised, or opened in the firewall.
       ssh = 22;
+      ssh-initrd = 2222;
       tailscale = 41641;
       forgejo-ssh-public = 38502;
       grafana = 3030;

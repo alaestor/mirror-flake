@@ -7,6 +7,7 @@
       "xhci_pci"
       "ahci"
       "nvme"
+      "r8169"
       "usbhid"
       "usb_storage"
       "sd_mod"
@@ -19,20 +20,26 @@
     ];
     loader.grub = {
       enable = true;
-      device = "/dev/nvme0n1";
-      useOSProber = true;
+      device = "nodev";
+      efiSupport = true;
+      efiInstallAsRemovable = true;
     };
   };
 
-  fileSystems = {
-    "/" = {
-      device = "/dev/disk/by-uuid/ad2633a1-749c-4f66-92ee-76f622fa5672";
-      fsType = "ext4";
+  standard-disk = {
+    device = "/dev/disk/by-id/nvme-eui.6479a7750a302b58";
+    esp-size = "1G";
+    persistent-swap-size = "8G";
+    impermanence = {
+      enable = true;
+      persist.directories = [
+        "/var/lib"
+        "/srv/jellymedia"
+      ];
+      persist.users.${config.hostIdentity.primaryUser}.directories = [ ".ssh" ];
     };
   };
-  swapDevices = [
-    { device = "/dev/disk/by-uuid/343255da-052c-4e75-88e5-381713edf427"; }
-  ];
 
+  hardware.enableRedistributableFirmware = true;
   hardware.cpu.amd.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
 }
