@@ -176,7 +176,10 @@ disabled-by-default service that exposes a host's store through `nix-serve`.
 The daemon binds loopback. A systemd socket bound to the configured private
 device forwards requests to it. The serving host chooses the device and
 opens the cache port only on that interface; clients keep using the same
-endpoint. Without a signing key, neither listener starts.
+endpoint. The cache supplies default authority and rotation values to
+`nix-store-signing`. Both key deployment and cache admission use the signer's
+effective `keyName`, including any host override. If its encrypted key is
+absent from the flake source, neither listener starts.
 
 The public client-key representation and encrypted OpenSSH basename need not be
 identical, but consumers must follow the repository's normalized interfaces

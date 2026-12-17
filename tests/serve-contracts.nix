@@ -8,24 +8,35 @@ let
   lib = inputs.nixpkgs.lib;
   harness = import ./lib/serve-contract.nix { inherit inputs system; };
   nixos = inputs.self.modules.nixos;
-  # Exercise cache admission without depending on a personal encrypted key.
-  # This substitutes only the source-key existence probe, not the service.
-  cacheModule = exists: (import "${inputs.self}/modules/serve/services/nix-cache.nix" {
-    inherit inputs;
-    self = inputs.self // {
-      secrets = inputs.self.secrets // {
-        nixStoreSigning = _: { inherit exists; subpath = "fixture-signing-key.age"; };
-      };
+  # Both modules must see the same inventory: only rotation 1 exists.
+  cacheSelf = inputs.self // {
+    secrets.nixStoreSigning = name: {
+      exists = name == "cache.example.test-1";
+      subpath = "${name}.nsk.age";
+      file = pkgs.writeText "${name}.nsk.age" "fixture, never decrypted";
     };
+  };
+  signingModule = (import "${inputs.self}/modules/features/nix-store-signing.nix" {
+    inherit inputs;
+    self = cacheSelf;
+  }).flake.modules.nixos.nix-store-signing;
+  cacheService = (import "${inputs.self}/modules/serve/services/nix-cache.nix" {
+    self = cacheSelf;
+    inputs = inputs // { self.modules.nixos = nixos // { nix-store-signing = signingModule; }; };
   }).flake.modules.nixos.serve-nix-cache;
-  cacheWithoutKey = harness.evaluate [
-    (cacheModule false)
+  cacheModule = {
+    imports = [ cacheService inputs.self.lib.hostIdentityModule ];
+    hostIdentity = { name = "fixture"; primaryUser = "fixture"; };
+    users.users.fixture.isNormalUser = true;
+  };
+  cache = overrides: harness.evaluate [
+    cacheModule
     { serve.nix-cache = { enable = true; authority = "cache.example.test"; }; }
+    overrides
   ];
-  cacheWithKey = harness.evaluate [
-    (cacheModule true)
-    { serve.nix-cache = { enable = true; authority = "cache.example.test"; }; }
-  ];
+  cacheWithoutKey = cache { serve.nix-cache.rotation = 2; };
+  cacheSignerOverride = cache { nix-store-signing.rotation = 2; };
+  cacheWithKey = cache { };
 
   forgejoWithNas = harness.evaluate [
     nixos.serve-forgejo
@@ -409,7 +420,7 @@ let
     {
       name = "nix-cache";
       hardenedUnits = [ "nix-cache-proxy" "nix-serve" ];
-      module = cacheModule true;
+      module = cacheModule;
       activationPaths = [ [ "services" "nix-serve" "enable" ] ];
       enabledConfig.authority = "cache.example.test";
       enabledAssertions = [ (config: {
@@ -604,10 +615,18 @@ let
       message = "Forgejo ignores the configured data root for state, LFS, or mount dependencies";
     }
     {
-      assertion = !cacheWithoutKey.services.nix-serve.enable
-        && cacheWithoutKey.serviceHardening.units == { }
-        && !(cacheWithoutKey.systemd.sockets ? nix-cache-proxy)
-        && builtins.any (lib.hasInfix "nix-serve was not enabled") cacheWithoutKey.warnings;
+      assertion = cacheWithKey.age.secrets.nix-store-signing-key.path
+        == cacheWithKey.services.nix-serve.secretKeyFile;
+      message = "cache must use the signing key deployed by Agenix";
+    }
+    {
+      assertion = builtins.all (cfg:
+        !cfg.services.nix-serve.enable
+        && !(cfg.age.secrets ? nix-store-signing-key)
+        && cfg.serviceHardening.units == { }
+        && !(cfg.systemd.sockets ? nix-cache-proxy)
+        && builtins.any (lib.hasInfix "nix-serve was not enabled") cfg.warnings
+      ) [ cacheWithoutKey cacheSignerOverride ];
       message = "cache without a signing key must stay closed and warn rather than serve unsigned paths";
     }
     {

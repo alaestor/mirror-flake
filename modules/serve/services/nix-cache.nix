@@ -13,7 +13,8 @@
     { config, lib, pkgs, ... }:
     let
       cfg = config.serve.nix-cache;
-      keyName = "${cfg.authority}-${toString cfg.rotation}";
+      # The cache supplies defaults; the signer resolves host overrides.
+      keyName = config.nix-store-signing.keyName;
       secret = self.secrets.nixStoreSigning keyName;
       device = "sys-subsystem-net-devices-${lib.replaceStrings [ "-" ] [ "\\x2d" ] cfg.privateInterface}.device";
     in
