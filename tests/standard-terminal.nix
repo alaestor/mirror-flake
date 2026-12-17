@@ -48,6 +48,7 @@ let
   androidTailnetConfig = androidTailnet.config;
   desktopTailnetConfig = desktopTailnet.config;
 in
+assert lib.hasInfix (inputs.self.data.read "features/standard-terminal/find-guard.bash") desktop.config.programs.bash.initExtra;
 assert lib.assertMsg (enabled androidConfig && enabled desktopConfig)
   "standard-terminal must enable its shared terminal programs on desktop and Droid";
 assert lib.assertMsg (!androidConfig.programs.ghostty.enable && desktopConfig.programs.ghostty.enable)

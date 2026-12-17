@@ -1,5 +1,5 @@
 /**
-  Exercises `flake.lib.agents.findGuardBashEnv` (`modules/mechanisms/libagents/libagents.nix`)
+  Exercises the interactive and agent Bash guards
   against a synthetic exported shell function. Checks root refusal and
   delegation, including preservation of an existing wrapper. It does not
   establish compatibility with every version of Claude Code's shell setup.
@@ -39,9 +39,10 @@ let
   probe = pkgs.writeShellScript "agent-find-guard-probe" ''
     set -u
     case "$1" in
-      with-upstream) source ${syntheticUpstream} ;;
+      interactive) source ${inputs.self.data.path "features/standard-terminal/find-guard.bash"} ;;
+      with-upstream) source ${syntheticUpstream}; source ${guard} ;;
+      without-upstream) source ${guard} ;;
     esac
-    source ${guard}
     : > "$AGENT_FIND_GUARD_TEST_MARKER"
     : > "$AGENT_FIND_GUARD_TEST_COMMAND_MARKER"
     : > "$AGENT_FIND_GUARD_TEST_ARGS"
@@ -94,28 +95,14 @@ pkgs.runCommand "agent-find-guard-test"
       fi
     }
 
-    # No pre-existing 'find' export (Codex's shape): the guard still blocks
-    # root and otherwise defers to the PATH command; nothing to capture, so
-    # no warning either.
-    check "no upstream, root" \
-      "$(${bash} ${probe} without-upstream /)" 1 0 "refusing to search filesystem root"
-    check "no upstream, scoped" \
-      "$(${bash} ${probe} without-upstream /nix -maxdepth 0)" 0 0 "" 1
-
-    # A Claude-shaped exported 'find' function: the guard must capture it as
-    # `_agent_find_upstream` (proven by the synthetic function's own call
-    # counter, not just an exit status), print no capture-failure warning,
-    # block root, and still delegate an in-tree call through to it.
-    check "captured upstream, root" \
-      "$(${bash} ${probe} with-upstream /)" 1 0 "refusing to search filesystem root"
-    check "captured upstream, scoped" \
-      "$(${bash} ${probe} with-upstream /nix -maxdepth 0)" 0 1 ""
-    check "canonical root alias" \
-      "$(${bash} ${probe} with-upstream /tmp/..)" 1 0 "refusing to search filesystem root"
-    check "root after a scoped path" \
-      "$(${bash} ${probe} with-upstream /nix /)" 1 0 "refusing to search filesystem root"
-
-    for mode in with-upstream without-upstream; do
+    [[ $(type -P find) == ${syntheticFind}/bin/find ]] || exit 1
+    for mode in interactive with-upstream without-upstream; do
+      upstream=0
+      if [[ $mode == with-upstream ]]; then upstream=1; fi
+      for root in / /tmp/..; do
+        check "$mode, $root" "$(${bash} ${probe} "$mode" "$root")" 1 0 "refusing to search filesystem root"
+      done
+      check "$mode, multiple paths" "$(${bash} ${probe} "$mode" /nix /)" 1 0 "refusing to search filesystem root"
       for option in -H -L -P -O3 --; do
         check "$mode, $option root" \
           "$(${bash} ${probe} "$mode" "$option" /)" 1 0 "refusing to search filesystem root"
@@ -124,15 +111,13 @@ pkgs.runCommand "agent-find-guard-test"
         "$(${bash} ${probe} "$mode" -D tree -L /)" 1 0 "refusing to search filesystem root"
       check "$mode, implicit root" \
         "$(cd / && ${bash} ${probe} "$mode" -L -maxdepth 0)" 1 0 "refusing to search filesystem root"
+      check "$mode, leading options, scoped path" \
+        "$(${bash} ${probe} "$mode" -D tree -L /nix -maxdepth 0)" 0 "$upstream" "" "$((1-upstream))"
+      printf '%s\0' -D tree -L /nix -maxdepth 0 > expected-args
+      cmp expected-args "$AGENT_FIND_GUARD_TEST_ARGS"
+      check "$mode, override" \
+        "$(FIND_ALLOW_ROOT=1 ${bash} ${probe} "$mode" / -maxdepth 0)" 0 "$upstream" "" "$((1-upstream))"
     done
-    check "leading options, scoped path" \
-      "$(${bash} ${probe} with-upstream -D tree -L /nix -maxdepth 0)" 0 1 ""
-    printf '%s\0' -D tree -L /nix -maxdepth 0 > expected-args
-    cmp expected-args "$AGENT_FIND_GUARD_TEST_ARGS"
-
-    # FIND_ALLOW_ROOT=1 overrides the refusal and still reaches upstream.
-    check "override, root" \
-      "$(FIND_ALLOW_ROOT=1 ${bash} ${probe} with-upstream / -maxdepth 0)" 0 1 ""
 
     if (( fail )); then
       echo "agent-find-guard-test: one or more cases failed" >&2

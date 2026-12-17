@@ -83,43 +83,10 @@ let
         declare -F _agent_find_upstream >/dev/null 2>&1 || echo \
           "agent-find-guard: could not capture the exported 'find' function; check tests/agent-find-guard.nix against the new shape" >&2
       fi
-      find() {
-        local arg path leading=1 debug_arg=0 paths=()
-        for arg in "$@"; do
-          if (( debug_arg )); then
-            debug_arg=0
-            continue
-          fi
-          if (( leading )); then
-            # Global findutils options precede paths, unlike expression
-            # predicates. Inspect paths after them without changing argv.
-            case "$arg" in
-              -H | -L | -P | -O[0-3]) continue ;;
-              -D) debug_arg=1; continue ;;
-              --) leading=0; continue ;;
-            esac
-          fi
-          leading=0
-          case "$arg" in
-            -* | '(' | ')' | '!' | ',') break ;;
-            *) paths+=("$arg") ;;
-          esac
-        done
-        (( ''${#paths[@]} == 0 )) && paths=(.)
-        if [[ "''${FIND_ALLOW_ROOT:-0}" != 1 ]]; then
-          for path in "''${paths[@]}"; do
-            if [[ "$(readlink -f -- "$path" 2>/dev/null)" == / ]]; then
-              echo "find: refusing to search filesystem root ('$path' -> /); set FIND_ALLOW_ROOT=1 to override" >&2
-              return 1
-            fi
-          done
-        fi
-        if declare -F _agent_find_upstream >/dev/null 2>&1; then
-          _agent_find_upstream "$@"
-        else
-          command find "$@"
-        fi
-      }
+      ${self.data.read "features/standard-terminal/find-guard.bash"}
+      if declare -F _agent_find_upstream >/dev/null 2>&1; then
+        _find_delegate() { _agent_find_upstream "$@"; }
+      fi
     '';
 
   tools =
