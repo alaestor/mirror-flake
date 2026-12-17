@@ -255,7 +255,8 @@ in
 
     /**
       Creates a nixos-anywhere deployer for a host using the `ssh-host` and
-      `standard-disk` modules. Restores or creates stable system and optional
+      `standard-disk` modules. Pass the SSH target followed by an independently
+      verified installer known-hosts file. Restores or creates stable system and optional
       initrd host identities, verifying public keys before partitioning.
     */
     mkNixosAnywhereDeployer = {

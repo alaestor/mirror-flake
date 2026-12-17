@@ -70,6 +70,11 @@ as an ISO writer or a `nixos-anywhere` deployer. Capabilities describe auxiliary
 outputs; they do not change how a user's Home Manager configuration is
 activated, and they are generated for NixOS hosts only.
 
+For hosts using `standard-disk`, review the [ephemeral root and recovery
+guide](ephemeral-root.md) before changing persistence. The [deployment
+procedure](secrets.md#stable-host-keys-during-nixos-anywhere-deployment)
+requires an independently verified installer host key.
+
 A representative declaration is:
 
 ```nix

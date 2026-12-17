@@ -109,6 +109,7 @@ Evaluation catches pure assertions but does not execute a builder or boot a VM.
 | Dashboard | `telemetry` for PromQL and configuration | `telemetry-panel` for browser rendering; `telemetry-runtime` for delivery |
 | Desktop confinement | `desktop-<app>-apparmor` for synthetic attachment and access checks | `jellium-pairing` for host installation and policy; run all three desktop VMs for shared escaping changes |
 | Logging policy | `log-retention` | Verify actual expiration separately; this VM checks installed policy and crash handling |
+| Ephemeral root or installer | `standard-disk`, `nixos-anywhere-deployer` | [Rehearse installation and cold boots](docs/ephemeral-root.md#validate-before-repartitioning) for changes spanning boot stages |
 
 ### Keep distinct module classes
 

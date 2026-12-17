@@ -205,8 +205,9 @@ The module-class boundary remains strict:
   assume responsibility for system-level decryption.
 - Host-key backups are recovery artifacts, not target-side Agenix secrets.
 
-The shared Agenix host-identity integration derives its default decryption
-identity from `hostIdentity`. A host may deliberately override `age.identityPaths`,
+The shared Agenix host-identity integration defaults to `ssh-host.hostKeyPath`.
+Without `ssh-host`, it derives the path under `/etc/ssh` from `hostIdentity`.
+A host may deliberately override `age.identityPaths`,
 but ordinary runtime secrets should use the stable system SSH host key, never an
 initrd, client, or ephemeral deployment key.
 
@@ -323,7 +324,7 @@ Before connecting or partitioning, the deployer stages the system identity at
 `ssh-host.hostKeyPath` and, when enabled, the separate initrd identity at
 `ssh-host.initrd.hostKeyPath`.
 
-With `standard-disk.impermanence.enable`, both paths default to the early
+With [disk-backed ephemeral root](ephemeral-root.md), both paths default to the early
 persist mount under `keys/`. Agenix reads the system private key directly
 there, before Impermanence binds individual files. OpenSSH generation is
 disabled: a missing identity must be restored, not replaced. Before enabling
@@ -334,8 +335,11 @@ mount or disabling impermanence also requires migrating these keys.
 
 For remote unlock, pin the distinct initrd identity and connect with
 `ssh -tt -o StrictHostKeyChecking=yes -p <initrd-port> root@<host>`. The
-restricted session waits for system password requests even if cryptsetup
-has not started yet. Expect disconnection when boot leaves the initrd.
+default restricted session disables forwarding and waits for system password
+requests, not exclusively LUKS, even if cryptsetup has not started yet.
+Expect disconnection when boot leaves the initrd. Review the administrative
+and explicit login keys: `ssh-host` also authorizes them for initrd root.
+A stolen initrd key can impersonate the unlock prompt despite SSH pinning.
 
 Backups live at `secrets/ssh-host/ssh_host_ed25519_key_<host>.age`; public
 identities live at `data/identities/ssh-host/ssh_host_ed25519_key_<host>.pub`.

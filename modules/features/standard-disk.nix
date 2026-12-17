@@ -5,22 +5,8 @@
   subvolumes but not other mounts. They are recovery archives, not backups or
   bootable rollbacks. Disabling this feature also removes the persist mount.
 
-  To recover a file, stop prune-roots.timer and prune-roots.service, then mount
-  the top level read-only under a private directory:
-
-  ```bash
-  sudo mkdir -p -m700 /run/recovery
-  sudo mkdir /run/recovery/top
-  sudo mount -t btrfs -o ro,subvolid=5 /dev/mapper/crypted /run/recovery/top
-  sudo ls /run/recovery/top/old_roots
-  # Copy the required files, then:
-  sudo umount /run/recovery/top
-  sudo systemctl start prune-roots.timer
-  ```
-
-  Names are pending-ID until the first synchronized sweep, then UNIXTIME-ID.
-  Legacy archives need manual review. Monitor Btrfs data and metadata space;
-  if rotation cannot allocate a new root, free space from rescue media.
+  See docs/ephemeral-root.md for persistence policy, archive retention,
+  file recovery and pre-install validation.
 */
 {lib, inputs, self, ...}:
 let
