@@ -26,8 +26,9 @@ flowchart LR
 
 ## Layers and module classes
 
-All `.nix` files under `modules/` are discovered by `nucleus` and evaluated
-as **flake-parts modules**. Those outer modules may declare registry data or
+`nucleus` skips underscore-prefixed files and directories under `modules/`.
+It evaluates the remaining `.nix` files as **flake-parts modules**.
+Those outer modules may declare registry data or
 export modules for another module system:
 
 | Layer | Owns | Typical location |
@@ -292,6 +293,12 @@ The registry constructs their effective Home Manager module list once and passes
 that same composition to either evaluator, so activation mode cannot change the
 environment's module graph.
 
+The registry sets Home Manager's backup extension to `hm-backup` and allows
+overwriting an existing backup. If activation moves an unmanaged file aside,
+look for `<filename>.hm-backup` beside the managed path. Copy any content you
+need elsewhere before retrying activation: a later collision can replace that
+backup. To restore an unmanaged file, stop managing that path first.
+
 ### Integrated
 
 Integrated environments are installed beneath
@@ -328,7 +335,7 @@ version, explicitly attached modules, and the contributions its Nix-on-Droid
 features make through `userEnvironment.sharedModules`.
 
 Android exposes a single account whose name and home directory are platform
-facts, so such a host attaches exactly one environment. The registry mirrors
+facts, so such a host may attach at most one environment. The registry mirrors
 those facts rather than owning them; a divergence surfaces as a definition
 conflict instead of a silently wrong home directory.
 

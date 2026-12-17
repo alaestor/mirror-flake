@@ -1,5 +1,5 @@
 /**
-  Canonical per-host identity facts (name, primary user, home directory)
+  Canonical per-host identity facts (name, description, primary user, state version)
   that other modules read instead of re-deriving them ad hoc.
 */
 { lib, ... }:

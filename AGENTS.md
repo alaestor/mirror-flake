@@ -86,8 +86,10 @@ timeout 60s nix eval --json \
 timeout 60s nix eval --raw \
   .#nixosConfigurations.armatus.config.home-manager.users.user.home.stateVersion
 
+# List standalone attachments, then substitute a returned name below.
+nix eval --json .#homeConfigurations --apply builtins.attrNames
 timeout 60s nix eval --raw \
-  '.#homeConfigurations."user@armatus".activationPackage.drvPath'
+  '.#homeConfigurations."<user>@<host>".activationPackage.drvPath'
 ```
 
 - Run only the checks relevant to the change. Do not claim a check passed unless it actually ran successfully; if broader validation would pull in an unrelated large host, state the focused validation boundary.

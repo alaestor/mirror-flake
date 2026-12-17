@@ -13,7 +13,7 @@ concrete host consumes them.
 
 | Kind | Owns |
 |---|---|
-| Program | One Home Manager program and its reusable, refinable defaults. Importing it enables that program. |
+| Program | One Home Manager program and its reusable, refinable defaults. Importing its Home Manager module enables it. An optional NixOS companion may own [AppArmor policy](security-hardening.md#desktop-applications) for the same executable. |
 | App config | A package-coupled configuration exported as a wrapper module, consumed by a thin program adapter. It owns configuration that must travel with the package rather than with a user's Home Manager state. |
 | Mechanism | Shared infrastructure other modules build on, living in `modules/mechanisms/` and exported as a flake library and, where a module is its delivery vehicle, as a reusable module. It is not a capability a host would name. |
 | Feature | A coherent capability with neutral typed options. It may export NixOS and Home Manager implementations separately. |
