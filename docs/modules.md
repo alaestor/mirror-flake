@@ -11,6 +11,13 @@ Reusable modules are exported in the namespace for their target module system.
 They may be composed by hosts, aspects, or attachments, but do not know which
 concrete host consumes them.
 
+Enabling a capability should provide a working, opinionated configuration,
+including its prerequisites. Ask the host only for facts or decisions the
+capability cannot infer. For example, a confined service knows it needs a VPN;
+the host knows which credentials to deploy and which clients to admit. Reject
+missing prerequisites rather than silently falling back to another deployment's
+settings. This does not change which module kinds activate on import.
+
 | Kind | Owns |
 |---|---|
 | Program | One Home Manager program and its reusable, refinable defaults. Importing its Home Manager module enables it. An optional NixOS companion may own [AppArmor policy](security-hardening.md#desktop-applications) for the same executable. |

@@ -112,6 +112,16 @@ Likewise, distinguish
 
 ## Configuration ownership
 
+Enabling a capability should give a working, opinionated configuration.
+Require only facts or policy the capability cannot know, such as credentials
+and permitted client networks. For [shared instances](docs/modules.md#shared-instances),
+one module owns the instance; consumers contribute their requirements and may
+request activation with `lib.mkDefault true`.
+
+Prefer fewer external dependencies. When an upstream interface forces awkward
+workarounds, consider a fork or vendoring alongside a local fix. Weigh the
+cost of maintaining that code and tracking upstream changes.
+
 - **Programs** configure one Home Manager program with reusable, refinable defaults. Importing a program module should enable it.
 - **Features** implement a coherent capability with neutral, typed options. A feature may export both NixOS and Home Manager modules.
 - **Aspects** compose features into a high-level, reusable use case and may wire fleet policy into those features.
