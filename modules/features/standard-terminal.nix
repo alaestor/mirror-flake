@@ -32,6 +32,8 @@
   `ts-sock` toggles durable OpenSSH ControlMaster sockets at
   `~/.ssh/<hostname>_<username>.sock` for tailnet hosts, lists active sockets
   with `--list`, and durably closes or cleans all managed sockets with `--exit`.
+  Prefix any operation with `--vm` to run it in the shared agent guest instead.
+  Guest connections are independent and last at most until guest shutdown.
 */
 { inputs, self, ... }:
 let

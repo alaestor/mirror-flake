@@ -230,6 +230,8 @@ def test_directive_integration():
         # Fails with actionable guidance when no active sockets exist.
         res = run([AGENT_DIRECTIVES, "run", "ts"], env=env)
         assert res.returncode == 1 and "ts-sock [user@]<host>" in res.stderr, res
+        res = run([AGENT_DIRECTIVES, "run", "ts"], env={**env, "AGENT_VM_GUEST": "1"})
+        assert res.returncode == 1 and "ts-sock --vm [user@]<host>" in res.stderr, res
 
         hook_empty = run(
             [AGENT_DIRECTIVES, "hook", "codex"],

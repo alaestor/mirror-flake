@@ -18,6 +18,10 @@ let
       "$out/gnupg/S.gpg-agent.browser" "$out/gnupg/S.gpg-agent.ssh"
   '';
   dbusPython = pkgs.python3.withPackages (p: [ p.dbus-python ]);
+  tsSock = (import (inputs.self.data.path "features/standard-terminal/scripts/ts-sock.nix") {
+    inherit pkgs;
+    tailnetDomain = "example.test";
+  }).package;
   authority = pkgs.writeScriptBin "agent-vm-authority-test" ''
     #!${dbusPython}/bin/python3
     ${builtins.readFile ./agent-vm/authority.py}
@@ -82,7 +86,7 @@ pkgs.testers.runNixOSTest {
         substituters = lib.mkForce [ ];
         trusted-users = [ "root" ];
       };
-      environment.systemPackages = [ pkgs.gnupg pkgs.openssh authority ];
+      environment.systemPackages = [ pkgs.gnupg pkgs.openssh authority tsSock ];
       environment.etc."agent-vm-fixture-id".source = "${keys}/id_ed25519";
       system.extraDependencies = [ keys ];
       systemd.tmpfiles.rules = [

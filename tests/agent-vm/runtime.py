@@ -114,7 +114,16 @@ with subtest("SSH forwarding grants signing authority without sharing the privat
         "ssh-keygen -y -f /home/fixture/.ssh/id_ed25519 > /home/fixture/Projects/forwarded.pub")
     remote("test ! -e /home/fixture/.ssh/id_ed25519; "
            "ssh-add -T /home/fixture/Projects/forwarded.pub")
+    # Use the guest's own sshd as a disposable remote. Authenticate through
+    # the forwarded agent, then reuse the master from a different session.
+    run("ts-sock --vm peer -o HostName=127.0.0.1 -o StrictHostKeyChecking=accept-new -o BatchMode=yes")
+    assert "peer_fixture.sock" in run("ts-sock --vm --list")
+    run("test ! -e ~/.ssh/peer_fixture.sock")
     machine.succeed("systemctl stop fixture-ssh-agent")
+    assert "mux-ok" in remote("ssh -S ~/.ssh/peer_fixture.sock -o BatchMode=yes "
+                              "-o ProxyCommand=false peer.example.test echo mux-ok")
+    run("ts-sock --vm --exit")
+    remote("test ! -S ~/.ssh/peer_fixture.sock")
     remote("if ssh-add -T /home/fixture/Projects/forwarded.pub; then exit 1; fi")
 
 with subtest("recovery stops active guest and shares; local block state survives reboot"):

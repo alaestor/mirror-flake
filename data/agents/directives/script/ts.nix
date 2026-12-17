@@ -52,7 +52,11 @@ in
         if [[ -s "$stderr_file" ]]; then
           cat -- "$stderr_file" >&2
         fi
-        printf 'Open a socket with: ts-sock [user@]<host>\n' >&2
+        if [[ "''${AGENT_VM_GUEST:-}" == 1 ]]; then
+          printf 'On the host, open a guest socket with: ts-sock --vm [user@]<host>\n' >&2
+        else
+          printf 'Open a socket with: ts-sock [user@]<host>\n' >&2
+        fi
         exit 1
       fi
 

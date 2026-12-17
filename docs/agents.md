@@ -488,6 +488,19 @@ channel must be safe to expose to an untrusted guest:
 Ports are host-wide and must not be renumbered once a guest exists in the wild;
 CIDs are per-VM and derived from the guest name so no registry is needed.
 
+### Tailnet SSH from the guest
+
+From a host terminal, run `ts-sock --vm [user@]<host>` to open or close a
+guest connection. Verify the remote host key in the guest and authenticate
+with the forwarded SSH agent. Use `^^ts` in a guest session to discover the
+socket, `ts-sock --vm --list` on the host to inspect guest sockets, or
+`ts-sock --vm --exit` to close them all. These commands can start the guest.
+
+The host's `~/.ssh` stays private. OpenSSH multiplexing passes file descriptors,
+so sharing a socket directory across kernels would not work. The guest master
+does not keep the VM alive. Shutdown discards both the connection and the
+guest's remembered remote host keys; native sockets are unaffected.
+
 ## Lifecycle
 
 The guest does not run at boot. `agent-vm-session` is the single entry point: it

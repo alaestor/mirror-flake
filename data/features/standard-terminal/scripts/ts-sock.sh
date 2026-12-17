@@ -7,6 +7,7 @@ Usage:
   ts-sock [user@]<host> [ssh arguments...]   Toggle durable SSH control socket (~/.ssh/<host>_<user>.sock)
   ts-sock --list                              List active tailnet SSH control sockets
   ts-sock --exit                              Close all tailnet SSH control sockets and clean stale files
+  ts-sock --vm <target|--list|--exit> [args]  Use separate sockets in the shared agent guest
   ts-sock -h | --help                         Show this help
 EOF
 }
@@ -193,6 +194,16 @@ if [[ "$#" -lt 1 ]]; then
 fi
 
 case "$1" in
+  --vm)
+    shift
+    [[ $# -gt 0 && "$1" != --vm ]] || fail "--vm needs a target, --list or --exit"
+    [[ "${AGENT_VM_GUEST:-}" != 1 ]] || fail "already inside the guest; omit --vm"
+    command -v agent-vm-session >/dev/null || fail "--vm requires agent-vm-session"
+    # Reuse this exact package and tailnet domain via the shared Nix store.
+    # ControlMaster clients pass file descriptors, so the master must be local.
+    program="$(realpath "$0")"
+    exec agent-vm-session -- "$program" "$@"
+    ;;
   -h|--help)
     usage
     exit 0
