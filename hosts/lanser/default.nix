@@ -2,6 +2,7 @@
 {
   nixos = [
     ./hardware.nix
+    (import ./backups.nix { inherit (inputs) self; })
     inputs.self.modules.nixos.auto-login
     (import ./networking.nix { lan = fleet.lan; })
     (import ./system.nix {
