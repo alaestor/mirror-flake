@@ -165,6 +165,26 @@ without opening it on public or LAN interfaces.
 The absence of a domain module does not permit a service module to expose itself
 publicly by default.
 
+### Shared VPN namespaces
+
+Enabling either `serve.torrenting` or `serve.bitmagnet` requests its namespace
+with `lib.mkDefault true` and contributes its own port mappings and connectivity.
+Both default to `wgp2p`. The host supplies the WireGuard file and ingress policy
+once per namespace, independent of which service uses it:
+
+```nix
+vpnNamespaces.wgp2p = lib.mkIf (config.serve.torrenting.enable || config.serve.bitmagnet.enable) {
+  wireguardConfigFile = config.age.secrets.p2p.path;
+  allowedIngress = [ "192.0.2.0/24" ];
+};
+```
+
+This example imports both service modules. Guard the declaration with just
+the consumers of that namespace: the pinned VPN-Confinement module creates
+units for every declared namespace, even with `enable = false`. An enabled
+service rejects an explicitly disabled namespace. To use separate tunnels,
+set each service's `namespace` and supply the corresponding host policy.
+
 ## Data and secrets
 
 Large static files and scripts belong under `data/serve/` and are reached through

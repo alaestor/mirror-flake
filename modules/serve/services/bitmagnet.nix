@@ -16,9 +16,6 @@
     { config, lib, ... }:
     let
       cfg = config.serve.bitmagnet;
-      # The namespace Bitmagnet shares. Singular fields below use mkDefault so
-      # an existing owner (serve-torrenting) wins; reading its addresses here is
-      # safe because Bitmagnet declares the namespace itself when enabled.
       ns = config.vpnNamespaces.${cfg.namespace};
       postgresPort = config.services.postgresql.settings.port;
     in
@@ -35,16 +32,6 @@
           type = lib.types.nonEmptyStr;
           default = "wgp2p";
           description = "VPN namespace used by Bitmagnet; shared with qBittorrent when present.";
-        };
-
-        wireguardConfigFile = lib.mkOption {
-          type = lib.types.str;
-          default = "/etc/custom-secrets/P2PUSCA560.conf";
-          description = ''
-            Runtime path to the WireGuard configuration. Only consulted when
-            Bitmagnet creates the namespace; a namespace owner such as
-            serve-torrenting takes precedence.
-          '';
         };
 
         webuiPort = lib.mkOption {
@@ -97,12 +84,15 @@
           '';
         };
 
-        # Share the namespace with qBittorrent when present. mkDefault singular
-        # fields defer to an existing owner; egress, the web port mapping, and
-        # the DHT ports are additive. Ingress is intentionally not set here.
+        assertions = [
+          {
+            assertion = ns.enable;
+            message = "serve.bitmagnet requires vpnNamespaces.${cfg.namespace}.enable";
+          }
+        ];
+
         vpnNamespaces.${cfg.namespace} = {
           enable = lib.mkDefault true;
-          wireguardConfigFile = lib.mkDefault cfg.wireguardConfigFile;
           # Postgres on the host, reached over the veth instead of the tunnel.
           allowedEgress = [ ns.bridgeAddress ];
           portMappings = [

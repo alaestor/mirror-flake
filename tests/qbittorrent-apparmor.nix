@@ -28,7 +28,8 @@ pkgs.testers.runNixOSTest {
       workspacePaths = [ "/srv/shared-workspace" ];
     };
     # Exercise the service's local sandbox without an external VPN endpoint.
-    vpnNamespaces.wgp2p.enable = lib.mkForce false;
+    vpnNamespaces.wgp2p.wireguardConfigFile = "/run/unused.conf";
+    systemd.services.wgp2p.wantedBy = lib.mkForce [ ];
     systemd.services.qbittorrent = {
       wantedBy = lib.mkForce [ ];
       vpnConfinement.enable = lib.mkForce false;

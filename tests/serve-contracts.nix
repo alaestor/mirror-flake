@@ -58,12 +58,45 @@ let
     }
   ];
 
+  vpnPolicy = {
+    wireguardConfigFile = "/run/fixture.conf";
+    allowedIngress = [ "192.0.2.0/24" ];
+  };
+  vpnHost.vpnNamespaces.wgp2p = vpnPolicy;
+  sharedVpn = overrides: harness.evaluate [
+    nixos.serve-torrenting
+    nixos.serve-bitmagnet
+    vpnHost
+    {
+      serve.torrenting.enable = true;
+      serve.bitmagnet.enable = true;
+    }
+    overrides
+  ];
+  checkVpn = name: units: webPorts: peerPorts: config:
+    let
+      ns = config.vpnNamespaces.${name};
+      confined = unit:
+        config.systemd.services.${unit}.serviceConfig.NetworkNamespacePath == "/run/netns/${name}";
+      sorted = lib.sort builtins.lessThan;
+    in {
+      assertion = ns.enable && ns.wireguardConfigFile == vpnPolicy.wireguardConfigFile
+        && ns.allowedIngress == vpnPolicy.allowedIngress
+        && builtins.all confined units
+        && sorted (map (p: p.from) ns.portMappings) == sorted webPorts
+        && builtins.all (p: p.from == p.to) ns.portMappings
+        && sorted ns.vpn.allowedTCPPorts == sorted peerPorts
+        && sorted ns.vpn.allowedUDPPorts == sorted peerPorts;
+      message = "VPN policy, confinement or port contributions changed for ${lib.concatStringsSep ", " units}";
+    };
+
   storageDefaults = extra:
     let
       config = harness.evaluate ([
         nixos.serve-filebrowser
         nixos.serve-jellyfin
         nixos.serve-torrenting
+        vpnHost
         nixos.serve-static-site-0x04
         nixos.serve-static-site-bokunopi
         {
@@ -152,6 +185,7 @@ let
   ];
   torrentingCustomPaths = harness.evaluate [
     nixos.serve-torrenting
+    vpnHost
     {
       serve.torrenting = {
         enable = true;
@@ -163,6 +197,7 @@ let
   ];
   torrentingNestedDownload = harness.evaluate [
     nixos.serve-torrenting
+    vpnHost
     {
       serve.torrenting = {
         enable = true;
@@ -202,6 +237,7 @@ let
       name = "bitmagnet";
       module = {
         imports = [ nixos.serve-bitmagnet ];
+        vpnNamespaces.fixture = vpnPolicy;
         services.postgresql.settings.port = 15432;
       };
       hardenedUnits = [ "bitmagnet" ];
@@ -217,10 +253,13 @@ let
         allowedTCPPortRanges = [ ];
         allowedUDPPortRanges = [ ];
       };
-      enabledAssertions = [ (config: {
-        assertion = config.services.bitmagnet.settings.postgres.port == 15432;
-        message = "Bitmagnet must connect to the configured PostgreSQL port";
-      }) ];
+      enabledAssertions = [
+        (checkVpn "fixture" [ "bitmagnet" ] [ 3333 ] [ 3334 ])
+        (config: {
+          assertion = config.services.bitmagnet.settings.postgres.port == 15432;
+          message = "Bitmagnet must connect to the configured PostgreSQL port";
+        })
+      ];
     }
     {
       name = "caddy";
@@ -458,21 +497,11 @@ let
     {
       name = "torrenting";
       hardenedUnits = [ "qbittorrent" ];
-      module = nixos.serve-torrenting;
+      module.imports = [ nixos.serve-torrenting vpnHost ];
       activationPaths = [ [ "services" "qbittorrent" "enable" ] [ "security" "apparmor" "enable" ] ];
       enabledAssertions = [
         (mountOrdering "qbittorrent" (config: config.serve.torrenting.downloadPath))
-        (config: {
-          assertion =
-            let
-              cfg = config.serve.torrenting;
-              namespace = config.vpnNamespaces.${cfg.namespace};
-            in
-            namespace.allowedIngress == cfg.accessibleFrom
-            && namespace.vpn.allowedTCPPorts == [ cfg.torrentingPort ]
-            && namespace.vpn.allowedUDPPorts == [ cfg.torrentingPort ];
-          message = "qBittorrent must retain private ingress and allow both peer transports";
-        })
+        (checkVpn "wgp2p" [ "qbittorrent" ] [ 58080 ] [ 16868 ])
         (config: {
           assertion =
             config.systemd.services.qbittorrent.serviceConfig.AppArmorProfile == "serve-qbittorrent"
@@ -493,7 +522,18 @@ let
     }
   ];
 
-  serviceAssertions = lib.concatMap harness.serviceCase cases;
+  serviceAssertions = lib.concatMap harness.serviceCase cases ++ [
+    (checkVpn "wgp2p" [ "qbittorrent" "bitmagnet" ] [ 58080 3333 ] [ 16868 3334 ] (sharedVpn { }))
+    (let
+      disabled = sharedVpn { vpnNamespaces.wgp2p.enable = false; };
+      errors = map (a: a.message) (builtins.filter (a: !a.assertion) disabled.assertions);
+    in {
+      assertion = builtins.all (name:
+        lib.elem "serve.${name} requires vpnNamespaces.wgp2p.enable" errors
+      ) [ "torrenting" "bitmagnet" ];
+      message = "Both services must reject an explicitly disabled VPN namespace";
+    })
+  ];
 
   domainDisabled = harness.evaluate [
     nixos.domain-0x04

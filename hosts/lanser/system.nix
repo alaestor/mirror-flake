@@ -173,15 +173,18 @@ in
       workspacePaths = [ config.nas.pocket.mountpoint ];
       webuiPort = ports.qbittorrent-web;
       torrentingPort = ports.qbittorrent-peers;
-      wireguardConfigFile = config.age.secrets.lanser-torrenting-wireguard-config.path;
     };
-    # Shares the wgp2p namespace (and its WireGuard config and LAN ingress) with
-    # torrenting; the module also wires its private host-Postgres connection.
     bitmagnet = {
       enable = true;
       webuiPort = ports.bitmagnet-web;
       dhtPort = ports.bitmagnet-dht;
     };
+  };
+
+  # VPN-Confinement creates units for every declared namespace, even if disabled.
+  vpnNamespaces.wgp2p = lib.mkIf (config.serve.torrenting.enable || config.serve.bitmagnet.enable) {
+    wireguardConfigFile = config.age.secrets.lanser-torrenting-wireguard-config.path;
+    allowedIngress = [ lan.cidr ];
   };
 
   services.postgresql.settings.port = ports.postgresql;

@@ -13,6 +13,7 @@
     { config, lib, pkgs, utils, ... }:
     let
       cfg = config.serve.torrenting;
+      ns = config.vpnNamespaces.${cfg.namespace};
       normalizePath =
         path:
         let
@@ -49,16 +50,6 @@
           type = lib.types.nonEmptyStr;
           default = "wgp2p";
           description = "VPN namespace used by qBittorrent.";
-        };
-        wireguardConfigFile = lib.mkOption {
-          type = lib.types.str;
-          default = "/etc/custom-secrets/P2PUSCA560.conf";
-          description = "Runtime path to the WireGuard configuration.";
-        };
-        accessibleFrom = lib.mkOption {
-          type = lib.types.listOf lib.types.nonEmptyStr;
-          default = [ self.fleet.lan.cidr ];
-          description = "Private networks allowed to reach mapped qBittorrent ports.";
         };
         downloadPath = lib.mkOption {
           type = lib.types.str;
@@ -134,10 +125,15 @@
           '';
         };
 
+        assertions = [
+          {
+            assertion = ns.enable;
+            message = "serve.torrenting requires vpnNamespaces.${cfg.namespace}.enable";
+          }
+        ];
+
         vpnNamespaces.${cfg.namespace} = {
-          enable = true;
-          inherit (cfg) wireguardConfigFile;
-          allowedIngress = cfg.accessibleFrom;
+          enable = lib.mkDefault true;
           portMappings = [
             {
               from = cfg.webuiPort;
