@@ -253,7 +253,9 @@ in with lib;
       };
 
       # Disko owns the device, filesystem type and subvolume options.
-      fileSystems."${imp.persist-mountpoint}".neededForBoot = mkIf imp.enable true;
+      fileSystems = mkIf imp.enable {
+        "${imp.persist-mountpoint}".neededForBoot = true;
+      };
 
       # Impermanence: declare what to persist.
       environment.persistence."${cfg.impermanence.persist-mountpoint}" = mkIf cfg.impermanence.enable {

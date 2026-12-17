@@ -1,7 +1,7 @@
 { inputs, pkgs, system }:
 let
   inherit (inputs.self.modules) nixos;
-  fixture = (inputs.nixpkgs.lib.nixosSystem {
+  mkFixture = enable: (inputs.nixpkgs.lib.nixosSystem {
     inherit system;
     modules = [
       nixos.host-identity
@@ -20,7 +20,7 @@ let
         standard-disk = {
           device = "/dev/vdb";
           impermanence = {
-            enable = true;
+            inherit enable;
             persist-mountpoint = "/state";
           };
         };
@@ -28,6 +28,8 @@ let
       }
     ];
   }).config;
+  fixture = mkFixture true;
+  disabled = mkFixture false;
   reset = fixture.boot.initrd.systemd.services.reset-root;
   ssh = fixture.ssh-host;
   roots = pkgs.writeShellApplication {
@@ -36,6 +38,10 @@ let
     text = inputs.self.data.read "features/standard-disk/roots.sh";
   };
 in
+assert !(disabled.fileSystems ? "/state");
+assert !(disabled.boot.initrd.systemd.services ? reset-root);
+assert !(disabled.systemd.timers ? prune-roots);
+assert disabled.ssh-host.hostKeyPath == "/etc/ssh/ssh_host_ed25519_key_fixture";
 # Force the full system assertions, including options removed by nixpkgs.
 assert builtins.isString fixture.system.build.toplevel.drvPath;
 assert builtins.elem "sysroot.mount" reset.requiredBy && builtins.elem "sysroot.mount" reset.before;
