@@ -87,8 +87,13 @@ order, from the share outward, and expect the refusal to be transient on the
 server side. Mount units do not retry, so a transient refusal latches as a failed
 unit; remount the share, then start the ingress, and only then expect the mesh to
 recover. Keep the Services dataset location in mind: it is a child of the Vault
-dataset, so its export path is nested and authorized to the LAN reservation
-address, which the NAS-facing address does not satisfy.
+ dataset, exported separately read/write to the LAN reservation address alone:
+ Vault stays read-only for the LAN, and TrueNAS refuses a second export of one
+ dataset to overlapping clients, so the child cannot be widened. Mount it through
+ the NAS LAN address. From the point-to-point address the mount succeeds only
+ because NFSv4 reuses a session an earlier share opened there, so the authorized
+ address is never presented and the mount silently depends on that share
+ mounting first.
 
 The whole `/var/lib` tree survives boot, including telemetry collected
 after migration. The recurring backup still excludes telemetry history and

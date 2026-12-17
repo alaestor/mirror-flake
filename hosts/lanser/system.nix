@@ -84,13 +84,24 @@ in
   };
 
   nas = {
+    # The point-to-point link carries the bulk shares. The `services` dataset is
+    # a child of Vault and is exported separately, read/write, to the Lanser LAN
+    # reservation alone: Vault stays read-only for the LAN, and TrueNAS will not
+    # export one dataset twice to overlapping clients, so that child cannot widen
+    # its authorized networks. Reach it through the NAS LAN address, so the
+    # client address is the one the export authorizes. Over the point-to-point
+    # link it is admitted only by reuse of a session an earlier share opened,
+    # which would tie the mount to mount order.
     server = "192.168.2.200";
     vault = {
       enable = true;
       readonly = true;
     };
     pocket.enable = true;
-    services.enable = true;
+    services = {
+      enable = true;
+      device = "${lan.nas}:/mnt/Vault/Storage/services";
+    };
   };
 
   telemetry = {
