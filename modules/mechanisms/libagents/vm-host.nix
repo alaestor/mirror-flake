@@ -249,7 +249,7 @@
           type = lib.types.listOf lib.types.str;
           default = [ ];
           example = lib.literalExpression ''
-            self.lib.agents.stateDirsFor "/home/user" [ "claude" ]
+            (self.lib.agents.codingVmContributionsFor "/home/user").stateDirs
           '';
           description = ''
             Host directories holding an agent's live state — sessions,
@@ -259,9 +259,8 @@
 
             Another contribution point, and deliberately *not* defaulted to
             anything: which directories exist is a harness fact
-            (`flake.lib.agents.stateDirs`), and this module is forbidden from
-            naming one. The host wires the two together, because the host is
-            what decides which harnesses are attached in the first place.
+            (`flake.lib.agents.vmContributionsFor`), and this module is forbidden from
+            naming one. The host opts into the bundle as a whole.
 
             Kept separate from `projectRoots` even though both become the
             same kind of share: the two answer different questions ("what may
@@ -290,7 +289,7 @@
         guestEnvironment = lib.mkOption {
           type = lib.types.attrsOf lib.types.str;
           default = { };
-          example = lib.literalExpression ''{ CLAUDE_CONFIG_DIR = "/home/user/.claude"; }'';
+          example = lib.literalExpression ''{ TOOL_CONFIG_DIR = "/home/user/.tool"; }'';
           description = ''
             Environment variables set in the guest. For values that must be
             *identical* on both sides — a harness that is told where its
@@ -299,14 +298,14 @@
 
             Opaque strings on purpose: this module passes them through
             without interpreting them, which is what lets the harness layer
-            own the meaning (`flake.lib.agents.environmentFor`).
+            own the meaning (`flake.lib.agents.vmContributionsFor`).
           '';
         };
 
         guestEtc = lib.mkOption {
           type = lib.types.attrsOf lib.types.path;
           default = { };
-          example = lib.literalExpression ''{ "codex/config.toml" = ./hooks.toml; }'';
+          example = lib.literalExpression ''{ "tool/config.toml" = ./hooks.toml; }'';
           description = ''
             Files placed in the guest's `/etc`, keyed by their `/etc`-relative
             path. For harness configuration that a vendor CLI only honours

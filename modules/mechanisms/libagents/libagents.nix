@@ -31,8 +31,9 @@
     table argument as `stateDirs`: the wrapper that binds it and the
     firewall rule that scopes it live on opposite sides of the Home
     Manager/NixOS split, and neither can read the other back.
-  - `environmentFor` — environment variables that must hold the *same* value
-    on the host and inside the guest, for one home directory.
+  - `vmContributionsFor` resolves named records through `resolveContributions`.
+    Select only the current harness for native settings. The compatibility
+    projection `environmentFor` combines every provider.
   - `sandboxWritableRootsFor` — the trees in which harness wrappers may start,
     shared with the host's agent VM declaration so its fixed shares cannot
     drift from the wrappers' admission check.
@@ -320,10 +321,12 @@ let
     antigravity.stateDirs = [ ".gemini/antigravity-cli" ];
   };
 
-  vmContributionsFor =
-    home: names:
+  vmContributionsFor = resolveContributions harnesses;
+
+  resolveContributions =
+    providers: home: names:
     let
-      selected = map (name: harnesses.${name} or (throw "unknown agent harness `${name}`")) names;
+      selected = map (name: providers.${name} or (throw "unknown agent harness `${name}`")) names;
     in
     {
       stateDirs = map (directory: "${home}/${directory}") (
@@ -538,6 +541,7 @@ in
       mkPrompt
       harnesses
       vmContributionsFor
+      resolveContributions
       stateDirs
       stateDirsFor
       localStateDirs

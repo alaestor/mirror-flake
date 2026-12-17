@@ -2,20 +2,25 @@
   Bundles the Claude Code, Codex, Antigravity CLI, and DeepSeek Harness
   modules for a user environment.
 */
-{ inputs, ... }:
+{ self, ... }:
+let
+  hm = self.modules.homeManager;
+  bundle = {
+    claude = hm.claude-code;
+    codex = hm.codex;
+    antigravity = hm.antigravity-cli;
+    deepseek = hm.deepseek-harness;
+  };
+in
 {
-  flake.modules.homeManager.ai-coding =
-    { lib, pkgs, ... }:
-    {
-      imports = with inputs.self.modules.homeManager; [
-        claude-code
-        codex
-        antigravity-cli
-        deepseek-harness
-      ];
+  # Directive logs are shared infrastructure, not a fifth harness.
+  flake.lib.agents.codingVmContributionsFor = home:
+    self.lib.agents.vmContributionsFor home ([ "directives" ] ++ builtins.attrNames bundle);
 
-      home.packages = [
-        pkgs.herdr
-      ];
+  flake.modules.homeManager.ai-coding =
+    { pkgs, ... }:
+    {
+      imports = builtins.attrValues bundle;
+      home.packages = [ pkgs.herdr ];
     };
 }

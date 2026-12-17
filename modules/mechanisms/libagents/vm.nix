@@ -73,14 +73,13 @@
 
     This function must never *name* one of those directories: which state a
     harness keeps, and where, is the harness layer's fact
-    (`flake.lib.agents.stateDirs`). Same for `guestEnvironment`, an opaque
+    (`flake.lib.agents.vmContributionsFor`). Same for `guestEnvironment`, an opaque
     attrset of `name = value` pairs written into the guest's
-    `environment.variables`; the host passes `CLAUDE_CONFIG_DIR` through it
-    without this layer learning what claude is.
+    `environment.variables`.
 
     The guest runs **no Home Manager**, and that is load-bearing rather than
     incidental: Home Manager symlinks at file granularity, so a guest
-    generation over the same shared `~/.claude` would rename the host
+    generation over the same shared `~/.tool` would rename the host
     generation's `settings.json` out of the way on every boot. The host's
     generation is the sole manager; the guest gets packages and wrappers only.
 
@@ -461,7 +460,7 @@ let
       };
 
       # Opaque to this layer by construction: the caller says
-      # `CLAUDE_CONFIG_DIR = ...`, this writes it out, and the VM never
+      # `TOOL_CONFIG_DIR = ...`, this writes it out, and the VM never
       # learns which harness cares. `mkDefault` so a guest-side module (a
       # channel or a harness wrapper) can still override
       # one without a conflict.

@@ -21,7 +21,7 @@
       # claude's state. Set here, not just in the wrapper, so a bare `claude`
       # or an editor extension agrees with the wrappers and the VM guest
       # (`agent-vm.guestEnvironment`) about where state lives.
-      claudeEnvironment = agents.environmentFor config.home.homeDirectory;
+      claudeEnvironment = (agents.vmContributionsFor config.home.homeDirectory [ "claude" ]).guestEnvironment;
 
       # Carries the host's rendered git config into the guest; see
       # `gitEnvironmentText`'s comment (`libagents.nix`) for why it is baked

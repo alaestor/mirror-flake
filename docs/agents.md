@@ -19,7 +19,7 @@ VM instead of falling back to native execution.
 | Harness feature | `flake.modules.homeManager.<harness>` | One CLI: its packages, prompt depths, settings, and the `sandbox` seam that hands a session to the isolation boundary. |
 | VM layer | `flake.lib.agents.mkAgentVm` | A guest NixOS configuration: shares, guest identity, sshd, and the guest half of each channel. |
 | Host mechanism | `flake.modules.nixos.agent-vm` | The single VM instance, the host half of each channel, session lifecycle, and the `agent-vm-session` entry point. |
-| Host | `host.<name>` and its fragments | Which harnesses are attached, which trees the agent may work on, and platform sizing. |
+| Host | `host.<name>` and its fragments | Whether to isolate the bundle, which trees the agent may work on, and platform sizing. |
 
 Harness features live in `modules/features/slop/`. The shared library and
 VM mechanism live in `modules/mechanisms/libagents/`. Installing a harness
@@ -47,11 +47,12 @@ guest and chooses which work trees to share. Identity and platform
 parameters (guest name, user, uid, vCPUs, memory, forwarded port) belong to the
 mechanism as defaults and to the host as policy.
 
-VM state is a harness fact, contributed by the host that attaches the harness.
-A standalone Home Manager environment is not evaluated during a NixOS rebuild,
-so the harness module cannot contribute it directly;
-`flake.lib.agents.vmContributionsFor` resolves the selected harness records into
-the VM's shared directories, guest-local directories, and environment.
+The `ai-coding` aspect pairs harness record names with Home Manager modules.
+It derives both the imports and `flake.lib.agents.codingVmContributionsFor`
+from that selection. A host enabling isolation supplies the owner's home path
+to this function, without evaluating standalone Home Manager. The result
+includes directive log storage, but managed Codex hooks are separate host and
+guest policy. Native settings select only their own harness record.
 
 The allowed work trees follow the same single-source rule. Harness wrappers use
 `flake.lib.agents.sandboxWritableRootsFor` for their admission check, and the
@@ -590,8 +591,9 @@ remote access and token-confirmed signing. The VM is not a credential boundary.
 
 **A new harness.** Build its wrappers through the shared factory, use
 `flake.lib.agents.mkVmSandbox` to hand `<name>-native` to the session entry
-point, add its state directories to the shared table, and have the host
-contribute them. If that is not roughly all it takes, the factory boundary is
+point, add its state record and pair it with the module in
+`modules/aspects/ai-coding.nix`. Review every new writable path in the wrapper
+test: all sessions in the shared guest gain access. If that is not roughly all it takes, the factory boundary is
 wrong; report it rather than working around it.
 
 **A new channel.** Add the constant, the guest half, and the host half. Decide

@@ -26,10 +26,7 @@ let
   configuration = inputs.unstable-home-manager.lib.homeManagerConfiguration {
     pkgs = pkgs.extend (_: _: { antigravity-cli = mockClient "agy"; });
     modules = [
-      inputs.self.modules.homeManager.claude-code
-      inputs.self.modules.homeManager.codex
-      inputs.self.modules.homeManager.antigravity-cli
-      inputs.self.modules.homeManager.deepseek-harness
+      inputs.self.modules.homeManager.ai-coding
       {
         home = {
           username = "agent-fixture";
@@ -48,6 +45,12 @@ let
     ];
   };
   cfg = configuration.config;
+  home = cfg.home.homeDirectory;
+  guest = agents.codingVmContributionsFor home;
+  resolve = agents.resolveContributions (agents.harnesses // {
+    other.guestEnvironment = _: { OTHER_CONFIG = "other"; };
+  }) home;
+  mixed = resolve [ "claude" "other" ];
   profiles = import (inputs.self.data.path "agents/subagent-profiles.nix");
   expectedRoles = pkgs.writeText "expected-agent-roles.json" (builtins.toJSON {
     roles = (import (inputs.self.data.path "programs/codex/agents.nix") { inherit profiles; }).roles;
@@ -83,9 +86,24 @@ assert builtins.all (row: row.id != "subagent-model-selection-settings") cfg.dee
 assert builtins.all (bundle: bundle.passthru.dshBundle or false) (
   builtins.attrValues cfg.deepseek-harness.vendoredBundles
 );
-assert pkgs.lib.count (path: path == "/home/fixture/.agents/memory") (
-  agents.stateDirsFor "/home/fixture" [ "claude" "codex" ]
-) == 1;
+assert mixed.guestEnvironment == {
+  CLAUDE_CONFIG_DIR = "${home}/.claude";
+  OTHER_CONFIG = "other";
+};
+assert cfg.home.sessionVariables.CLAUDE_CONFIG_DIR == mixed.guestEnvironment.CLAUDE_CONFIG_DIR;
+assert (resolve [ "claude" ]).guestEnvironment == {
+  inherit (cfg.home.sessionVariables) CLAUDE_CONFIG_DIR;
+};
+# Adding a writable share expands access for every session. Review it here.
+assert builtins.sort builtins.lessThan guest.stateDirs == map (dir: "${home}/${dir}") [
+  ".agents/memory"
+  ".cache/claude-cli-nodejs"
+  ".claude"
+  ".dsh"
+  ".gemini/antigravity-cli"
+  ".local/state/agent-directives"
+];
+assert map (entry: entry.path) guest.localStateDirs == [ "${home}/.codex" ];
 pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.git ]; } ''
   ${pkgs.lib.concatMapStringsSep "\n" (name: ''
     ${wrapper name}/bin/${name} --${name}-help > /dev/null

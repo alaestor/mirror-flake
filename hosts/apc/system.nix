@@ -9,13 +9,7 @@ let
   username = config.hostIdentity.primaryUser;
   home = "/home/${username}";
   agents = inputs.self.lib.agents;
-  vmContributions = agents.vmContributionsFor home [
-    "directives"
-    "claude"
-    "codex"
-    "antigravity"
-    "deepseek"
-  ];
+  vmContributions = agents.codingVmContributionsFor home;
   # noblesse offloads its builds here.
   remoteBuildUser = "nixremote";
   remoteBuildServe = pkgs.writeShellScript "nix-remote-serve" ''
