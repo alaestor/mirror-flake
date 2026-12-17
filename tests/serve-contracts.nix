@@ -199,6 +199,30 @@ let
 
   cases = [
     {
+      name = "bitmagnet";
+      module = {
+        imports = [ nixos.serve-bitmagnet ];
+        services.postgresql.settings.port = 15432;
+      };
+      hardenedUnits = [ "bitmagnet" ];
+      activationPaths = [
+        [ "services" "bitmagnet" "enable" ]
+        [ "services" "postgresql" "enable" ]
+        [ "security" "apparmor" "enable" ]
+      ];
+      enabledConfig.namespace = "fixture";
+      enabledInterfaces.fixture-br = {
+        allowedTCPPorts = [ 15432 ];
+        allowedUDPPorts = [ ];
+        allowedTCPPortRanges = [ ];
+        allowedUDPPortRanges = [ ];
+      };
+      enabledAssertions = [ (config: {
+        assertion = config.services.bitmagnet.settings.postgres.port == 15432;
+        message = "Bitmagnet must connect to the configured PostgreSQL port";
+      }) ];
+    }
+    {
       name = "caddy";
       hardenedUnits = [ "caddy" ];
       module = nixos.serve-caddy;
@@ -469,30 +493,7 @@ let
     }
   ];
 
-  bitmagnetDisabled = harness.evaluate [ nixos.serve-bitmagnet ];
-  bitmagnetEnabled = harness.evaluate [
-    nixos.serve-bitmagnet
-    {
-      serve.bitmagnet = { enable = true; namespace = "fixture"; };
-      services.postgresql.settings.port = 15432;
-    }
-  ];
-
-  serviceAssertions = lib.concatMap harness.serviceCase cases ++ [
-    {
-      assertion = !bitmagnetDisabled.services.postgresql.enable
-        && bitmagnetDisabled.networking.firewall.interfaces == { };
-      message = "serve-bitmagnet provisions database access while disabled";
-    }
-    {
-      assertion = bitmagnetEnabled.services.postgresql.enable
-        && bitmagnetEnabled.services.bitmagnet.settings.postgres.port == 15432
-        && lib.mapAttrs (_: iface: iface.allowedTCPPorts)
-          bitmagnetEnabled.networking.firewall.interfaces == { fixture-br = [ 15432 ]; }
-        && bitmagnetEnabled.networking.firewall.allowedTCPPorts == [ ];
-      message = "serve-bitmagnet must open the effective PostgreSQL port only on its namespace bridge";
-    }
-  ];
+  serviceAssertions = lib.concatMap harness.serviceCase cases;
 
   domainDisabled = harness.evaluate [ nixos.domain-0x04 ];
   domainStatic = harness.evaluate [

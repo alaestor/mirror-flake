@@ -3,7 +3,11 @@ let
   lib = inputs.nixpkgs.lib;
   config = (lib.nixosSystem {
     inherit system;
-    modules = [ inputs.self.modules.nixos.server-hardening ];
+    modules = [
+      inputs.self.modules.nixos.server-hardening
+      # Distinguish enforced policy from the upstream default.
+      { networking.firewall.enable = false; }
+    ];
   }).config;
   sysctl = config.boot.kernel.sysctl;
   checks = [

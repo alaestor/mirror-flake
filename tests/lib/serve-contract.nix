@@ -2,6 +2,13 @@
 let
   lib = inputs.nixpkgs.lib;
   evaluate = modules: (lib.nixosSystem { inherit system modules; }).config;
+  ports = rules: {
+    inherit (rules) allowedTCPPorts allowedUDPPorts allowedTCPPortRanges allowedUDPPortRanges;
+  };
+  ingress = config:
+    let firewall = config.networking.firewall;
+    in ports firewall // { interfaces = lib.mapAttrs (_: ports) firewall.interfaces; };
+  baseline = ingress (evaluate [ ]);
   hardeningFailures = config: map (a: a.message) (
     builtins.filter (a: !a.assertion && lib.hasPrefix "serviceHardening:" a.message) config.assertions
   );
@@ -17,6 +24,7 @@ in
       activationPaths,
       hardenedUnits,
       enabledConfig ? { },
+      enabledInterfaces ? { },
       enabledAssertions ? [ ],
     }:
     let
@@ -32,12 +40,8 @@ in
         message = "serve-${name} is not disabled by default";
       }
       {
-        assertion = disabled.networking.firewall.allowedTCPPorts == [ ];
-        message = "serve-${name} opens public TCP ingress while disabled";
-      }
-      {
-        assertion = disabled.networking.firewall.allowedUDPPorts == [ ];
-        message = "serve-${name} opens public UDP ingress while disabled";
+        assertion = ingress disabled == baseline;
+        message = "serve-${name} changes firewall openings while disabled";
       }
       {
         assertion = disabled.serviceHardening.units == { };
@@ -48,12 +52,8 @@ in
         message = "serve-${name} does not enroll its expected units";
       }
       {
-        assertion = enabled.networking.firewall.allowedTCPPorts == [ ];
-        message = "serve-${name} independently opens public TCP ingress";
-      }
-      {
-        assertion = enabled.networking.firewall.allowedUDPPorts == [ ];
-        message = "serve-${name} independently opens public UDP ingress";
+        assertion = ingress enabled == (baseline // { interfaces = baseline.interfaces // enabledInterfaces; });
+        message = "serve-${name} has unexpected firewall openings";
       }
     ]
     ++ map (message: { assertion = false; inherit message; }) (hardeningFailures enabled)
