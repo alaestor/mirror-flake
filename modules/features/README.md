@@ -31,12 +31,12 @@ Reusable local LLM inference host feature backed by InfereNix.
 
 Declares the `inferenix` flake input beside its sole consumer, configures
 `services.inferenix.qwen38` and/or `services.inferenix.qwen4` systemd units
-with Nix-generated `--env-file` configs and optional Qwen-Image-2.1-Turbo
+with TOML configs and optional Qwen-Image-2.1-Turbo
 image generation (`sd-cli`), optionally opens their ports on a
 single firewall interface (such as `tailscale0`), enforces mutual exclusion
 when multiple models are configured, grants the service user passwordless
 polkit control over enabled units, and installs the `inference` management
-helper (`start`, `stop`, `restart`, `status`, `logs`, `prepare`, `env`,
+helper (`start`, `stop`, `restart`, `status`, `logs`, `prepare`, `config`,
 `list`).
 
 ## isolive-minimal
@@ -272,6 +272,9 @@ through sudo; Droid runs it without elevation. It inspects standard system,
 per-user, and XDG profile directories, including the caller's XDG_STATE_HOME.
 `--clean-roots` also unregisters aged build-result and direnv roots, leaving
 project symlinks and manual roots alone. Store GC itself is not age-limited.
+`ts-sock` toggles durable OpenSSH ControlMaster sockets at
+`~/.ssh/<hostname>_<username>.sock` for tailnet hosts, lists active sockets
+with `--list`, and durably closes or cleans all managed sockets with `--exit`.
 
 ## steam-gaming
 

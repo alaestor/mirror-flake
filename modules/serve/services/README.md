@@ -1,3 +1,23 @@
+## bitmagnet
+
+Bitmagnet DHT indexer and torrent search engine confined to a WireGuard VPN
+namespace, sharing the namespace with qBittorrent when present. Bitmagnet
+crawls the DHT (it does not scrape tracker websites) and serves a web UI and
+GraphQL API. Its Postgres index runs on the host and is reached over the
+namespace's private veth, exempt from the tunnel kill switch.
+
+This is a private host service, not a public domain composition. Ingress
+policy (which networks may reach the mapped ports) stays with the namespace
+owner or the host. Bitmagnet opens the PostgreSQL port on its private
+host-side bridge for the database connection.
+
+r,
+# Qt-free Go binary, but shared libraries must still map executable.
+${builtins.storeDir}/*
+
+mr,
+${builtins.storeDir}/*
+
 ## caddy
 
 Shared Caddy instance built with the Cerberus challenge plugin.

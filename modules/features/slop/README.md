@@ -33,6 +33,17 @@ bundles; external npm/Git specs install on first launch. Unmanaged profiles
 such as `web` are never taken over and remain available for imperative
 prototyping (`ds -- --profile web`).
 
+Agent presets are carried by such bundles: the vendored `lean-preset` and
+`lean-subagents-preset` bundles declare the `lean` and `lean-subagents`
+presets. Presets only mount the delegation tools; whether a child may run on
+a route other than the parent's is a Host setting, so
+`deepseek-harness.subagent` owns the depth, child capacity, and the exact
+provider/model routes a profile authorizes. The route list names models a host
+exposes, so it is contributed by the host-user fragment beside the providers
+that declare them. Values written into a `managed` profile's
+`cordis.patch.yml` are the deployment base: the UI writes user edits to that
+file, and the next Nix sync replaces them.
+
 `$DSH_HOME` (`~/.dsh`) is a shared state directory rather than a guest-local
 volume, which keeps sessions, credentials, and materialized profiles visible
 on both sides. See `stateDirs.deepseek` in `libagents.nix` for the SQLite
