@@ -78,6 +78,17 @@ in
     description = "Explicit port assignments grouped by host, plus shared protocol and endpoint ports.";
   };
 
+  options.flake.fleet.nixCache = mkOption {
+    description = "Public binary cache endpoint and active signing-key rotation.";
+    type = types.submodule {
+      options = {
+        authority = mkOption { type = types.nonEmptyStr; description = "Cache DNS name and signing authority."; };
+        port = mkOption { type = fixedPort; description = "Client-facing HTTP port from the port plan."; };
+        rotation = mkOption { type = types.ints.positive; description = "Active signing-key rotation counter."; };
+      };
+    };
+  };
+
   options.flake.fleet.logging = mkOption {
     description = "Shared maximum log age and local journal resource limits.";
     type = types.submodule {

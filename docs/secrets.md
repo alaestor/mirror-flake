@@ -168,8 +168,10 @@ signing keys must never enter the repository or Nix store.
 
 `flake.modules.nixos.local-cache` and
 `flake.modules.nixOnDroid.local-cache` are enabled on import. They default to
-the shared tailnet cache endpoint and trust the corresponding first-rotation
-public key. The client and server use the same [port assignment](ports.md).
+the authority, [port](ports.md), and rotation in `fleet.nixCache`. The serving
+host passes the same record to the service. Provision and track both new key
+files before advancing the fleet rotation; a signer-only override does not
+change client trust.
 If that public file is absent, they warn and leave the existing
 substituters unchanged. `flake.modules.nixos.serve-nix-cache` is the separate,
 disabled-by-default service that exposes a host's store through `nix-serve`.

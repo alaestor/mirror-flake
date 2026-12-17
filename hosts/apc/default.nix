@@ -12,6 +12,7 @@
       ports = fleet.ports.apc;
     })
     (import ./system.nix {
+      inherit (fleet) nixCache;
       inherit inputs;
       lan = fleet.lan;
       ports = fleet.ports.apc;

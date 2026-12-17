@@ -1,4 +1,4 @@
-{ inputs, lan, ports }:
+{ inputs, lan, nixCache, ports }:
 {
   config,
   lib,
@@ -60,7 +60,7 @@ in
 
   serve.nix-cache = {
     enable = true;
-    port = ports.nix-cache;
+    inherit (nixCache) authority port rotation;
     backendPort = ports.nix-cache-backend;
     privateInterface = "tailscale0";
   };

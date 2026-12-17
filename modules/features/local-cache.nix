@@ -2,7 +2,7 @@
   # local-cache
 
   Exports enabled-on-import NixOS and Nix-on-Droid modules for a trusted HTTP
-  binary cache. Defaults target APC's tailnet cache and first signing-key
+  binary cache. Defaults follow the fleet cache endpoint and signing-key
   rotation. If the public key has not been committed yet, the module warns and
   leaves Nix's substituters unchanged.
 */
@@ -12,17 +12,17 @@ let
   options = config: {
     authority = lib.mkOption {
       type = lib.types.str;
-      default = "apc.${self.fleet.tailnets."0x04cc".dnsSuffix}";
+      default = self.fleet.nixCache.authority;
       description = "DNS name of the trusted local binary cache.";
     };
     port = lib.mkOption {
       type = lib.types.port;
-      default = self.fleet.ports.apc.nix-cache;
+      default = self.fleet.nixCache.port;
       description = "HTTP port of the trusted local binary cache.";
     };
     rotation = lib.mkOption {
       type = lib.types.ints.positive;
-      default = 1;
+      default = self.fleet.nixCache.rotation;
       description = "Trusted cache signing-key rotation counter.";
     };
     keyName = lib.mkOption {
