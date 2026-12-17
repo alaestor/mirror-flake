@@ -1,6 +1,13 @@
 { inputs, pkgs, system }:
 let
   lib = inputs.nixpkgs.lib;
+  ports = {
+    forgejo = 18581;
+    gateway = 18583;
+    matrix = 18584;
+    headscale = 18585;
+    headplane = 18586;
+  };
   fixture = adminAllowedCIDRs: (lib.nixosSystem {
     inherit system;
     modules = [
@@ -14,19 +21,19 @@ let
             root = toString (pkgs.writeTextDir "index.html" "static-fixture");
           };
           headscale = { enable = true; inherit adminAllowedCIDRs; };
-          forgejo = { enable = true; port = 18581; };
+          forgejo = { enable = true; port = ports.forgejo; };
           llm-gateway = {
             enable = true;
-            port = 18581;
+            port = ports.gateway;
             keysFile = "/run/secrets/fixture-llm-gateway-keys.json";
             backends.fixture.url = "http://127.0.0.1:18582";
           };
-          matrix = { enable = true; port = 18581; };
+          matrix = { enable = true; port = ports.matrix; };
           cinny.enable = true;
         };
         services = {
-          headscale.port = 18581;
-          headplane.settings.server.port = 18581;
+          headscale.port = ports.headscale;
+          headplane.settings.server.port = ports.headplane;
         };
       }
     ];
@@ -37,6 +44,7 @@ let
 in
 pkgs.runCommand "domain-ingress-test" {
   nativeBuildInputs = [ pkgs.python3 ];
+  DOMAIN_BACKENDS = builtins.toJSON ports;
   DOMAIN_CADDY = lib.getExe denied.services.caddy.package;
   DOMAIN_CONFIGS = builtins.toJSON (lib.mapAttrs (_: config:
     config.environment.etc."caddy/caddy_config".source

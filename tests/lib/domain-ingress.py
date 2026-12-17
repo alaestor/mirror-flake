@@ -21,7 +21,7 @@ from urllib.request import Request, build_opener, ProxyHandler
 
 class Backend(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = f"backend:{self.command}:{self.path}".encode()
+        body = f"backend:{self.server.identity}:{self.command}:{self.path}".encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -107,17 +107,25 @@ def serving(source):
                 process.wait(timeout=10)
 
 
-backend = ThreadingHTTPServer(("127.0.0.1", 18581), Backend)
-thread = threading.Thread(target=backend.serve_forever, daemon=True)
-thread.start()
-try:
+with contextlib.ExitStack() as stack:
+    for identity, backend_port in json.loads(os.environ["DOMAIN_BACKENDS"]).items():
+        backend = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", backend_port), Backend))
+        backend.identity = identity
+        thread = threading.Thread(target=backend.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        stack.callback(thread.join, timeout=5)
+        stack.callback(backend.shutdown)
+
     for name, source in json.loads(os.environ["DOMAIN_CONFIGS"]).items():
         with serving(source) as port:
             for path in ["/admin", "/admin/", "/admin/settings"]:
                 status, body = request(port, "headscale.0x04.cc", path)
                 assert status == (200 if name == "allowed" else 403), (name, path, status, body)
-                assert body.startswith("backend:") == (name == "allowed"), (name, path, body)
-            assert request(port, "headscale.0x04.cc", "/machine/register") == (200, "backend:GET:/machine/register")
+                if name == "allowed":
+                    assert body == f"backend:headplane:GET:{path}", (path, body)
+                else:
+                    assert not body.startswith("backend:"), (name, path, body)
+            assert request(port, "headscale.0x04.cc", "/machine/register") == (200, "backend:headscale:GET:/machine/register")
             if name != "allowed":
                 # Spoof an address inside the other fixture's allowlist, not
                 # merely another denied address.
@@ -131,12 +139,12 @@ try:
                     ("/owner/repo/info/lfs/objects/batch", "POST"),
                     ("/api/v1/version", "GET"),
                 ]:
-                    assert request(port, "git.0x04.cc", path, method) == (200, f"backend:{method}:{path}"), path
+                    assert request(port, "git.0x04.cc", path, method) == (200, f"backend:forgejo:{method}:{path}"), path
                 for path in ["/owner/repo", "/api/v10/version", "/owner/repo/info/lfs-not"]:
                     status, body = request(port, "git.0x04.cc", path)
                     assert status == 200 and "Cerberus" in body and not body.startswith("backend:"), path
                 for path in ["/_matrix/client/versions", "/_matrix/federation/v1/version", "/_synapse/client/session"]:
-                    assert request(port, "matrix.0x04.cc", path) == (200, f"backend:GET:{path}"), path
+                    assert request(port, "matrix.0x04.cc", path) == (200, f"backend:matrix:GET:{path}"), path
                 assert "Cerberus" in request(port, "matrix.0x04.cc", "/")[1]
                 status, body = request(port, "0x04.cc", "/.well-known/matrix/server")
                 assert status == 200 and json.loads(body) == {"m.server": "matrix.0x04.cc:8448"}
@@ -146,12 +154,8 @@ try:
                     ("/v1/models", "GET"),
                     ("/v1/chat/completions", "POST"),
                 ]:
-                    assert request(port, "llm.0x04.cc", path, method) == (200, f"backend:{method}:{path}"), path
+                    assert request(port, "llm.0x04.cc", path, method) == (200, f"backend:gateway:{method}:{path}"), path
                 for path in ["/", "/healthz", "/metrics"]:
                     status, body = request(port, "llm.0x04.cc", path)
                     assert status == 404 and not body.startswith("backend:"), (path, status, body)
             print(f"PASS: production domain routes, admin allowlist={name}")
-finally:
-    backend.shutdown()
-    backend.server_close()
-    thread.join(timeout=5)
