@@ -1,53 +1,28 @@
 /**
-  A disko configuration set up with interactive LUKS and BTRFS for easy reuse.
-  Persistent swap optional and preconfigured with `/root` `/nix` and `/persist`
-  subvolumes for compatibility with impermanence et al.
+  GPT, EFI and LUKS with separate Btrfs root, Nix and optional persist and swap
+  subvolumes. With impermanence enabled, each boot atomically exchanges root
+  with an empty subvolume before sysroot.mount. Retired roots include nested
+  subvolumes but not other mounts. They are recovery archives, not backups or
+  bootable rollbacks. Disabling this feature also removes the persist mount.
 
-  ## Semi-Impermanence
-
-  When `impermanence.enable = true;` and with `old-roots-retention-days`, old root
-  subvolumes are moved to `/old_roots/<timestamp>/` on each boot and pruned after
-  the retention period. These are accessible by mounting the BTRFS device.
-
-  ### Accessing old roots
+  To recover a file, stop prune-roots.timer and prune-roots.service, then mount
+  the top level read-only under a private directory:
 
   ```bash
-  sudo mkdir -p /mnt/btrfs
-  sudo mount /dev/mapper/<luks-name> /mnt/btrfs
-  ls /mnt/btrfs/old_roots/
-  sudo umount /mnt/btrfs
+  sudo mkdir -p -m700 /run/recovery
+  sudo mkdir /run/recovery/top
+  sudo mount -t btrfs -o ro,subvolid=5 /dev/mapper/crypted /run/recovery/top
+  sudo ls /run/recovery/top/old_roots
+  # Copy the required files, then:
+  sudo umount /run/recovery/top
+  sudo systemctl start prune-roots.timer
   ```
 
-  ### Restore files from an old root
-
-  Mount the top-level Btrfs filesystem as above and copy the required files from
-  `/mnt/btrfs/old_roots/<timestamp>/`.
-
-  ### Manually delete old roots
-
-  ```bash
-  sudo mkdir -p /mnt/btrfs
-  sudo mount /dev/mapper/<luks-name> /mnt/btrfs
-  sudo btrfs subvolume delete --recursive /mnt/btrfs/old_roots/<timestamp>
-  sudo umount /mnt/btrfs
-  ```
-
-  ### Booting old roots (nope)
-
-  Replacing the `root` subvolume itself is not a temporary rollback: with
-  impermanence enabled, it will be archived and replaced again during the
-  next boot. To boot a restored root, first deploy a configuration with
-  `impermanence.enable = false`, then replace `root` while booted from
-  external media.
-
-  **Retained roots should be viewed as **recovery archives**, not bootable rollbacks.**
-
-  ### Future Improvements
-
-  These operations, and more, may be made into interactive quality-of-life
-  applications in the future.
+  Names are pending-ID until the first synchronized sweep, then UNIXTIME-ID.
+  Legacy archives need manual review. Monitor Btrfs data and metadata space;
+  if rotation cannot allocate a new root, free space from rescue media.
 */
-{lib, inputs, ...}:
+{lib, inputs, self, ...}:
 let
   module-name = "standard-disk";
 in with lib;
@@ -67,7 +42,18 @@ in with lib;
 
   # I don't need to run disko stand-alone, so for now I'll keep things simple and tightly coupled.
   # The alternative would be to use the flake-parts disko module (flake.diskoConfigurations)
-  flake.modules.nixos."${module-name}" = {config, pkgs, ...} : let cfg = config.${module-name}; in
+  flake.modules.nixos."${module-name}" =
+    { config, pkgs, ... }:
+    let
+      cfg = config.${module-name};
+      imp = cfg.impermanence;
+      retention = imp.old-roots-retention-days;
+      rootTools = with pkgs; [ btrfs-progs coreutils util-linux ];
+      roots = action: ''
+        set -- ${action} ${escapeShellArg "/dev/mapper/${cfg.luks-name}"} ${if retention == null then "null" else toString retention}
+        ${self.data.read "features/standard-disk/roots.sh"}
+      '';
+    in
   {
     options."${module-name}" = {
 
@@ -114,12 +100,14 @@ in with lib;
         enable = mkEnableOption "Impermanence (ephemeral root)";
 
         old-roots-retention-days = mkOption {
-          type = types.nullOr types.int;
+          type = types.nullOr types.ints.positive;
           default = 30;
           description = ''
-            How many days to keep old root subvolumes around for rollback.
-            - `null` means the root subvolume is deleted and recreated on every boot.
-            - An integer means old roots are pruned after this many days.
+            Minimum days of recovery after the first time-synchronized sweep.
+            The two newest roots are always retained; there is no count cap.
+            With `null`, newly retired roots are marked for deletion on the
+            next post-boot sweep without a grace period. Older retained roots
+            are left alone until retention is re-enabled.
           '';
         };
 
@@ -222,65 +210,47 @@ in with lib;
 
       # Reset the root subvolume after LUKS is unlocked but before systemd mounts it
       # as /sysroot. This must be an initrd unit rather than a legacy stage-1 hook.
-      boot.initrd.systemd = mkIf cfg.impermanence.enable {
-        enable = true;
-        services.reset-root = let
-          mapperDevice = "/dev/mapper/${cfg.luks-name}";
-        in {
-          description = "Reset the ephemeral Btrfs root subvolume";
-          wantedBy = [ "initrd.target" ];
-          requires = [ "cryptsetup.target" ];
-          after = [ "cryptsetup.target" ];
-          before = [ "sysroot.mount" ];
-          unitConfig.DefaultDependencies = false;
-          path = with pkgs; [
-            btrfs-progs
-            coreutils
-            findutils
-            util-linux
-          ];
-          serviceConfig.Type = "oneshot";
-          script = ''
-            mkdir -p /btrfs_tmp
-            mount -t btrfs ${mapperDevice} /btrfs_tmp
-            trap 'umount /btrfs_tmp' EXIT
+      boot.initrd.systemd.services.reset-root = mkIf imp.enable {
+        description = "Reset the ephemeral Btrfs root subvolume";
+        requiredBy = [ "sysroot.mount" ];
+        before = [ "sysroot.mount" ];
+        requires = [ "cryptsetup.target" ];
+        after = [ "cryptsetup.target" ];
+        unitConfig.DefaultDependencies = false;
+        path = rootTools;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = roots "rotate";
+      };
 
-            ${optionalString (cfg.impermanence.old-roots-retention-days != null) ''
-              if [[ -e /btrfs_tmp/root ]]; then
-                mkdir -p /btrfs_tmp/old_roots
-                timestamp=$(date --date="@$(stat -c %Y /btrfs_tmp/root)" "+%Y-%m-%d_%H:%M:%S")
-                mv /btrfs_tmp/root "/btrfs_tmp/old_roots/$timestamp"
-              fi
-
-              while IFS= read -r old_root; do
-                btrfs subvolume delete --recursive "$old_root"
-              done < <(
-                find /btrfs_tmp/old_roots \
-                  -mindepth 1 -maxdepth 1 -type d \
-                  -mtime +${toString cfg.impermanence.old-roots-retention-days} \
-                  -print
-              )
-            ''}
-
-            ${optionalString (cfg.impermanence.old-roots-retention-days == null) ''
-              if [[ -e /btrfs_tmp/root ]]; then
-                btrfs subvolume delete --recursive /btrfs_tmp/root
-              fi
-            ''}
-
-            btrfs subvolume create /btrfs_tmp/root
-          '';
+      systemd.timers.prune-roots = mkIf imp.enable {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "5min";
+          OnUnitActiveSec = "1h";
         };
       };
 
-      # Make /persist available early so impermanence's bind mounts can be set up
-      # during boot, not just after the system is fully up.
-      fileSystems."${cfg.impermanence.persist-mountpoint}" = mkIf cfg.impermanence.enable {
-        device = "/dev/mapper/${cfg.luks-name}";
-        fsType = "btrfs";
-        options = [ "subvol=persist" ];
-        neededForBoot = true;
+      systemd.services.prune-roots = mkIf imp.enable {
+        description = "Expire retired Btrfs roots";
+        after = [ "multi-user.target" ];
+        path = rootTools ++ [ pkgs.systemd ];
+        serviceConfig = {
+          Type = "oneshot";
+          PrivateMounts = true;
+        };
+        script = optionalString (retention != null) ''
+          if [[ $(timedatectl show -p NTPSynchronized --value) != yes ]]; then
+            echo "Deferring archive maintenance until the clock is synchronized"
+            exit 0
+          fi
+        '' + roots "prune";
       };
+
+      # Disko owns the device, filesystem type and subvolume options.
+      fileSystems."${imp.persist-mountpoint}".neededForBoot = mkIf imp.enable true;
 
       # Impermanence: declare what to persist.
       environment.persistence."${cfg.impermanence.persist-mountpoint}" = mkIf cfg.impermanence.enable {
