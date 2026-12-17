@@ -185,6 +185,13 @@ units for every declared namespace, even with `enable = false`. An enabled
 service rejects an explicitly disabled namespace. To use separate tunnels,
 set each service's `namespace` and supply the corresponding host policy.
 
+Keep the guard local rather than maintaining a fork or vendored copy of
+the networking module for one condition. Prefer a fixed upstream pin when
+available. Before dropping the guard, evaluate all four consumer combinations:
+with both off, expect no active namespace or tunnel units. With either or
+both on, expect one shared namespace and tunnel, with only the
+selected consumer units attached.
+
 Bitmagnet connects to local PostgreSQL through `/run/postgresql` using peer
 authentication. Keep its Unix account and database role aligned. The configured
 PostgreSQL port selects the socket filename, even when TCP is disabled. The
