@@ -12,6 +12,13 @@ let
   standaloneUsername = "standalone-user";
   serviceUsername = "fixture-service";
 
+  # A fresh import of the same nixpkgs revision cannot supply this package.
+  hostPackages = {
+    nixpkgs.overlays = [
+      (_: prev: { hostOnlyMarker = prev.writeText "host-only-marker" "fixture"; })
+    ];
+  };
+
   attachedModule =
     { lib, pkgs, ... }:
     {
@@ -22,7 +29,7 @@ let
 
       config = {
         test.attached = "explicit-module";
-        home.packages = [ pkgs.hello ];
+        home.packages = [ pkgs.hostOnlyMarker ];
       };
     };
 
@@ -47,6 +54,7 @@ let
       primaryUser = integratedUsername;
 
       modules = [
+        hostPackages
         ({ lib, ... }: {
           system.stateVersion = lib.mkDefault "23.11";
           nix.settings.experimental-features = [ "fetch-closure" ];
@@ -84,7 +92,7 @@ let
       nixpkgs = inputs.unstable-nixpkgs;
       description = "Integrated-only Home environment registry test fixture.";
       primaryUser = integratedUsername;
-      modules = [ { system.stateVersion = "25.05"; } ];
+      modules = [ hostPackages { system.stateVersion = "25.05"; } ];
       userEnvironment.${integratedUsername} = {
         mode = "integrated";
         modules = [ attachedModule ];
@@ -105,6 +113,7 @@ let
   };
 
   nixosConfig = fixture.nixosConfigurations.${hostName}.config;
+  marker = fixture.nixosConfigurations.${hostName}.pkgs.hostOnlyMarker;
   integrated = nixosConfig.home-manager.users.${integratedUsername};
   standalone = fixture.homeConfigurations."${standaloneUsername}@${hostName}".config;
   integratedOnlyPackages =
@@ -186,8 +195,8 @@ let
       message = "standalone environment did not receive its default home directory";
     }
     {
-      assertion = hasPackage pkgs.hello integrated.home.packages
-        && hasPackage pkgs.hello standalone.home.packages;
+      assertion = hasPackage marker integrated.home.packages
+        && hasPackage marker standalone.home.packages;
       message = "activation modes did not install the attached module's package from the host package set";
     }
     {
