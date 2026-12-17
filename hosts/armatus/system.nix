@@ -5,6 +5,8 @@ let
   inferenixConfig = inputs.self.data.path "features/inference/inferenix-armatus.toml";
 in
 {
+  security.apparmor.enable = true;
+
   inference = {
     defaultModel = "qwen4";
 
