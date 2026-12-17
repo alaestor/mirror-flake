@@ -34,6 +34,16 @@ let
   dashboard = inputs.self.data.readJSON "features/telemetry/dashboards/fleet.json";
   panel =
     id: lib.findFirst (p: p.id == id) (throw "Missing telemetry panel ${toString id}") dashboard.panels;
+  query = id: lib.replaceStrings
+    [ "\${host:regex}" "$__range" "$__rate_interval" ]
+    [ "alpha|beta" "4m" "4m" ]
+    (builtins.head (panel id).targets).expr;
+  queryTests = pkgs.replaceVars ./telemetry/queries.yaml {
+    uptime = query 16;
+    cpu = query 17;
+    memory = query 18;
+    temperature = query 19;
+  };
   variable =
     name:
     lib.findFirst (
@@ -54,10 +64,7 @@ let
       && (panel 16).fieldConfig.defaults.max == 100
       && (panel 16).fieldConfig.defaults.unit == "percent"
       && (builtins.head (panel 16).targets).instant
-      && !(builtins.head (panel 16).targets).range
-      && (builtins.head (panel 16).targets).expr
-        == "100 * avg_over_time(up{job=\"node\",host=~\"\${host:regex}\"}[$__range])"
-      && (builtins.head (panel 16).targets).legendFormat == "{{host}}";
+      && !(builtins.head (panel 16).targets).range;
     hostSelection = (variable "host").multi && (variable "host").includeAll
       && (panel 11).repeat == "host";
     currentMetrics = builtins.all (id:
@@ -65,11 +72,7 @@ let
       && (builtins.head (panel id).targets).instant
       && lib.hasInfix "\${host:regex}" (builtins.head (panel id).targets).expr
     ) [ 17 18 19 ];
-    cpuQuery = lib.hasInfix "rate(node_cpu_seconds_total" (builtins.head (panel 17).targets).expr;
-    memoryQuery = lib.hasInfix "node_memory_MemAvailable_bytes" (builtins.head (panel 18).targets).expr;
-    temperatureQuery = lib.hasInfix "max by (host) (node_hwmon_temp_celsius" (builtins.head (panel 19).targets).expr;
     defaultSeverity = (variable "journal_severity").current.value == "[0-4]";
-    hostLegend = (builtins.head (panel 4).targets).legendFormat == "{{host}}";
     eventOverviews = !(builtins.any (p: p.type == "logs") dashboard.panels)
       && builtins.all (p:
         p.type == "fleet-event-families-panel"
@@ -149,6 +152,7 @@ pkgs.runCommand "telemetry-config-validation"
   }
   ''
     alloy validate "$config"
+    promtool test rules ${queryTests}
     promtool check config "$prometheusConfig"
     EVENT_PANEL_MODEL=${builtins.path { path = inputs.self.data.path "features/telemetry/event-panel/model.js"; }} \
       node --test ${./telemetry/event-panel.test.cjs}

@@ -1,0 +1,50 @@
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node",host="alpha"}'
+        values: '0 1 0 1 1'
+      - series: 'up{job="node",host="beta"}'
+        values: '1 0 _ 1 _'
+      - series: 'up{job="node",host="outside"}'
+        values: '1x4'
+      - series: 'node_cpu_seconds_total{job="node",host="alpha",mode="idle",cpu="0"}'
+        values: '0+15x4'
+      - series: 'node_cpu_seconds_total{job="node",host="alpha",mode="idle",cpu="1"}'
+        values: '0+45x4'
+      - series: 'node_cpu_seconds_total{job="node",host="beta",mode="idle",cpu="0"}'
+        values: '0+15x4'
+      - series: 'node_cpu_seconds_total{job="node",host="alpha",mode="user",cpu="0"}'
+        values: '0+0x4'
+      - series: 'node_memory_MemAvailable_bytes{job="node",host="alpha"}'
+        values: '10x4'
+      - series: 'node_memory_MemTotal_bytes{job="node",host="alpha"}'
+        values: '40x4'
+      - series: 'node_memory_MemTotal_bytes{job="node",host="beta"}'
+        values: '80x4'
+      - series: 'node_hwmon_temp_celsius{job="node",host="alpha",sensor="1"}'
+        values: '30x4'
+      - series: 'node_hwmon_temp_celsius{job="node",host="alpha",sensor="2"}'
+        values: '65x4'
+      - series: 'node_hwmon_temp_celsius{job="node",host="beta",sensor="1"}'
+        values: '50x4'
+    promql_expr_test:
+      - expr: '@uptime@'
+        eval_time: 4m
+        exp_samples:
+          - {labels: '{host="alpha",job="node"}', value: 75}
+          - {labels: '{host="beta",job="node"}', value: 50}
+      - expr: '@cpu@'
+        eval_time: 4m
+        exp_samples:
+          - {labels: '{host="alpha"}', value: 50}
+          - {labels: '{host="beta"}', value: 75}
+      - expr: '@memory@'
+        eval_time: 4m
+        exp_samples:
+          - {labels: '{host="alpha",job="node"}', value: 75}
+      - expr: '@temperature@'
+        eval_time: 4m
+        exp_samples:
+          - {labels: '{host="alpha"}', value: 65}
+          - {labels: '{host="beta"}', value: 50}
