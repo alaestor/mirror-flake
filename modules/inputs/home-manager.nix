@@ -1,5 +1,5 @@
 /** Declares the stable and unstable Home Manager flake inputs, tracking the matching nixpkgs channels. */
-{ config, inputs, ... }:
+{ config, ... }:
 {
 
   nucleus.inputs = {
@@ -11,13 +11,5 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "unstable-nixpkgs";
     };
-  };
-
-  flake.modules.nixos.stable-home-manager = {
-    imports = [ inputs.stable-home-manager.nixosModules.home-manager ];
-  };
-
-  flake.modules.nixos.unstable-home-manager = {
-    imports = [ inputs.unstable-home-manager.nixosModules.home-manager ];
   };
 }

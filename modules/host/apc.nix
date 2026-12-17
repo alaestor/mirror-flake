@@ -26,7 +26,7 @@ in
       (with inputs.self.modules.nixos; [
         agent-vm
         auto-login # APC deliberately permits graphical and console auto-login.
-        crypto
+        yubikey
         hifi-audio
         jellium-desktop
         kde
