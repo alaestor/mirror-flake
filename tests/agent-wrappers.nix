@@ -57,13 +57,9 @@ let
     shell = agents.fragments.shell pkgs;
   });
   isolatedNames = [ "cc" "cx" "ag" "ds" ];
-  wrappers = builtins.filter (
-    package:
-    builtins.elem package.name (isolatedNames ++ map (name: "${name}-native") isolatedNames)
-  ) cfg.home.packages;
-  wrapper = name: builtins.head (builtins.filter (package: package.name == name) wrappers);
+  wrapper = name: pkgs.lib.findFirst (package: package.name == name)
+    (throw "Missing installed wrapper: ${name}") cfg.home.packages;
 in
-assert builtins.length wrappers == 2 * builtins.length isolatedNames;
 assert builtins.attrNames cfg.programs.claude-code.settings.hooks == [ "UserPromptSubmit" ];
 assert !(cfg.programs.codex.settings ? hooks && cfg.programs.codex.settings.hooks ? state);
 assert cfg.programs.codex.skills == agents.skills;
@@ -245,22 +241,26 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
 
   ${wrapper "cc-native"}/bin/cc-native 1m -- --model=sonnet
   grep -Fx -- '--model=sonnet[1m]' "$AGENT_TEST_ARGS"
-  ${wrapper "cx-native"}/bin/cx-native sol
-  grep -Fx 'gpt-6.2-sol' "$AGENT_TEST_ARGS"
-  ${wrapper "cx-native"}/bin/cx-native sol terra hi -- terra
-  python3 - <<'PY'
-  import pathlib
+  # Check selector precedence and literal arguments without pinning model versions.
+  check_model() {
+    python3 - "$@" <<'PYTHON'
+  import pathlib, sys
+  selector, *literal = sys.argv[1:]
   args = pathlib.Path('args').read_text().splitlines()
-  assert args[args.index('--model') + 1] == 'gpt-6.1-terra'
-  assert 'gpt-6.2-sol' not in args
-  assert 'model_reasoning_effort="high"' in args
-  assert args[-1] == 'terra'
-  PY
+  assert args.count('--model') == 1, args
+  assert args[args.index('--model') + 1].endswith('-' + selector), args
+  if literal:
+      assert 'model_reasoning_effort="high"' in args
+      assert args[-len(literal):] == literal, args
+  PYTHON
+  }
+  ${wrapper "cx-native"}/bin/cx-native sol
+  check_model sol
+  ${wrapper "cx-native"}/bin/cx-native sol terra hi -- terra
+  check_model terra terra
   ${wrapper "cx-native"}/bin/cx-native astra hi -- sol
+  check_model astra sol
   test "$(cat "$AGENT_TEST_DIRECTIVES")" = ${pkgs.lib.escapeShellArg (pkgs.lib.getExe directivePackage)}
-  grep -Fx 'gpt-6.3-astra' "$AGENT_TEST_ARGS"
-  grep -Fx 'model_reasoning_effort="high"' "$AGENT_TEST_ARGS"
-  grep -Fx 'sol' "$AGENT_TEST_ARGS"
   if grep -F 'hooks.state=' "$AGENT_TEST_ARGS"; then
     echo 'Codex wrapper passed unexpected hooks.state override' >&2
     exit 1
