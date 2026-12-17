@@ -459,7 +459,7 @@ let
         ${host.system}."mkbootable-${hostName}" = {
           type = "app";
           meta.description = "Write the ${hostName} ISO to a block device: ${host.description}";
-          program = toString (
+          program = lib.getExe (
             config.flake.lib.mkIsoWriter {
               name = hostName;
               inherit pkgs;
