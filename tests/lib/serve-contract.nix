@@ -27,8 +27,10 @@ in
       enabledAssertions ? [ ],
     }:
     let
-      disabled = evaluate [ module ];
-      enabled = evaluate [ module { serve.${name} = { enable = true; } // enabledConfig; } ];
+      # Artifacts have no hardening options of their own.
+      base = [ module ] ++ lib.optional (activationPaths == [ ]) inputs.self.modules.nixos.service-hardening;
+      disabled = evaluate base;
+      enabled = evaluate (base ++ [ { serve.${name} = { enable = true; } // enabledConfig; } ]);
       isActive = config: path: lib.attrByPath path false config == true;
     in
     assert lib.assertMsg (activationPaths != [ ] || enabledAssertions != [ ])

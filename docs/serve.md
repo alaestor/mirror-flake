@@ -278,7 +278,12 @@ When adding a service:
 6. Put native-language data and scripts under `data/serve/`.
 7. Enroll application units in the [sandbox checks](security-hardening.md#build-time-sandbox-checks)
    in the same enable guard. Artifact-only modules have no unit to enroll.
-8. Add focused checks for service-specific helpers where practical.
+8. Classify the export exactly once in `tests/serve-contracts.nix`. Daemon
+   cases declare activation paths and hardened units; artifact cases verify
+   enabled output. Both check disabled defaults and firewall changes.
+9. Build focused checks separately for runtime behavior. For example,
+   `nix-serve-cli` starts the selected binary against a dummy store;
+   `serve-contracts` evaluates policy without starting a listener.
 
 When adding it to a domain:
 

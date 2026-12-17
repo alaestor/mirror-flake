@@ -8,32 +8,7 @@ let
   lib = inputs.nixpkgs.lib;
   harness = import ./lib/serve-contract.nix { inherit inputs system; };
   nixos = inputs.self.modules.nixos;
-  # Both modules must see the same inventory: only rotation 1 exists.
-  cacheSelf = inputs.self // {
-    secrets.nixStoreSigning = name: {
-      exists = name == "cache.example.test-1";
-      subpath = "${name}.nsk.age";
-      file = pkgs.writeText "${name}.nsk.age" "fixture, never decrypted";
-    };
-  };
-  signingModule = (import "${inputs.self}/modules/features/nix-store-signing.nix" {
-    inherit inputs;
-    self = cacheSelf;
-  }).flake.modules.nixos.nix-store-signing;
-  cacheService = (import "${inputs.self}/modules/serve/services/nix-cache.nix" {
-    self = cacheSelf;
-    inputs = inputs // { self.modules.nixos = nixos // { nix-store-signing = signingModule; }; };
-  }).flake.modules.nixos.serve-nix-cache;
-  cacheModule = {
-    imports = [ cacheService inputs.self.lib.hostIdentityModule ];
-    hostIdentity = { name = "fixture"; primaryUser = "fixture"; };
-    users.users.fixture.isNormalUser = true;
-  };
-  cache = overrides: harness.evaluate [
-    cacheModule
-    { serve.nix-cache = { enable = true; authority = "cache.example.test"; }; }
-    overrides
-  ];
+  inherit (import ./lib/cache-fixture.nix { inherit inputs pkgs system; }) cacheModule cache;
   cacheWithoutKey = cache { serve.nix-cache.rotation = 2; };
   cacheSignerOverride = cache { nix-store-signing.rotation = 2; };
   cacheWithKey = cache { };
@@ -232,7 +207,7 @@ let
       message = "${unit} does not require the mount holding its data root";
     };
 
-  cases = [
+  daemonCases = [
     {
       name = "bitmagnet";
       module = {
@@ -517,6 +492,37 @@ let
     }
   ];
 
+  # Static sites contribute content roots, not units. Their public routes
+  # are exercised separately by the domain assertions below.
+  staticSite = name: {
+    inherit name;
+    module = nixos."serve-${name}";
+    enabledConfig.root = "/srv/site-fixture";
+    enabledAssertions = [ (config: {
+      assertion = config.serve.${name}.root == "/srv/site-fixture";
+      message = "serve-${name} ignored the configured content root";
+    }) ];
+  };
+  artifactCases = [
+    (staticSite "static-site-0x04")
+    (staticSite "static-site-bokunopi")
+    {
+      name = "cinny";
+      module = nixos.serve-cinny;
+      enabledConfig.homeserver = "restricted.example.test";
+      enabledAssertions = [ (config: {
+        assertion = lib.isDerivation config.serve.cinny.package;
+        message = "serve-cinny must produce a client package";
+      }) ];
+    }
+  ];
+  cases = daemonCases ++ map (artifact: artifact // {
+    activationPaths = [ ];
+    hardenedUnits = [ ];
+  }) artifactCases;
+  exports = builtins.filter (lib.hasPrefix "serve-") (builtins.attrNames nixos);
+  covered = map (case: "serve-${case.name}") cases;
+
   serviceAssertions = lib.concatMap harness.serviceCase cases ++ [
     (checkVpn "wgp2p" [ "qbittorrent" "bitmagnet" ] [ 58080 3333 ] [ 16868 3334 ] (sharedVpn { }))
     (let
@@ -785,26 +791,13 @@ let
     builtins.filter (result: !result.assertion) (serviceAssertions ++ domainAssertions)
   );
 in
+assert lib.assertMsg (lib.sort builtins.lessThan covered == exports)
+  ''
+    Classify each serve-* export exactly once.
+    Missing: ${toString (lib.subtractLists covered exports)}
+    Stale: ${toString (lib.subtractLists exports covered)}
+    Duplicates: ${toString (lib.filter (n: lib.count (x: x == n) covered > 1) (lib.unique covered))}
+  '';
 assert pkgs.lib.assertMsg (failures == [ ])
   "serve-contracts:\n${builtins.concatStringsSep "\n" failures}";
-pkgs.runCommand "serve-contracts-test"
-  {
-    nativeBuildInputs = [ pkgs.curl ];
-  }
-  ''
-    # Exercise the selected implementation with the NixOS module's CLI syntax.
-    # A dummy store keeps this independent of the build machine's daemon/keys.
-    export NIX_REMOTE=dummy://
-    ${lib.getExe cacheWithKey.services.nix-serve.package} --listen 127.0.0.1:15000 > server.log 2>&1 &
-    server_pid=$!
-    trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" || true' EXIT
-    if ! curl --fail --silent --show-error --noproxy '*' \
-      --retry 10 --retry-connrefused --retry-delay 1 --retry-max-time 15 --max-time 2 \
-      http://127.0.0.1:15000/nix-cache-info > cache-info; then
-      cat server.log >&2
-      exit 1
-    fi
-    grep -Fx 'StoreDir: ${builtins.storeDir}' cache-info
-    grep -Fx 'WantMassQuery: 1' cache-info
-    touch "$out"
-  ''
+pkgs.runCommand "serve-contracts-test" { } ''touch "$out"''
