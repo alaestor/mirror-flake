@@ -14,15 +14,10 @@
   independently through `knowCommonHosts`, `knowTailnetHosts`, and
   `knowFleetHosts`.
 
-  Design tradeoff: `~/.ssh/known_hosts` is rendered as a read-only Nix
-  store symlink from `ssh-client.knownHosts`, so `ssh` cannot append a TOFU
-  entry for any host not declared in the repository — connecting to an
-  undeclared host is a hard failure until the flake is edited (or you use
-  `sshu`, a shell app from `standard-terminal`'s script catalog, which
-  disables host-key checking entirely rather than recording a key). This is
-  deliberate: it keeps known-hosts state reproducible and
-  auditable instead of accreting client-local TOFU state. See
-  `docs/secrets.md` for the escape hatches.
+  Home Manager links `~/.ssh/known_hosts` to the read-only Nix store.
+  SSH cannot persist new keys there, but this does not set
+  `StrictHostKeyChecking`. See “Verifying SSH host keys” in
+  `docs/secrets.md` for verification, recovery and the `sshu` exception.
 */
 { inputs, self, ... }:
 {

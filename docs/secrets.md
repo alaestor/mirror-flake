@@ -249,6 +249,33 @@ is unlocked and are ultimately embedded in boot-accessible material. Repository
 encryption does not protect against an attacker who can replace an unauthenticated
 initrd; authenticated boot is a separate threat-model requirement.
 
+## Verifying SSH host keys
+
+Home Manager renders `~/.ssh/known_hosts` as a read-only store link. This
+prevents SSH from saving new keys there, not from connecting. With OpenSSH's
+default `StrictHostKeyChecking ask`, accepting an unknown key can allow that
+session despite a write warning. Use `ssh -o StrictHostKeyChecking=yes host`
+to require a trusted key. Inspect effective settings with `ssh -G host`.
+
+1. Stop on an unexpected change. Check the destination, port and boot stage.
+   Compare the offered fingerprint with one obtained independently, for example
+   by running `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the system
+   console. A network scan alone cannot authenticate the key.
+2. Restore the original identity after an accidental replacement. For an
+   intended rotation, follow [Stable host identities](#stable-host-identities).
+   Update the verified public key at its source: the registered system host
+   key for tailnet DNS, `modules/fleet/known-hosts.nix` for fleet aliases,
+   `data/features/ssh-client/known-hosts/<domain>.txt` for common entries,
+   or the contributing `ssh-client.knownHosts` definition for local policy.
+3. Reactivate the affected Home Manager environment. Check the entry with
+   `ssh-keygen -F host` (use `'[host]:port'` for a nonstandard port), then
+   reconnect with strict checking. Do not edit or remove the managed link.
+
+For disposable connections only, `sshu` sets `StrictHostKeyChecking=no` and
+`UserKnownHostsFile=/dev/null`. It ignores user pins and saves nothing;
+system-wide host files still apply. It cannot verify a replacement key and
+is unsafe for recovering from a mismatch.
+
 ## Editing and reviewing secrets
 
 The encrypted repository's Agenix rule catalogue is the authority for payload
