@@ -1,13 +1,13 @@
 /**
   # `nixosConfigurations.agent-vm-smoke-test`
 
-  An acceptance test target for a VM with correct path identity. It is not
+  A manual path-identity and channel probe with writable personal shares. It is not
   part of the host registry
   (`modules/host-plumbing/registry.nix`): it isn't a real fleet host, has no
   `hostIdentity`, and is meant to be built and thrown away, not deployed.
 
   **Running it:** `nix run .#agent-vm-run -- agent-vm-smoke-test`, then
-  `ssh -p 2222 user@localhost`. Plain
+  `ssh -p 2223 user@localhost`. Plain
   `nix run .#...config.microvm.declaredRunner` is *not* enough — it starts
   QEMU without the `virtiofsd` daemons every `proto = "virtiofs"` share
   needs, and dies with `Failed to connect to
@@ -26,8 +26,7 @@
   virtiofsd refuses a source directory that does not exist. On a host with
   `agent-vm.enable`, systemd-tmpfiles has already made them.
 
-  The in-guest acceptance checks themselves live in untracked working notes
-  (not part of this repository).
+  Use the disposable agent-vm check for automated isolation tests.
 */
 { inputs, self, ... }:
 let
@@ -49,17 +48,15 @@ in
               name = "agent-vm-smoke-test";
               hostKey = self.lib.agents.mkAgentVmHostKey pkgs "agent-vm-smoke-test";
               hostUser = "user";
+              sshHostPort = 2223; # Separate from the managed guest.
               projectRoots = [
                 "/home/user/Projects"
                 "/mnt/Vault/.dotfiles/flake"
               ];
               authorizedKeys = [ self.data.vars.sshClientPublicKeys.apc ];
 
-              # The same state directories the declared VM gets on `apc`,
-              # so the shared-config acceptance checks can be run against the
-              # throwaway guest instead of the deployed one. Named through
-              # `flake.lib.agents` — the smoke test is a caller, and callers are
-              # allowed to know what a harness keeps where; the VM layer is not.
+              # Deliberate subset: exercise shared and guest-local storage
+              # without inheriting new personal shares from the coding bundle.
               inherit (vmContributions) stateDirs localStateDirs guestEnvironment;
 
               # Both channels, so the smoke test stays the one guest

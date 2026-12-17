@@ -613,9 +613,11 @@ nix run .#agent-vm-run -- agent-vm-smoke-test   # boots a throwaway guest
 Booting a guest by its runner alone is not enough: virtiofs shares need their
 daemons started first, which is what `agent-vm-run` exists to do.
 
-The smoke target is manual and contains personal configuration. Do not use it
-as an unattended acceptance check. Focused automated checks use disposable
-identities and state instead:
+Connect from another terminal with `ssh -p 2223 user@localhost`. This manual
+guest probes path identity, storage and channels, not the full coding bundle.
+Its explicit subset keeps new writable personal shares out until reviewed.
+The SSH ports are separate, but the guests can write the same personal state.
+Avoid concurrent use. For unattended tests use disposable identities and state:
 
 ```sh
 timeout 120s nix build .#checks.x86_64-linux.agent-wrappers \

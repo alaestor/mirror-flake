@@ -15,7 +15,7 @@
 
   ```
   nix run .#agent-vm-run -- agent-vm-smoke-test
-  ssh -p 2222 user@localhost
+  ssh -p 2223 user@localhost
   ```
 
   **Privileged by default, and that matters.** The runner's
