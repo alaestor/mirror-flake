@@ -6,6 +6,12 @@ default, then pass it to the option that configures the daemon or socket. The
 table is available as `fleet.ports`. Clients can read the serving host's entry
 without evaluating that host's configuration.
 
+The manual declaration is deliberate. Automatic registration would require
+custom wrappers or hooks for each upstream module that configures a port.
+Keeping those integrations in sync with nixpkgs would cost more than recording
+the ports we use in one fleet file. Review the declaration alongside the
+listener configuration; the table is neither an allocator nor a socket inventory.
+
 ## Where an assignment belongs
 
 Use the serving host's name for a deployment choice. Keep network-facing and
