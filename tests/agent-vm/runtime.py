@@ -47,6 +47,7 @@ with subtest("real system-manager authorization denies transient root definition
     machine.fail(user("touch /var/lib/microvms/acceptance/group-write-forbidden"))
 
 with subtest("a scope protects slow startup and sessions longer than idle linger"):
+    machine.succeed("mkdir /mnt/volume && mount -t tmpfs -o uid=1000 tmpfs /mnt/volume")
     run("install -dm0700 /home/fixture/.ssh; cp "
         "/etc/agent-vm-fixture-id /home/fixture/.ssh/id_ed25519; "
         "chmod 600 /home/fixture/.ssh/id_ed25519")
@@ -58,16 +59,27 @@ with subtest("a scope protects slow startup and sessions longer than idle linger
     machine.succeed("systemctl is-active microvm@acceptance.service")
     first_pid = machine.succeed("systemctl show microvm@acceptance -p MainPID --value").strip()
     assert "second-session" in remote("echo second-session")
+    remote("echo mounted > /mnt/volume/from-guest && test ! -e /mnt/unmounted/hidden "
+           "&& test ! -w /mnt/unmounted && test ! -w /mnt/absent")
+    machine.succeed("grep -x mounted /mnt/volume/from-guest && test ! -e /mnt/absent")
     assert machine.succeed("systemctl show microvm@acceptance -p MainPID --value").strip() == first_pid
     run("agent-vm-stop")
     time.sleep(5)
     machine.succeed("systemctl is-active microvm@acceptance.service")
     machine.wait_until_succeeds("grep -q long-done /home/fixture/long.out", timeout=30)
     down()
+    machine.succeed("umount /mnt/volume")
 
 with subtest("actual virtiofs identity, writable state, hidden paths and read-only store"):
     machine.succeed("grep -x host-only /home/fixture/hidden/sentinel")
     assert "1000" in remote("id -u")
+    remote("test ! -w /mnt/volume")
+    # A loopback-only host service like a local inference API is reachable
+    # through the reverse forward, not the guest's own loopback.
+    machine.succeed("systemd-run --unit=fixture-api /run/current-system/sw/bin/python3 -m http.server 18080 --bind 127.0.0.1 --directory /mnt/unmounted")
+    machine.wait_for_open_port(18080)
+    assert "host-only" in run("timeout 30s agent-vm-session --reverse-forward "
+                              "127.0.0.1:18080:127.0.0.1:18080 -- curl -fsS http://127.0.0.1:18080/hidden")
     remote("test -r /home/fixture/Projects/started; "
            "test ! -e /home/fixture/hidden/sentinel; "
            "test $(findmnt -n -o FSTYPE /home/fixture/Projects) = virtiofs; "

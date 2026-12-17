@@ -48,7 +48,7 @@
       enable = lib.mkForce true;
       allowPing = false;
       allowedTCPPorts = [ ports.soulseek ];
-      # `agent-vm.forwardPorts` binds the agent VM's web UI on every address
+      # The `ds` SSH forward binds the agent VM's web UI on every address
       # so it can be reached from a phone; admitting it here and nowhere else
       # is what confines that to the tailnet. Anything behind this port is an
       # agent session running without approval prompts, so it must never move

@@ -2,6 +2,7 @@
 { pkgs, ... }:
 let
   inherit (pkgs.lib) attrNames concatLists;
+  localInferencePort = inputs.self.fleet.ports.apc.inference;
 
   # The profile's OpenAI-compatible gateways: one per inference host. Keeping
   # them as one attribute set lets the subagent route list be derived from the
@@ -21,7 +22,7 @@ let
     local-strata = {
       displayName = "Strata (local)";
       api = "openai-completions";
-      baseURL = "http://127.0.0.1:${toString inputs.self.fleet.ports.apc.inference}/v1";
+      baseURL = "http://127.0.0.1:${toString localInferencePort}/v1";
       apiKeyEnv = "LOCAL_STRATA_API_KEY";
       models = [
         {
@@ -87,9 +88,10 @@ in
   # A browser reaching `ds` by this host's tailnet name sends that name as
   # `Host`, and the web UI's `/api` fence rejects every authority it was not
   # told about — the page renders and then nothing works. The bind address
-  # is decided by `agent-vm.forwardPorts`, so this list has to name the same
+  # is decided by the `ds` SSH forward, so this list has to name the same
   # port the firewall admits on `tailscale0`.
   deepseek-harness = {
+    inherit localInferencePort;
     trustedHosts = [
       "apc.${tailnet.dnsSuffix}:${toString inputs.self.lib.agents.webPorts.deepseek}"
     ];

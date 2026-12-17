@@ -42,7 +42,11 @@ in
   agent-vm = {
     enable = true;
     sshHostPort = ports.agent-vm-ssh;
-    # Virtiofs shares are fixed at boot; match bubblewrap's static writable roots.
+    projectMounts = [
+      config.nas.cauldron.mountpoint
+      "/mnt/veracrypt1"
+      "/mnt/veracrypt2"
+    ];
     projectRoots = agents.sandboxWritableRootsFor home;
     inherit (vmContributions) stateDirs localStateDirs guestEnvironment;
     # Guest runs no Home Manager; place managed Codex hooks in guest /etc.
@@ -52,6 +56,13 @@ in
     # Outlive short gaps between sessions; `agent-vm-stop` tears down on demand.
     lifecycle.lingerSeconds = 10 * 60;
   };
+
+  # Keep wrapper admission in sync even for the standalone home.
+  userEnvironment.sharedModules = [
+    (hm: lib.mkIf (hm.config.userEnvironment.username == username) {
+      agents.projectMounts = config.agent-vm.projectMounts;
+    })
+  ];
 
   serve.nix-cache = {
     enable = true;

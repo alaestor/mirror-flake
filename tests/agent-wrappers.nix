@@ -38,8 +38,10 @@ let
         };
         programs.claude-code.package = mockClient "claude";
         programs.codex.package = mockClient "codex";
+        agents.projectMounts = [ "/mnt/absent volume" ];
         deepseek-harness = {
           package = mockClient "dsh";
+          localInferencePort = 18080;
           trustedHosts = [ "fixture.example:${deepseekPort}" ];
         };
       }
@@ -127,7 +129,10 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   call = json.loads(pathlib.Path(os.environ['AGENT_TEST_ARGS']).read_text())
   cwd = os.environ['AGENT_TEST_HOME'] + '/Projects/two words/nested'
   assert call['cwd'] == cwd, call
-  forward = ['--forward', '0.0.0.0:${deepseekPort}:127.0.0.1:${deepseekPort}'] if '${name}' == 'ds' else []
+  forward = [
+      '--forward', '0.0.0.0:${deepseekPort}:127.0.0.1:${deepseekPort}',
+      '--reverse-forward', '127.0.0.1:18080:127.0.0.1:18080',
+  ] if '${name}' == 'ds' else []
   assert call['argv'] == forward + ['--', '${pkgs.coreutils}/bin/env', '--chdir=' + cwd,
       '${wrapper "${name}-native"}/bin/${name}-native', '--', 'two words', "", 'a\nline', '; touch /tmp/never-run'], call
   expected_herdr = {'cc': 'claude', 'cx': 'codex', 'ag': 'agy', 'ds': None}['${name}']

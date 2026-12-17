@@ -48,6 +48,7 @@ pkgs.testers.runNixOSTest {
         name = "acceptance";
         hostUser = "fixture";
         projectRoots = [ "/home/fixture/Projects" ];
+        projectMounts = [ "/mnt/volume" "/mnt/absent" "/mnt/unmounted" ];
         stateDirs = [ "/home/fixture/shared-state" ];
         localStateDirs = [ { path = "/home/fixture/local-state"; size = 64; } ];
         authorizedKeys = [ (builtins.readFile "${keys}/id_ed25519.pub") ];
@@ -62,7 +63,7 @@ pkgs.testers.runNixOSTest {
       };
       microvm.vms.acceptance.extraModules = [ ({ lib, pkgs, ... }: {
         # The real production machine and CPU settings require nested KVM.
-        environment.systemPackages = [ pkgs.util-linux ];
+        environment.systemPackages = [ pkgs.util-linux pkgs.curl ];
         systemd.services.sshd.preStart = lib.mkBefore "sleep 7";
         systemd.services.store-readonly-probe = {
           wantedBy = [ "multi-user.target" ];
@@ -86,10 +87,12 @@ pkgs.testers.runNixOSTest {
         substituters = lib.mkForce [ ];
         trusted-users = [ "root" ];
       };
-      environment.systemPackages = [ pkgs.gnupg pkgs.openssh authority tsSock ];
+      environment.systemPackages = [ pkgs.gnupg pkgs.openssh pkgs.python3 authority tsSock ];
       environment.etc."agent-vm-fixture-id".source = "${keys}/id_ed25519";
       system.extraDependencies = [ keys ];
       systemd.tmpfiles.rules = [
+        "d /mnt/unmounted 0755 fixture users -"
+        "f /mnt/unmounted/hidden 0644 fixture users - host-only"
         "d /home/fixture/Projects 0755 fixture users -"
         "d /home/fixture/hidden 0755 fixture users -"
         "f /home/fixture/hidden/sentinel 0644 fixture users - host-only"

@@ -193,6 +193,7 @@
           sandbox =
             native:
             agents.mkVmSandbox pkgs {
+              inherit (config.agents) projectMounts;
               inherit name native;
               helpFlag = "--cx-help";
               herdrAgent = "codex";
@@ -223,6 +224,7 @@
     in
     {
       imports = [
+        self.modules.homeManager.agents-workspace
         self.modules.homeManager.agents-prompt-preview
       ];
 

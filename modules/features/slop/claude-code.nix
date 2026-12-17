@@ -99,14 +99,7 @@
           cat "$file"
         }
       '';
-      # The only paths a session may work in. `agent-vm.projectRoots`
-      # (`hosts/apc/system.nix`) shares exactly these two trees into the
-      # guest — kept as the same list on purpose, so there is one fact
-      # ("what the agent may work on"), not two that can drift apart. Unlike
-      # bubblewrap's per-invocation bind mounts, virtiofs shares are fixed at
-      # guest boot, so a session is refused outside these roots rather than
-      # the list being able to widen itself to wherever `$PWD` happens to be.
-      sandboxWritableRoots = agents.sandboxWritableRootsFor "$HOME";
+      sandboxWritableRoots = agents.sandboxWritableRootsFor "$HOME" ++ config.agents.projectMounts;
 
       # The tool catalogue rivals the preamble in size. `--tools` replaces it
       # with a chosen subset.
@@ -245,7 +238,7 @@
                 "mini (default) replaces the stock preamble with a trimmed one; full keeps Claude Code's"
                 "lean (default) gives every model Opus's terse tool descriptions; verbose keeps the stock ones"
                 "${name} isolates sessions in the agent VM by default; run ${name}-native directly to bypass it entirely"
-                "VM sessions may only run in ${lib.concatStringsSep " and " sandboxWritableRoots}"
+                "VM work trees (volumes must be mounted before startup): ${lib.concatStringsSep ", " sandboxWritableRoots}"
                 "noagentsmd skips injecting the project root's AGENTS.md, if any"
               ];
               argsVar = "claude_args";
@@ -320,18 +313,10 @@
           # special-cased ahead of the sandbox check so it works from any
           # directory, matching the pre-split wrapper's behavior (it used to
           # exit before ever reaching the sandbox's cwd restriction).
-          #
-          # Sessions isolate through the agent VM (`agent-vm-session`) instead
-          # of bubblewrap. `agent-vm.projectRoots` (`hosts/apc/system.nix`) is
-          # the guest-side equivalent of `sandboxWritableRoots` — kept
-          # as the same two paths deliberately, so both lists describe one
-          # fact ("what the agent may work on") rather than drifting apart.
-          # Unlike bubblewrap's per-invocation `--extra-bind`, virtiofs
-          # shares are fixed at guest boot, so there is nothing to bind here
-          # — only a membership check against what was already shared.
           sandbox =
             native:
             agents.mkVmSandbox pkgs {
+              inherit (config.agents) projectMounts;
               inherit name native;
               helpFlag = "--cc-help";
               herdrAgent = "claude";
@@ -342,6 +327,7 @@
     in
     {
       imports = [
+        self.modules.homeManager.agents-workspace
         inputs.self.modules.homeManager.agents-prompt-preview
       ];
 

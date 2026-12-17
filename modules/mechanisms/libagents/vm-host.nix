@@ -12,9 +12,9 @@
   never declare a VM of their own: several harnesses are meant to share one
   guest, so a second declaration is either an outright conflict or an
   accidental merge, and anything that refcounts sessions over the instance
-  becomes meaningless. Harnesses contribute the facts that are
-  theirs — `projectRoots` and `stateDirs` — and may raise `enable` as an
-  `mkDefault`. `hostUser`, `uid`, `vcpu`, `mem` and the vsock
+  becomes meaningless. The host opts into isolation, chooses the writable
+  work trees and supplies the selected harnesses' state contributions.
+  `hostUser`, `uid`, `vcpu`, `mem` and the vsock
   CID are platform policy: this module's defaults, the host's to override, and
   never a harness's business.
 
@@ -146,6 +146,26 @@
       runner = config.microvm.vms.${cfg.name}.config.config.microvm.declaredRunner;
       stateDir = toString config.microvm.stateDir;
       sharesRuntime = "agent-vm-shares-${cfg.name}";
+      # Only export mounted volumes. Give each absent volume an inaccessible,
+      # read-only placeholder: virtiofsd needs every declared source at boot.
+      projectMounts = lib.imap0 (i: path: {
+        mountPoint = path;
+        source = "/run/${sharesRuntime}/mount-${toString i}";
+      }) cfg.projectMounts;
+      startShares = pkgs.writeShellScript "start-agent-shares" ''
+        set -eu
+        ${lib.concatMapStringsSep "\n" ({ mountPoint, source }: ''
+          target=${lib.escapeShellArg source}
+          volume=${lib.escapeShellArg mountPoint}
+          ${pkgs.coreutils}/bin/mkdir -p "$target"
+          if ${pkgs.util-linux}/bin/mountpoint --nofollow -q -- "$volume"; then
+            ${pkgs.util-linux}/bin/mount --bind "$volume" "$target"
+          else
+            ${pkgs.util-linux}/bin/mount -t tmpfs -o ro,mode=000 tmpfs "$target"
+          fi
+        '') projectMounts}
+        exec ${runner}/bin/virtiofsd-run "$@"
+      '';
       hostPublicKey =
         if cfg.hostKey.file != null && committedHostPublicKey != null then
           lib.removeSuffix "\n" committedHostPublicKey
@@ -210,9 +230,17 @@
           default = [ ];
           example = [ "/home/user/Projects" ];
           description = ''
-            Host directories shared into the guest at the identical path.
-            This is a contribution point: harness modules add the roots they
-            need and the lists merge.
+            Fixed host work trees shared into the guest at the identical path.
+            Use projectMounts instead for volumes that may be absent.
+          '';
+        };
+
+        projectMounts = lib.mkOption {
+          type = lib.types.listOf (lib.types.strMatching "/.+");
+          default = [ ];
+          description = ''
+            Optional project volumes shared only if mounted when the guest starts.
+            Stop the guest before mounting, unmounting or replacing a volume.
           '';
         };
 
@@ -426,6 +454,7 @@
             microvm.vms.${cfg.name} = {
               inherit (cfg) autostart;
               config = self.lib.agents.mkAgentVm {
+                inherit projectMounts;
                 inherit (cfg)
                   name
                   hostUser
@@ -478,8 +507,9 @@
               serviceConfig = {
                 ExecStart = lib.mkForce [
                   ""
-                  "${runner}/bin/virtiofsd-run --logfile /dev/null --pidfile /run/${sharesRuntime}/supervisord.pid --childlogdir /run/${sharesRuntime}"
+                  "${startShares} --logfile /dev/null --pidfile /run/${sharesRuntime}/supervisord.pid --childlogdir /run/${sharesRuntime}"
                 ];
+                PrivateMounts = true;
                 RuntimeDirectory = sharesRuntime;
                 RuntimeDirectoryMode = "0700";
               };

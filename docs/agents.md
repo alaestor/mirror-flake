@@ -1,18 +1,15 @@
 # Coding agents and their isolation
 
 A coding-agent harness is a wrapper around a vendor CLI that decides which
-prompt, tools, and state the agent gets, and where the session runs. Sessions
-run inside a shared NixOS microVM rather than on the host, so an agent acting
-on a bad instruction can damage only what the guest was given.
+prompt, tools, and state the agent gets, and where the session runs. The
+`ai-coding` bundle installs all four harnesses regardless of subscriptions.
+Hosts opt into one shared guest for the bundle. It reduces the damage a bad
+instruction can do to the host; it does **not** isolate sessions from one
+another. Every guest session can use the same writable trees and open sockets.
 
-The central safety property is:
-
-> A wrapped session can reach only the trees shared into the guest at boot, and
-> the only way to run a harness outside that boundary is to invoke its
-> `<name>-native` package explicitly.
-
-Isolation is a property of the wrapper, not of the vendor CLI. Nothing in the
-guest is trusted to restrict itself.
+Use the short command for isolation or `<name>-native` for deliberate host
+access. An isolated wrapper refuses an unshared working directory or a missing
+VM instead of falling back to native execution.
 
 ## Layers and ownership
 
@@ -24,12 +21,9 @@ guest is trusted to restrict itself.
 | Host mechanism | `flake.modules.nixos.agent-vm` | The single VM instance, the host half of each channel, session lifecycle, and the `agent-vm-session` entry point. |
 | Host | `host.<name>` and its fragments | Which harnesses are attached, which trees the agent may work on, and platform sizing. |
 
-The harness features, including Antigravity CLI, live in
-`modules/features/slop/`. Everything else lives in
-`modules/mechanisms/libagents/`.
-It is a mechanism, not a feature: no host asks for "a VM manager for coding
-agents", it gains one as a consequence of attaching a harness
-([Module ownership](modules.md), §Reusable modules).
+Harness features live in `modules/features/slop/`. The shared library and
+VM mechanism live in `modules/mechanisms/libagents/`. Installing a harness
+does not provision a guest.
 
 ### The layering rule
 
@@ -48,9 +42,8 @@ isolation technology is a change to that function and nothing else.
 ### One owner for the instance
 
 Several harnesses share one guest, so exactly one module declares it
-([Module ownership](modules.md), §Shared instances). Harnesses and hosts
-contribute the facts that are theirs, the trees to share and the state to
-preserve, and may raise `enable` only as a default. Identity and platform
+([Module ownership](modules.md), §Shared instances). The host enables the
+guest and chooses which work trees to share. Identity and platform
 parameters (guest name, user, uid, vCPUs, memory, forwarded port) belong to the
 mechanism as defaults and to the host as policy.
 
@@ -62,7 +55,9 @@ the VM's shared directories, guest-local directories, and environment.
 
 The allowed work trees follow the same single-source rule. Harness wrappers use
 `flake.lib.agents.sandboxWritableRootsFor` for their admission check, and the
-host uses that list as the VM's fixed `projectRoots` shares.
+host uses that list as the VM's fixed `projectRoots` shares. For optional
+volumes, pass the host's `agent-vm.projectMounts` to the owner's Home Manager
+`agents.projectMounts` through `userEnvironment.sharedModules`.
 
 ## Session configuration
 
@@ -278,6 +273,14 @@ the upstream `dsh` package's profile seeder and wraps the resulting runtime as
 `~/.dsh` is shared state so sessions, credentials, and materialized profiles stay
 visible on both sides.
 
+Open the URL printed by `ds` in the host browser. The UI forward listens on
+all host interfaces, so the host firewall must restrict remote access. For a
+provider at `127.0.0.1`, set `deepseek-harness.localInferencePort` to the
+same fleet port used in the provider URL. While `ds` runs, a reverse SSH
+forward connects guest loopback to host loopback on that port. This makes the
+API reachable by other guest processes too. It does not forward API keys or
+the host shell environment.
+
 Each entry in `deepseek-harness.profiles.<name>` materializes at
 `$DSH_HOME/profiles/nix-<name>` on Home Manager activation and before `dsh`
 starts. `ds` passes `--profile <defaultProfile>` (defaulting to `nix-web` when
@@ -404,14 +407,22 @@ makes a store path, a `result` symlink, a `gcroot`, or an error message mean the
 same thing on both sides, and it is why a session can be handed a host-built
 wrapper by store path and simply execute it.
 
-Three contribution points, kept separate because they answer different questions:
+The host declares four kinds of storage:
 
-- `projectRoots`: what the agent may work on. Fixed at guest boot; a session
-  outside them is refused rather than the boundary widening to fit.
+- `projectRoots`: fixed writable work trees.
+- `projectMounts`: optional writable volumes. At startup the share service
+  bind-mounts active volumes in its private namespace. Missing or unmounted
+  paths get inaccessible read-only placeholders, never the underlying host
+  directory. Wrappers also check that the host volume is mounted.
 - `stateDirs`: what must outlive the guest: sessions, memories, caches,
   credentials.
 - `localStateDirs`: durable state that must remain on a guest-local filesystem,
   such as SQLite WAL databases that must not be placed on virtiofs.
+
+**Before mounting, unmounting or swapping a volume**, finish sessions, run
+`agent-vm-stop` and wait for the VM and share service to stop. The bind can
+keep a decrypted volume accessible even after its host path disappears.
+The next session picks up the new mounts.
 
 Anything neither shared nor backed by a local-state volume is ephemeral. The
 guest's root filesystem is tmpfs, so a home directory, shell history, or
@@ -557,7 +568,7 @@ general case: an agent forwarded into the guest can use whatever the forwarded
 sockets can do.
 
 It also does not cover every agent-adjacent tool on a host, by design. It
-exists for agentic CLI harnesses run through wrappers (`cc`/`cx`/`ag`),
+exists for agentic CLI harnesses run through wrappers (`cc`/`cx`/`ag`/`ds`),
 where the whole point is reducing blast radius for a process that runs
 unattended. Zed's built-in agent (`modules/programs/zed.nix`'s
 worktree trust, `modules/aspects/ai-coding-local.nix`'s
@@ -619,8 +630,9 @@ The runtime check boots the production MicroVM inside a disposable NixOS host,
 using actual QEMU, virtiofs and vsock. It requires nested KVM and forwards the
 host CPU to the outer test VM. It exercises real system-manager authorization, session lifecycle,
 shared paths and numeric ownership, a read-only store, guest-local block state,
-host Nix/restricted GPG channels, and SSH-agent forwarding without sharing the
-private key. Tests must cover both an allowed operation
+mounted and absent volumes, a loopback reverse forward, host Nix/restricted
+GPG channels, and SSH-agent authentication and guest socket reuse without
+sharing the private key. Tests must cover both an allowed operation
 and a denied one; configuration evaluation alone does not establish a boundary.
 Record executed coverage separately from a fixture that merely builds. No
 test uses personal private keys or accesses the production user manager.

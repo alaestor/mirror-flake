@@ -392,7 +392,9 @@ let
       native,
       helpFlag ? null,
       herdrAgent ? null,
+      projectMounts ? [ ],
       forward ? null,
+      reverseForward ? null,
       beforeExec ? "",
     }:
     let
@@ -413,6 +415,14 @@ let
         ${lib.concatMapStringsSep "\n        " (root: ''"${root}"'') sandboxWritableRoots}
       )
 
+      ${lib.optionalString (projectMounts != [ ]) ''
+        project_mounts=(${lib.escapeShellArgs projectMounts})
+        for volume in "''${project_mounts[@]}"; do
+          if ${pkgs.util-linux}/bin/mountpoint --nofollow -q -- "$volume"; then
+            sandbox_writable+=("$volume")
+          fi
+        done
+      ''}
       for root in "''${sandbox_writable[@]}"; do
         [[ -d "$root" ]] || continue
         root="$(${pkgs.coreutils}/bin/realpath "$root")"
@@ -433,6 +443,8 @@ let
       ${lib.optionalString (herdrAgent != null) "export HERDR_AGENT=${lib.escapeShellArg herdrAgent}"}
       exec agent-vm-session ${
         lib.optionalString (forward != null) "--forward ${lib.escapeShellArg forward} "
+      }${
+        lib.optionalString (reverseForward != null) "--reverse-forward ${lib.escapeShellArg reverseForward} "
       }-- \
         ${pkgs.coreutils}/bin/env --chdir="$cwd" \
         ${lib.getExe native} "$@"
@@ -504,6 +516,15 @@ let
     };
 in
 {
+  flake.modules.homeManager.agents-workspace = {
+    key = "flake.modules.homeManager.agents-workspace";
+    options.agents.projectMounts = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "/.+");
+      default = [ ];
+      description = "Additional working trees admitted only while mounted on the host.";
+    };
+  };
+
   flake.lib.agents = {
     inherit
       tools

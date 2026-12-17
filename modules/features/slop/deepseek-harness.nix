@@ -202,9 +202,13 @@
         '';
 
         sandbox = native: agents.mkVmSandbox pkgs {
+          inherit (config.agents) projectMounts;
           name = "ds";
           inherit native;
           forward = "0.0.0.0:${toString port}:127.0.0.1:${toString port}";
+          reverseForward = lib.mapNullable (port:
+            "127.0.0.1:${toString port}:127.0.0.1:${toString port}"
+          ) cfg.localInferencePort;
           beforeExec = ''
           echo "ds: serving the DeepSeek Harness web UI on http://127.0.0.1:${toString port}" >&2
           ${lib.concatMapStringsSep "\n" (host: ''
@@ -312,6 +316,8 @@
         };
     in
     {
+      imports = [ self.modules.homeManager.agents-workspace ];
+
       options.deepseek-harness = {
         package = lib.mkOption {
           type = lib.types.package;
@@ -325,6 +331,12 @@
           readOnly = true;
           default = localBundles;
           description = "Local bundles discovered from `data/programs/deepseek-harness/bundles/`.";
+        };
+
+        localInferencePort = lib.mkOption {
+          type = lib.types.nullOr lib.types.port;
+          default = null;
+          description = "Expose a host loopback inference endpoint on the same guest loopback port during ds sessions.";
         };
 
         trustedHosts = lib.mkOption {

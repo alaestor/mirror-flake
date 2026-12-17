@@ -175,6 +175,7 @@
           exec ${lib.getExe cli} "''${agy_args[@]}" "''${filtered_passthrough[@]}"
         '';
         sandbox = native: agents.mkVmSandbox pkgs {
+          inherit (config.agents) projectMounts;
           name = "ag";
           inherit native;
           helpFlag = "--ag-help";
@@ -184,6 +185,7 @@
     in
     {
       imports = [
+        self.modules.homeManager.agents-workspace
         inputs.self.modules.homeManager.agents-prompt-preview
       ];
 

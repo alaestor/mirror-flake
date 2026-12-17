@@ -8,7 +8,7 @@
     list.
 
  `mkAgentVm { name, hostUser, projectRoots, hostKey, uid ? null,
- authorizedKeys ? [], vcpu ? 2, mem ? 4096, stateDirs ? [],
+ authorizedKeys ? [], vcpu ? 2, mem ? 4096, projectMounts ? [], stateDirs ? [],
  localStateDirs ? [], guestEnvironment ? {}, guestEtc ? {}, channels ? {} }`
     returns a NixOS module (a plain guest config, not a `nixosConfigurations.*`
     entry — the caller decides how to instantiate it, matching how every other
@@ -293,6 +293,7 @@ let
       name,
       hostUser,
       projectRoots,
+      projectMounts ? [ ],
       uid ? null,
       authorizedKeys ? [ ],
       vcpu ? 2,
@@ -442,7 +443,11 @@ let
           source = root;
           mountPoint = root;
           proto = "virtiofs";
-        }) (projectRoots ++ stateDirs);
+        }) (projectRoots ++ stateDirs)
+        ++ map (mount: mount // {
+          tag = tagFor mount.mountPoint;
+          proto = "virtiofs";
+        }) projectMounts;
 
         volumes = map (entry: {
           image = "${tagFor entry.path}.img";

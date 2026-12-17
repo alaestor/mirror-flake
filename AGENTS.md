@@ -159,7 +159,11 @@ Read [`docs/agents.md`](docs/agents.md) before changing
 `modules/mechanisms/libagents/` or a harness feature under `modules/features/`.
 The VM layer must never name a harness fact, and the harness layer must never
 name a VM concept; exactly one module declares the shared guest, and harnesses
-and hosts contribute to it through typed options.
+and hosts contribute to it through typed options. Keep the coding bundle
+independent of subscriptions. Isolation is a host choice for the whole bundle:
+one guest limits host exposure, not access between harnesses. Never silently
+fall back to native execution. See `docs/agents.md` for optional mounts,
+inference forwarding and guest-local SSH sockets.
 
 Explicit prompt directives are discovered recursively from
 `data/agents/directives/macro/*.md` and `data/agents/directives/script/*.nix`.
