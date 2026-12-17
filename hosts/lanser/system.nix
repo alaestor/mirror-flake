@@ -106,6 +106,10 @@ in
     lokiPort = ports.loki;
   };
 
+  # Recurring local-state backups to the NAS. Requires Forgejo state on local
+  # storage, which the encrypted-root migration established.
+  lanser.backups.enable = true;
+
   serve = {
     caddy = {
       enable = true;
