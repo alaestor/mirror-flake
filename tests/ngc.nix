@@ -1,6 +1,6 @@
 { inputs, pkgs, ... }:
 let
-  script = inputs.self.data.path "features/standard-terminal/ngc.py";
+  script = builtins.path { path = inputs.self.data.path "features/standard-terminal/ngc.py"; };
   package = isNixOnDroid: (import (inputs.self.data.path "features/standard-terminal/scripts/ngc.nix") {
     inherit pkgs isNixOnDroid;
   }).package;
@@ -9,7 +9,7 @@ pkgs.runCommand "ngc-test" {
   nativeBuildInputs = [ pkgs.python3 pkgs.nix ];
   NGC_SOURCE = script;
 } ''
-  python3 ${inputs.self}/tests/lib/ngc.py
+  python3 ${./lib/ngc.py}
   ${package false}/bin/ngc --help > /dev/null
   ${package true}/bin/ngc --help > /dev/null
 

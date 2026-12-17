@@ -150,7 +150,7 @@ pkgs.runCommand "telemetry-config-validation"
   ''
     alloy validate "$config"
     promtool check config "$prometheusConfig"
-    EVENT_PANEL_MODEL=${inputs.self.data.path "features/telemetry/event-panel/model.js"} \
-      node --test ${inputs.self}/tests/telemetry/event-panel.test.cjs
+    EVENT_PANEL_MODEL=${builtins.path { path = inputs.self.data.path "features/telemetry/event-panel/model.js"; }} \
+      node --test ${./telemetry/event-panel.test.cjs}
     touch "$out"
   ''

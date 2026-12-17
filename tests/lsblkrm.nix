@@ -16,12 +16,12 @@ let
 in
 pkgs.runCommand "lsblkrm-tests" {
   nativeBuildInputs = [ pkgs.python3 pkgs.nushell ];
-  NU_SHORTCUTS = inputs.self.data.path "programs/nushell/shortcuts.nu";
+  NU_SHORTCUTS = builtins.path { path = inputs.self.data.path "programs/nushell/shortcuts.nu"; };
   LSBLKRM = "${script (pkgs // { util-linux = fakeUtilLinux; })}/bin/lsblkrm";
   # Build the real package too, including writeShellApplication's syntax checks.
   realPackage = script pkgs;
 } ''
   test -x "$realPackage/bin/lsblkrm"
-  python3 ${inputs.self}/tests/lsblkrm/test_lsblkrm.py
+  python3 ${./lsblkrm/test_lsblkrm.py}
   touch "$out"
 ''

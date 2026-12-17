@@ -37,7 +37,7 @@ in
           }
           ''
             mkdir -p "$out"
-            cp ${self.data.path "features/telemetry/event-panel"}/{plugin.json,module.js,model.js,logo.svg} "$out/"
+            cp ${builtins.path { path = self.data.path "features/telemetry/event-panel"; }}/{plugin.json,module.js,model.js,logo.svg} "$out/"
           '';
       ingressFile = pkgs.writeText "telemetry-ingress.Caddyfile" (
         lib.replaceStrings

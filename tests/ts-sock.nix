@@ -26,6 +26,6 @@ pkgs.runCommand "ts-sock-tests" {
   AGENT_DIRECTIVES = pkgs.lib.getExe directivesPackage;
   NSS_WRAPPER_LIB = "${pkgs.nss_wrapper}/lib/libnss_wrapper.so";
 } ''
-  python3 ${inputs.self}/tests/ts-sock/test_ts_sock.py
+  python3 ${./ts-sock/test_ts_sock.py}
   touch "$out"
 ''

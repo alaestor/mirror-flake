@@ -18,6 +18,6 @@ pkgs.runCommand "pw-tests" {
   PW = "${makePw pkgs}/bin/pw";
   PW_STUB = "${makePw (pkgs // { diceware = fakeDiceware; })}/bin/pw";
 } ''
-  python3 ${inputs.self}/tests/pw/test_pw.py
+  python3 ${./pw/test_pw.py}
   touch "$out"
 ''

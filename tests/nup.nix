@@ -8,6 +8,6 @@ pkgs.runCommand "nup-tests" {
 } ''
   export HOME="$TMPDIR/home"
   mkdir -p "$HOME"
-  python3 ${inputs.self}/tests/nup/test_nup.py
+  python3 ${./nup/test_nup.py}
   touch "$out"
 ''
