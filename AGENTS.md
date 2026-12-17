@@ -96,6 +96,20 @@ timeout 60s nix eval --raw \
 
 - Where possible, try to build relevant targets to ensure correctness. You can use `nix build` with `--no-link` and `--dry-run` to avoid artifact pollution.
 
+### Focused local checks
+
+Build a check with `nix build --no-link .#checks.x86_64-linux.<name>`.
+Evaluation catches pure assertions but does not execute a builder or boot a VM.
+
+| Change | Start with | Extend when needed |
+|---|---|---|
+| Home attachment or package sets | `home-environments` | `activation-outputs` for real standalone and Droid outputs |
+| Agent dispatch | `agent-wrappers`, `agent-find-guard` | `agent-vm-scripts` for lifecycle scripts; `agent-vm` for actual isolation |
+| Hosted service | `serve-contracts` | `domain-ingress` for routing; service-specific CLI or VM tests for runtime behavior |
+| Dashboard | `telemetry` for PromQL and configuration | `telemetry-panel` for browser rendering; `telemetry-runtime` for delivery |
+| Desktop confinement | `desktop-<app>-apparmor` for synthetic attachment and access checks | `jellium-pairing` for host installation and policy; run all three desktop VMs for shared escaping changes |
+| Logging policy | `log-retention` | Verify actual expiration separately; this VM checks installed policy and crash handling |
+
 ### Keep distinct module classes
 
 - Export NixOS modules as `flake.modules.nixos.<name>`.

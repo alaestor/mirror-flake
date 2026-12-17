@@ -1,13 +1,13 @@
 { inputs, pkgs, ... }:
 let
   mpv = inputs.self.wrappers.mpv.wrap { inherit pkgs; };
-  probe = pkgs.runCommandCC "apc-mpv-apparmor-probe" { buildInputs = [ pkgs.libapparmor ]; } ''
+  probe = pkgs.runCommandCC "desktop-mpv-apparmor-probe" { buildInputs = [ pkgs.libapparmor ]; } ''
     mkdir -p "$out/bin"
-    $CC -Wall -Wextra -Werror ${./apc-mpv/apparmor_probe.c} -lapparmor -o "$out/bin/probe"
+    $CC -Wall -Wextra -Werror ${./desktop-mpv/apparmor_probe.c} -lapparmor -o "$out/bin/probe"
   '';
 in
 pkgs.testers.runNixOSTest {
-  name = "apc-mpv-apparmor";
+  name = "desktop-mpv-apparmor";
   nodes.machine = { pkgs, ... }: {
     imports = [
       inputs.self.lib.hostIdentityModule
@@ -41,9 +41,9 @@ pkgs.testers.runNixOSTest {
     start_all()
     machine.wait_for_unit("apparmor.service")
     machine.succeed("runuser -u user -- ${probe}/bin/probe")
-    machine.succeed("systemd-run --unit=apc-mpv-test -p User=user -- ${mpv}/bin/mpv --no-config --vo=null --ao=null --idle")
-    machine.wait_for_unit("apc-mpv-test.service")
-    machine.succeed("test \"$(cat /proc/$(systemctl show apc-mpv-test -p MainPID --value)/attr/current)\" = 'desktop-mpv (enforce)'")
-    machine.succeed("systemctl stop apc-mpv-test")
+    machine.succeed("systemd-run --unit=desktop-mpv-test -p User=user -- ${mpv}/bin/mpv --no-config --vo=null --ao=null --idle")
+    machine.wait_for_unit("desktop-mpv-test.service")
+    machine.succeed("test \"$(cat /proc/$(systemctl show desktop-mpv-test -p MainPID --value)/attr/current)\" = 'desktop-mpv (enforce)'")
+    machine.succeed("systemctl stop desktop-mpv-test")
   '';
 }
