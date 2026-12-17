@@ -23,8 +23,11 @@
   also passes if the implementation does nothing. Do not test upstream merge
   semantics or grep implementation source as a substitute for running it.
 
-  `nix flake check --no-build` evaluates checks but does not execute their
-  builders. Use `nix build .#checks.<system>.<name> --no-link` for a focused
+  Fail pure assertions before returning a derivation so the writer's
+  `nix flake check --no-build` sees them. Report related failures together
+  within a check; evaluation may stop before it reaches the next check.
+  Reserve builders for work that needs to run, such as testing a generated
+  executable. Use `nix build .#checks.<system>.<name> --no-link` for a focused
   test, or `nix flake check` to build the current system's full check set.
 */
 { inputs, self, ... }:

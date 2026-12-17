@@ -211,20 +211,16 @@ let
 
   failures = map (result: result.message) (builtins.filter (result: !result.assertion) assertions);
 in
+assert pkgs.lib.assertMsg (failures == [ ])
+  "inference:\n${builtins.concatStringsSep "\n" failures}";
 pkgs.runCommand "inference-test"
   {
     nativeBuildInputs = [
       pkgs.gnugrep
       pkgs.coreutils
     ];
-    passAsFile = [ "failureReport" ];
-    failureReport = builtins.concatStringsSep "\n" failures;
   }
   ''
-    if [[ -s "$failureReportPath" ]]; then
-      cat "$failureReportPath" >&2
-      exit 1
-    fi
     grep -Fx 'config_version = "1.0.0"' ${q38ConfigFile}
     grep -Fx 'host = "0.0.0.0"' ${q38ConfigFile}
     grep -Fx 'ple_io = "direct"' ${q38ConfigFile}

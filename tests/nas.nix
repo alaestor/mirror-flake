@@ -47,13 +47,6 @@ let
       "NAS detach must stop before the share is unmounted")
   ];
 in
-pkgs.runCommand "nas-test" {
-  passAsFile = [ "failureReport" ];
-  failureReport = lib.concatStringsSep "\n" failures;
-} ''
-  if [[ -s "$failureReportPath" ]]; then
-    cat "$failureReportPath" >&2
-    exit 1
-  fi
-  touch "$out"
-''
+assert pkgs.lib.assertMsg (failures == [ ])
+  "nas:\n${builtins.concatStringsSep "\n" failures}";
+pkgs.runCommand "nas-test" { } ''touch "$out"''

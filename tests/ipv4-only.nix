@@ -41,13 +41,6 @@ let
   ];
   failures = map (check: check.message) (builtins.filter (check: !check.assertion) checks);
 in
-pkgs.runCommand "ipv4-only-policy-test" {
-  passAsFile = [ "failureReport" ];
-  failureReport = lib.concatStringsSep "\n" failures;
-} ''
-  if [[ -s "$failureReportPath" ]]; then
-    cat "$failureReportPath" >&2
-    exit 1
-  fi
-  touch "$out"
-''
+assert pkgs.lib.assertMsg (failures == [ ])
+  "ipv4-only:\n${builtins.concatStringsSep "\n" failures}";
+pkgs.runCommand "ipv4-only-policy-test" { } ''touch "$out"''

@@ -70,15 +70,6 @@ let
     builtins.filter (result: !result.assertion) assertions
   );
 in
-pkgs.runCommand "steam-gaming-test"
-  {
-    passAsFile = [ "failureReport" ];
-    failureReport = builtins.concatStringsSep "\n" failures;
-  }
-  ''
-    if [[ -s "$failureReportPath" ]]; then
-      cat "$failureReportPath" >&2
-      exit 1
-    fi
-    touch "$out"
-  ''
+assert pkgs.lib.assertMsg (failures == [ ])
+  "steam-gaming:\n${builtins.concatStringsSep "\n" failures}";
+pkgs.runCommand "steam-gaming-test" { } ''touch "$out"''

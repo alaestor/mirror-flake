@@ -212,16 +212,6 @@ let
     builtins.filter (result: !result.assertion) assertions
   );
 in
-pkgs.runCommand "home-environments-test"
-  {
-    passAsFile = [ "failureReport" ];
-    failureReport = builtins.concatStringsSep "\n" failures;
-  }
-  ''
-    if [[ -s "$failureReportPath" ]]; then
-      echo "Home environment registry assertions failed:" >&2
-      sed 's/^/- /' "$failureReportPath" >&2
-      exit 1
-    fi
-    touch "$out"
-  ''
+assert pkgs.lib.assertMsg (failures == [ ])
+  "home-environments:\n${builtins.concatStringsSep "\n" failures}";
+pkgs.runCommand "home-environments-test" { } ''touch "$out"''

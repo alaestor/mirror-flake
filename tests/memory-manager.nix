@@ -70,16 +70,6 @@ let
     builtins.filter (result: !result.assertion) assertions
   );
 in
-pkgs.runCommand "memory-manager-test"
-  {
-    passAsFile = [ "failureReport" ];
-    failureReport = builtins.concatStringsSep "\n" failures;
-  }
-  ''
-    if [[ -s "$failureReportPath" ]]; then
-      echo "memory-manager assertions failed:" >&2
-      sed 's/^/- /' "$failureReportPath" >&2
-      exit 1
-    fi
-    touch "$out"
-  ''
+assert pkgs.lib.assertMsg (failures == [ ])
+  "memory-manager:\n${builtins.concatStringsSep "\n" failures}";
+pkgs.runCommand "memory-manager-test" { } ''touch "$out"''

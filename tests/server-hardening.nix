@@ -40,13 +40,6 @@ let
   ];
   failures = map (check: check.message) (builtins.filter (check: !check.assertion) checks);
 in
-pkgs.runCommand "server-hardening-test" {
-  passAsFile = [ "failureReport" ];
-  failureReport = lib.concatStringsSep "\n" failures;
-} ''
-  if [[ -s "$failureReportPath" ]]; then
-    cat "$failureReportPath" >&2
-    exit 1
-  fi
-  touch "$out"
-''
+assert pkgs.lib.assertMsg (failures == [ ])
+  "server-hardening:\n${builtins.concatStringsSep "\n" failures}";
+pkgs.runCommand "server-hardening-test" { } ''touch "$out"''

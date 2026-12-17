@@ -715,18 +715,13 @@ let
     builtins.filter (result: !result.assertion) (serviceAssertions ++ domainAssertions)
   );
 in
+assert pkgs.lib.assertMsg (failures == [ ])
+  "serve-contracts:\n${builtins.concatStringsSep "\n" failures}";
 pkgs.runCommand "serve-contracts-test"
   {
     nativeBuildInputs = [ pkgs.curl ];
-    passAsFile = [ "failureReport" ];
-    failureReport = builtins.concatStringsSep "\n" failures;
   }
   ''
-    if [[ -s "$failureReportPath" ]]; then
-      cat "$failureReportPath" >&2
-      exit 1
-    fi
-
     # Exercise the selected implementation with the NixOS module's CLI syntax.
     # A dummy store keeps this independent of the build machine's daemon/keys.
     export NIX_REMOTE=dummy://

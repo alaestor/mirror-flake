@@ -109,16 +109,6 @@ let
     builtins.filter (result: !result.assertion) assertions
   );
 in
-pkgs.runCommand "tailscale-test"
-  {
-    passAsFile = [ "failureReport" ];
-    failureReport = builtins.concatStringsSep "\n" failures;
-  }
-  ''
-    if [[ -s "$failureReportPath" ]]; then
-      echo "Tailscale assertions failed:" >&2
-      sed 's/^/- /' "$failureReportPath" >&2
-      exit 1
-    fi
-    touch "$out"
-  ''
+assert pkgs.lib.assertMsg (failures == [ ])
+  "tailscale:\n${builtins.concatStringsSep "\n" failures}";
+pkgs.runCommand "tailscale-test" { } ''touch "$out"''

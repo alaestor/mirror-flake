@@ -73,7 +73,13 @@ On failure, the writer retains the candidate, attempted lock file, validation lo
 
 Auto-follow also runs when the generated source is unchanged. It overrides upstream dependency pins, so review lock changes and validate affected consumers. To preserve a dependency subtree, add its non-aliased root input name to `nucleus.autoFollow.ignore`; aliases declared with `follows` are rejected. Pass `write-flake --no-auto-follow` to skip unification for one run while retaining normal validation. `--no-check` skips it along with lock refresh and validation.
 
-`nix flake check --no-build` evaluates whole NixOS/Home Manager configurations and needs real memory to do it; it was previously unrunnable on constrained hardware (the agent VM's guest resources were sized too small). That's fixed by giving the guest more RAM/CPU rather than by narrowing the gate. There is deliberately no CI running these checks — every check remains a manual, local step.
+`nix flake check --no-build` evaluates NixOS configurations (including integrated
+homes) and check derivations. The [activation check](../tests/activation-outputs.nix)
+also forces the activation derivation paths of standalone homes and Nix-on-Droid
+configurations. Evaluation can require substantial memory and may build inputs
+needed during evaluation. It does not run check builders, boot VMs, or activate
+systems. Build affected checks explicitly with
+`nix build --no-link .#checks.x86_64-linux.<name>`. There is deliberately no CI.
 
 To initialize the project, or to recover if a broken input declaration prevents the normal writer from evaluating, run:
 

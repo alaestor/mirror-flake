@@ -26,13 +26,6 @@ let
     ) (system.config.age.secrets or { })
   ) hosts);
 in
-pkgs.runCommand "secrets-recipients-test" {
-  passAsFile = [ "failureReport" ];
-  failureReport = lib.concatStringsSep "\n" failures;
-} ''
-  if [[ -s "$failureReportPath" ]]; then
-    cat "$failureReportPath" >&2
-    exit 1
-  fi
-  touch "$out"
-''
+assert pkgs.lib.assertMsg (failures == [ ])
+  "secrets-recipients:\n${builtins.concatStringsSep "\n" failures}";
+pkgs.runCommand "secrets-recipients-test" { } ''touch "$out"''
