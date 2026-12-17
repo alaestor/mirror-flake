@@ -34,6 +34,14 @@
 */
 { inputs, self, ... }:
 {
+  # Consumers do not inherit the upstream Cachix substituter. Without it,
+  # dsh and its bundles build from source.
+  nucleus.inputs.deepseek-harness = {
+    url = "github:Moraxyc/deepseek-harness.nix";
+    inputs.nixpkgs.follows = "nixpkgs";
+    inputs.flake-parts.follows = "flake-parts";
+  };
+
   flake.modules.homeManager.deepseek-harness =
     {
       config,

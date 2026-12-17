@@ -1,6 +1,11 @@
 /** VSCodium with Cheat Engine Auto Assembler support, enabled by default. */
 { inputs, ... }:
 {
+  nucleus.inputs.zed-cea = {
+    url = "git+https://git.0x04.cc/alaestor/zed-cea.git";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+
   flake.modules.homeManager.vscodium =
     { lib, pkgs, ... }:
     let
