@@ -102,6 +102,7 @@ in
     | `headplane_cookie-secret.age` | Headplane session cookies |
     | `dufs-auth.env.age` | Dufs media-download account hashes |
     | `llm-gateway-keys.json.age` | API-keyed LLM gateway client keys and limits |
+    | `lanser-restic-password.age` | Lanser restic repositories |
 
     #### Adding Dufs Accounts
 
@@ -151,6 +152,8 @@ in
   "dufs-auth.env.age".publicKeys =
     administrators ++ [ (sshHost "lanser") ];
   "llm-gateway-keys.json.age".publicKeys =
+    administrators ++ [ (sshHost "lanser") ];
+  "lanser-restic-password.age".publicKeys =
     administrators ++ [ (sshHost "lanser") ];
 
   /**
