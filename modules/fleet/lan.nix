@@ -15,5 +15,6 @@
     gateway = "172.16.0.1";
     nas = "172.16.0.2";
     reservations.lanser = "172.16.0.4";
+    reservations.armatus = "172.16.0.16";
   };
 }
