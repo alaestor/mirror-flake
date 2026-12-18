@@ -77,6 +77,7 @@ in
     enable = false; # true;
     persist.users.${username}.directories = [
       ".ssh"
+      ".local/share/atuin"
       ".local/state/nix-flake-shortcuts"
     ];
   };

@@ -38,6 +38,7 @@
       ];
       persist.users.${config.hostIdentity.primaryUser}.directories = [
         ".ssh"
+        ".local/share/atuin"
         ".local/state/nix-flake-shortcuts"
       ];
     };
