@@ -47,6 +47,18 @@ let
   desktopConfig = desktop.config;
   androidTailnetConfig = androidTailnet.config;
   desktopTailnetConfig = desktopTailnet.config;
+  initrd = (import (inputs.self.data.path "features/standard-terminal/scripts/ssh-initrd.nix") {
+    inputs.self = {
+      data.vars.identities.ssh-initrd.fixture = "ssh-ed25519 fixture-key";
+      fleet.lan.reservations.fixture = "192.0.2.12";
+      fleet.ports.fixture.ssh-initrd = 2022;
+    };
+    pkgs = pkgs // {
+      openssh = pkgs.writeShellScriptBin "ssh" ''
+        exec ${pkgs.openssh}/bin/ssh -G -F none "$@"
+      '';
+    };
+  }).package;
 in
 assert lib.hasInfix (inputs.self.data.read "features/standard-terminal/find-guard.bash") desktop.config.programs.bash.initExtra;
 assert lib.assertMsg (enabled androidConfig && enabled desktopConfig)
@@ -73,6 +85,14 @@ pkgs.runCommand "standard-terminal-test" {
   nativeBuildInputs = [ androidConfig.programs.nushell.package ];
   configFile = androidConfig.home.file."/tmp/terminal-fixture/.config/nushell/config.nu".source;
 } ''
+  if ${initrd}/bin/ssh-initrd unknown; then exit 1; fi
+  if ${initrd}/bin/ssh-initrd fixture extra; then exit 1; fi
+  ${initrd}/bin/ssh-initrd fixture > settings
+  for setting in 'user root' 'hostname 192.0.2.12' 'port 2022' 'requesttty force' 'stricthostkeychecking true'; do
+    grep -Fx "$setting" settings
+  done
+  grep -Fx '[192.0.2.12]:2022 ssh-ed25519 fixture-key' "$(sed -n 's/^userknownhostsfile //p' settings)"
+
   export XDG_CONFIG_HOME="$TMPDIR/config"
   export XDG_CACHE_HOME="$TMPDIR/cache"
   export XDG_DATA_HOME="$TMPDIR/data"

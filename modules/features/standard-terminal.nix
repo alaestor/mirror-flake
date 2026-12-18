@@ -29,6 +29,10 @@
   per-user, and XDG profile directories, including the caller's XDG_STATE_HOME.
   `--clean-roots` also unregisters aged build-result and direnv roots, leaving
   project symlinks and manual roots alone. Store GC itself is not age-limited.
+  `ssh-initrd <host>` connects over the LAN with a forced terminal and a
+  dedicated host-key pin. Register the verified public key separately in
+  `data/identities/default.nix` under `ssh-initrd`; the host also needs a
+  fleet LAN reservation and an `ssh-initrd` port. No tailnet is required.
   `ts-sock` toggles durable OpenSSH ControlMaster sockets at
   `~/.ssh/<hostname>_<username>.sock` for tailnet hosts, lists active sockets
   with `--list`, and durably closes or cleans all managed sockets with `--exit`.
