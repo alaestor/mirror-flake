@@ -78,22 +78,25 @@ installed filesystems must remain available for restoring state before reboot.
 
 ## Network share dependency
 
-The web ingress serves its static sites from a network share and the control plane
-of the mesh terminates behind that ingress on the LAN reservation. A share that
-fails at boot therefore takes the ingress with it, and the mesh control plane
-with the ingress: a node whose control endpoint is refused logs out of the mesh
-and reports a relay with transmitted bytes and no received bytes. Diagnose in that
-order, from the share outward, and expect the refusal to be transient on the
-server side. Mount units do not retry, so a transient refusal latches as a failed
-unit; remount the share, then start the ingress, and only then expect the mesh to
-recover. Keep the Services dataset location in mind: it is a child of the Vault
- dataset, exported separately read/write to the LAN reservation address alone:
- Vault stays read-only for the LAN, and TrueNAS refuses a second export of one
- dataset to overlapping clients, so the child cannot be widened. Mount it through
- the NAS LAN address. From the point-to-point address the mount succeeds only
- because NFSv4 reuses a session an earlier share opened there, so the authorized
- address is never presented and the mount silently depends on that share
- mounting first.
+Vault holds Caddy’s static sites. If Vault fails to mount, Caddy cannot
+start, so Matrix and Headscale can be healthy locally but unreachable over
+HTTPS. Check the mount jobs and the actual NFS connection over LAN SSH:
+
+```sh
+journalctl -b -u nas-link-ready -u mnt-Vault.mount -u mnt-Pocket.mount -u mnt-Services.mount
+ss -nt state established '( dport = :2049 )'
+```
+
+All three mounts wait for carrier and a direct route to the NAS. Verify that
+the socket runs from `192.168.2.100` to `192.168.2.200`. NFSv4 can reuse a
+connection established with the LAN source address even after the route
+changes. Retrying just the failed mounts does not release that connection.
+
+If the source is wrong, let any active backup finish, then stop the share
+consumers. Unmount **all** shares on that connection and verify the socket
+is gone. Start the mounts again, then restart their
+consumers. Verify Vault is mounted read-only and Services read-write; these
+are client mount policies, not evidence of server-side export permissions.
 
 The whole `/var/lib` tree survives boot, including telemetry collected
 after migration. The recurring backup still excludes telemetry history and
