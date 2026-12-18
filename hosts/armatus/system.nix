@@ -75,7 +75,10 @@ in
     # confirmed with the owner, not an oversight. Re-enable (`true`) once
     # armatus's install is finished.
     enable = false; # true;
-    persist.users.${username}.directories = [ ".ssh" ];
+    persist.users.${username}.directories = [
+      ".ssh"
+      ".local/state/nix-flake-shortcuts"
+    ];
   };
 
   # The NAS feature marks these mounts `nofail`, so an unavailable NAS never

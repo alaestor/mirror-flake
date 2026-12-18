@@ -36,7 +36,10 @@
         "/var/lib"
         "/srv/jellymedia"
       ];
-      persist.users.${config.hostIdentity.primaryUser}.directories = [ ".ssh" ];
+      persist.users.${config.hostIdentity.primaryUser}.directories = [
+        ".ssh"
+        ".local/state/nix-flake-shortcuts"
+      ];
     };
   };
 
