@@ -5,7 +5,7 @@
 #include <unistd.h>
 
 int main(void) {
-    const char *allowed = "/mnt/sites/fixture/index.html";
+    const char *allowed = "/srv/www/fixture/index.html";
     const char *denied = "/mnt/unrelated/private";
     int fd = open(denied, O_RDONLY);
     if (fd < 0) { perror("unconfined control"); return 1; }

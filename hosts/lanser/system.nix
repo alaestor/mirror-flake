@@ -3,14 +3,17 @@
   config,
   lib,
   pkgs,
+  utils,
   ...
 }:
 let
   username = config.hostIdentity.primaryUser;
   secretPath = inputs.self.secrets.path;
-  staticRoots =
-    lib.optional config.serve.static-site-0x04.enable config.serve.static-site-0x04.root
-    ++ lib.optional config.serve.static-site-bokunopi.enable config.serve.static-site-bokunopi.root;
+  vaultUnit = "${utils.escapeSystemdPath config.nas.vault.mountpoint}.mount";
+  staticSites = lib.filterAttrs (_: site: site.enable) {
+    "0x04" = config.serve.static-site-0x04;
+    bokunopi = config.serve.static-site-bokunopi;
+  };
 in
 {
   age = {
@@ -113,7 +116,7 @@ in
     caddy = {
       enable = true;
       bindAddress = lan.reservations.lanser;
-      readOnlyRoots = staticRoots;
+      readOnlyRoots = map (site: site.root) (lib.attrValues staticSites);
     };
     cinny.enable = true;
     dufs = {
@@ -166,14 +169,8 @@ in
       };
     };
     matrix = { enable = true; port = ports.matrix; };
-    static-site-0x04 = {
-      enable = true;
-      root = "${config.nas.vault.mountpoint}/services-static/0x04";
-    };
-    static-site-bokunopi = {
-      enable = true;
-      root = "${config.nas.vault.mountpoint}/services-static/bokunopi";
-    };
+    static-site-0x04.enable = true;
+    static-site-bokunopi.enable = true;
     torrenting = {
       enable = true;
       downloadPath = "${config.nas.pocket.mountpoint}/qbittorrent";
@@ -197,16 +194,23 @@ in
 
   services.postgresql.settings.port = ports.postgresql;
 
+  # Vault brings the sites online, not Caddy. Late mounts propagate into
+  # the proxy's namespace at /srv/www while /mnt stays hidden.
+  systemd.mounts = lib.mapAttrsToList (name: site: {
+    what = "${config.nas.vault.mountpoint}/services-static/${name}";
+    where = site.root;
+    type = "none";
+    options = "bind,ro,_netdev,nofail";
+    wantedBy = [ vaultUnit ];
+    bindsTo = [ vaultUnit ];
+    after = [ vaultUnit "nas-detach.service" ];
+  }) staticSites;
+
   systemd.services = {
     # PostgreSQL can start for the logical restore without Bitmagnet writing to it.
     bitmagnet.unitConfig.ConditionPathExists = "/persist/bitmagnet-db-ready";
     caddy = lib.mkIf config.serve.caddy.enable {
-      after = lib.optional (staticRoots != [ ]) "nas-detach.service";
-      unitConfig.RequiresMountsFor = staticRoots;
-      serviceConfig = {
-        TemporaryFileSystem = [ "/mnt:ro" ];
-        BindReadOnlyPaths = staticRoots;
-      };
+      serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
     };
     headplane = lib.mkIf config.serve.headscale.enable {
       after = [ "agenix.service" ];

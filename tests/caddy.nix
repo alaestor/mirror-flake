@@ -25,7 +25,7 @@ pkgs.testers.runNixOSTest {
   name = "caddy";
   nodes.machine = { config, pkgs, ... }: {
     imports = [ inputs.self.modules.nixos.serve-caddy ];
-    serve.caddy = { enable = true; readOnlyRoots = [ "/mnt/sites/fixture" ]; };
+    serve.caddy = { enable = true; readOnlyRoots = [ "/srv/www/fixture" ]; };
     virtualisation.memorySize = 2048;
     environment.systemPackages = [ pkgs.apparmor-parser pkgs.curl pkgs.openssl probe ];
     networking.hosts."127.0.0.1" = [ "fixture.test" "reload.test" certs.domain ];
@@ -48,7 +48,7 @@ pkgs.testers.runNixOSTest {
           base_url "/.cerberus"
         }
         handle {
-          root * /mnt/sites/fixture
+          root * /srv/www/fixture
           file_server
         }
         log {
@@ -60,14 +60,27 @@ pkgs.testers.runNixOSTest {
       respond "reloaded"
     '';
     systemd.tmpfiles.rules = [
-      "d /mnt/sites/fixture 0755 root root -"
-      "f /mnt/sites/fixture/index.html 0444 root root - static-fixture"
-      "f /mnt/sites/fixture/protected 0444 root root - protected-fixture"
+      "d /mnt/source/fixture 0755 root root -"
+      "f /mnt/source/fixture/index.html 0444 root root - static-fixture"
+      "f /mnt/source/fixture/protected 0444 root root - protected-fixture"
       "d /mnt/unrelated 0755 root root -"
       "f /mnt/unrelated/private 0444 root root - unrelated-fixture"
       "d /var/lib/caddy-denied 0777 root root -"
       "f /var/lib/caddy-denied/readable 0444 root root - readable-fixture"
-      "L /mnt/sites/fixture/escape - - - - /mnt/unrelated/private"
+      "L /mnt/source/fixture/escape - - - - /mnt/unrelated/private"
+    ];
+    # A stand-in for an optional NAS mount, started after the proxy.
+    systemd.mounts = [
+      { what = "/mnt/source"; where = "/mnt/sites"; type = "none"; options = "bind,ro"; }
+      {
+        what = "/mnt/sites/fixture";
+        where = "/srv/www/fixture";
+        type = "none";
+        options = "bind,ro,_netdev,nofail";
+        wantedBy = [ "mnt-sites.mount" ];
+        bindsTo = [ "mnt-sites.mount" ];
+        after = [ "mnt-sites.mount" ];
+      }
     ];
     systemd.services = {
       pebble = {
@@ -87,11 +100,7 @@ pkgs.testers.runNixOSTest {
       };
       caddy = {
         after = [ "pebble.service" ];
-        # Model Lanser's NAS boundary with a single static-content root.
-        serviceConfig = {
-          TemporaryFileSystem = [ "/mnt:ro" ];
-          BindReadOnlyPaths = [ "/mnt/sites/fixture" ];
-        };
+        serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
       };
       caddy-probe = {
         requires = [ "caddy.service" ];
@@ -112,7 +121,7 @@ pkgs.testers.runNixOSTest {
             }
             test "$(id -un)" = caddy
             test -r /etc/caddy/caddy_config
-            test -r /mnt/sites/fixture/index.html
+            test -r /srv/www/fixture/index.html
             test -r /var/lib/caddy-denied/readable
             touch /var/lib/caddy/probe-state
             touch /var/log/caddy/probe-log
@@ -121,9 +130,9 @@ pkgs.testers.runNixOSTest {
             test ! -e /tmp/host-private
             must_deny touch /var/lib/caddy-denied/write
             must_deny touch /run/caddy-unexpected-write
-            must_deny touch /mnt/sites/fixture/write
+            must_deny touch /srv/www/fixture/write
             must_deny cat /mnt/unrelated/private
-            must_deny cat /mnt/sites/fixture/escape
+            must_deny cat /srv/www/fixture/escape
             test ! -e /dev/kmsg
           '';
         };
@@ -150,7 +159,24 @@ pkgs.testers.runNixOSTest {
     with subtest("admin API is available to Caddy but not other local users or TCP clients"):
         check_admin_boundary()
 
-    with subtest("ACME issuance, static content, proxying, and Cerberus"):
+    with subtest("proxy survives missing, late, removed and restored static content"):
+        pid = machine.succeed("systemctl show caddy -p MainPID --value").strip()
+        machine.wait_until_succeeds(https + "/proxy | grep -Fx proxy-fixture")
+        for _ in range(2):
+            machine.fail(https + "/")
+            machine.succeed("systemctl start mnt-sites.mount")
+            machine.wait_for_unit("srv-www-fixture.mount")
+            machine.succeed(https + "/ | grep -Fx static-fixture")
+            machine.fail("touch /srv/www/fixture/write")
+            machine.succeed("systemctl stop mnt-sites.mount")
+            machine.fail("mountpoint /srv/www/fixture")
+            machine.succeed(https + "/proxy | grep -Fx proxy-fixture")
+        machine.fail(https + "/")
+        machine.succeed("systemctl start mnt-sites.mount")
+        machine.wait_for_unit("srv-www-fixture.mount")
+        assert machine.succeed("systemctl show caddy -p MainPID --value").strip() == pid
+
+    with subtest("static content, proxying, and Cerberus"):
         machine.wait_until_succeeds(https + "/ | grep -Fx static-fixture")
         machine.succeed(https + "/proxy | grep -Fx proxy-fixture")
         machine.fail(https + "/escape")

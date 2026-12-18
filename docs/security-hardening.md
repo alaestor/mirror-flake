@@ -179,19 +179,23 @@ device, namespace, and syscall restrictions also apply to reload commands.
 Keep upstream's socket-buffer sysctls rather than granting network administration
 to the proxy.
 
-Hosts own content visibility. A host can hide its NAS tree with an empty
-read-only mount and bind back only enabled static-site roots at their original
-paths. Add mount dependencies for those roots. Symlinks into hidden shares will
-not resolve, so adding content outside those roots requires a policy change.
-Proxied applications do not need their storage exposed to Caddy.
-Replacing a bound content-root directory itself also requires a Caddy restart
-to refresh the mount; updating files inside that directory does not.
+Hosts own content visibility. For optional NAS content, hide the NAS tree
+inside Caddy’s namespace with an empty read-only mount. Expose each enabled
+site through a separate read-only host bind mount outside that tree. Have the
+source mount pull in the binds and tie their lifetime to it with `BindsTo`
+and `After`. Keep those dependencies off Caddy so unrelated routes work
+without the share. Grant AppArmor access only to the destination roots.
+Symlinks into the hidden tree cannot supply extra content.
+
+Changes inside a site directory appear immediately. If the source directory
+itself is replaced, restart its bind mount, not Caddy. A stalled hard NFS
+mount can still block requests that read that site.
 
 Run `nix build .#checks.x86_64-linux.caddy --no-link` for the isolated VM test.
 It uses the real Cerberus-enabled package and a disposable Pebble ACME server
 with short-lived certificates. The test covers issuance and automatic renewal,
-static and proxied responses, challenge-page delivery, file logging, a changed
-route through NixOS reload, effective process capabilities, and sandbox denials.
+proxying before and after static mounts appear and disappear, challenge pages,
+file logging, route changes on reload, process capabilities, and sandbox denials.
 It also checks authorized socket access, denial for another local user, absence
 of a TCP admin listener, and socket recreation after restart.
 It does not contact a public CA. After an approved production activation, check

@@ -78,16 +78,21 @@ installed filesystems must remain available for restoring state before reboot.
 
 ## Network share dependency
 
-Vault holds Caddy’s static sites. If Vault fails to mount, Caddy cannot
-start, so Matrix and Headscale can be healthy locally but unreachable over
-HTTPS. Check the mount jobs and the actual NFS connection over LAN SSH:
+Vault supplies the static sites through read-only bind mounts under
+`/srv/www`. Publish into the existing `services-static` directories on Vault,
+not the local mount points. Starting Vault pulls in both binds; stopping it
+removes them. Caddy starts independently, so a missing Vault should not
+prevent Matrix or Headscale from answering. Check the mount jobs and the
+actual NFS connection over LAN SSH:
 
 ```sh
 journalctl -b -u nas-link-ready -u mnt-Vault.mount -u mnt-Pocket.mount -u mnt-Services.mount
 ss -nt state established '( dport = :2049 )'
+findmnt -M /srv/www/0x04
+findmnt -M /srv/www/bokunopi
 ```
 
-All three mounts wait for carrier and a direct route to the NAS. Verify that
+All three NFS mounts wait for carrier and a direct route to the NAS. Verify that
 the socket runs from `192.168.2.100` to `192.168.2.200`. NFSv4 can reuse a
 connection established with the LAN source address even after the route
 changes. Retrying just the failed mounts does not release that connection.
