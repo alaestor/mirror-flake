@@ -136,7 +136,23 @@ in
     packages =
       with pkgs;
       [
-        (bottles.override { removeWarningPopup = true; })
+        (bottles.override {
+          removeWarningPopup = true;
+          # extraLibraries because the rootfs ships only direct multiPkgs paths, so
+          # transitive codec libs the bundled GStreamer plugins need are missing and
+          # H.264/AAC decode fails. extraLibraries adds them directly;
+          # ffmpeg-headless matches gst-libav's buildInput ABI.
+          extraLibraries =
+            p:
+            with p;
+            [
+              ffmpeg-headless
+              openh264
+              faad2
+              fdk_aac
+              x264
+            ];
+        })
         veracrypt
         keepassxc
         btop-rocm
