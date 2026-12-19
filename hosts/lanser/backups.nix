@@ -13,7 +13,6 @@ let
   capture = pkgs.writeShellApplication {
     name = "lanser-backup-capture";
     runtimeInputs = [
-      config.services.postgresql.finalPackage
       pkgs.procps
       pkgs.rsync
       pkgs.systemd

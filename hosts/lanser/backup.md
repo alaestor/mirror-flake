@@ -17,9 +17,7 @@ key separately from its administrative Age backup.
    The job brings each stopped service back before it uploads.
 3. Restore a snapshot into a scratch directory from another machine. Use the
    repository credential in `secrets/lanser-restic-password.age`. Verify a
-   Forgejo repository and import `postgres.sql` into an isolated PostgreSQL
-   instance. Use a temporary bootstrap superuser name distinct from the
-   production roles when testing a full import.
+   Forgejo repository before declaring recovery complete.
 
 The daily job captures service files into a root-only staging directory and
 removes that copy after the run. Weekly maintenance applies
@@ -31,7 +29,7 @@ to the repository. Keep a NAS-side recovery point beyond Lanser's write access.
 
 Keep services stopped while placing files at their restored paths. Preserve
 numeric ownership, ACLs and xattrs, including systemd's backing directories for
-dynamic users. Restore PostgreSQL from its logical dump, not a raw cluster.
+dynamic users.
 Recreate the NAS mounts before restarting services that need them. Verify
 Forgejo login and clone, Matrix history, Jellyfin accounts, and torrent resume
 before declaring recovery complete.
@@ -45,8 +43,7 @@ installed filesystems must remain available for restoring state before reboot.
 - Confirm that `/mnt/persist` is the new encrypted persist subvolume before
   writing to it. Restore the machine ID, selected service state under
   `var/lib`, `srv/jellymedia`, and wanted files from the user's `.ssh`
-  into that mount. Do not overlay the deployed keys or extract the cold
-  PostgreSQL cluster. Restore Forgejo's `state` and `lfs` at
+  into that mount. Do not overlay the deployed keys. Restore Forgejo's `state` and `lfs` at
   `/mnt/persist/var/lib/forgejo`; let Forgejo regenerate its managed hooks
   and check for stale NAS paths.
 - Before boot, provision `/mnt/persist/keys/admin-password.hash` with a
@@ -59,16 +56,6 @@ installed filesystems must remain available for restoring state before reboot.
   not network policy: check `ss -tlnp` and the deployed `openssh.ports` and
   `listenAddresses` before blaming a router. Test the regular SSH identity and
   Agenix separately after unlock.
-- Import the logical dump into PostgreSQL before starting Bitmagnet. A fresh
-  cluster pre-creates the application role and an empty database through the
-  legacy `ensureDatabases` and `ensureUsers` options, so drop that empty pair
-  first; a cluster dump also re-creates the bootstrap `postgres` superuser, so
-  remove that one statement and let the existing role stand. Run the dump as the
-  `postgres` system user, which needs the staged file readable by that user, with
-  `psql -v ON_ERROR_STOP=1` and no password prompt. Its extensions belong to the
-  application database, not `template1`. Verify the table count, applied migration
-  version and row counts, then create `/persist/bitmagnet-db-ready` and start the
-  service; create that marker only after verifying the database.
 - Restore application state directories into the paths the running service
   version reads, and verify them there rather than in the archive: a Qt-profile
   service can nest its configuration below the profile root, and an empty live

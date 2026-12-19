@@ -179,20 +179,13 @@ in
       webuiPort = ports.qbittorrent-web;
       torrentingPort = ports.qbittorrent-peers;
     };
-    bitmagnet = {
-      enable = true;
-      webuiPort = ports.bitmagnet-web;
-      dhtPort = ports.bitmagnet-dht;
-    };
   };
 
   # VPN-Confinement creates units for every declared namespace, even if disabled.
-  vpnNamespaces.wgp2p = lib.mkIf (config.serve.torrenting.enable || config.serve.bitmagnet.enable) {
+  vpnNamespaces.wgp2p = lib.mkIf config.serve.torrenting.enable {
     wireguardConfigFile = config.age.secrets.lanser-torrenting-wireguard-config.path;
     allowedIngress = [ lan.cidr ];
   };
-
-  services.postgresql.settings.port = ports.postgresql;
 
   # Vault brings the sites online, not Caddy. Late mounts propagate into
   # the proxy's namespace at /srv/www while /mnt stays hidden.
@@ -207,8 +200,6 @@ in
   }) staticSites;
 
   systemd.services = {
-    # PostgreSQL can start for the logical restore without Bitmagnet writing to it.
-    bitmagnet.unitConfig.ConditionPathExists = "/persist/bitmagnet-db-ready";
     caddy = lib.mkIf config.serve.caddy.enable {
       serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
     };

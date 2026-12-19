@@ -73,7 +73,3 @@ capture jellyfin.service -- /var/lib/jellyfin
 capture qbittorrent.service -- /var/lib/qBittorrent
 capture grafana.service -- /var/lib/grafana
 capture caddy.service -- /var/lib/caddy
-
-# Capture roles and a consistent dump of each database without copying the live
-# cluster or stopping its clients.
-runuser -u postgres -- pg_dumpall > "$tree/postgres.sql"
