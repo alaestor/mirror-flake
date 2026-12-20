@@ -42,6 +42,8 @@ in
   # without a password, even when no graphical desktop is enabled.
   auto-login.user = username;
 
+  services.bootvine.enable = true;
+
   environment.systemPackages = with pkgs; [
     git
     openssh

@@ -27,6 +27,8 @@ in
 {
   age.identityPaths = [ config.ssh-host.hostKeyPath ];
 
+  services.bootvine.enable = true;
+
   # Native Codex needs the same managed hooks as the guest. User-level hooks
   # require writable trust state, which the Home Manager config cannot provide.
   environment.etc."codex/config.toml".source = agents.codexHookConfig pkgs;
