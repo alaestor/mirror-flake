@@ -47,6 +47,7 @@ let
   desktopConfig = desktop.config;
   androidTailnetConfig = androidTailnet.config;
   desktopTailnetConfig = desktopTailnet.config;
+  shortcut = name: (import (inputs.self.data.path "features/standard-terminal/scripts/${name}.nix") { inherit inputs pkgs; }).package;
   initrd = (import (inputs.self.data.path "features/standard-terminal/scripts/ssh-initrd.nix") {
     inputs.self = {
       data.vars.identities.ssh-initrd.fixture = "ssh-ed25519 fixture-key";
@@ -69,10 +70,10 @@ assert lib.assertMsg (androidConfig.programs.nushell.settings.show_banner == fal
   "Droid must receive the shared Nushell configuration";
 assert lib.assertMsg desktopConfig.programs.nushell.loadSessionVariables
   "desktop must retain Nushell session-variable loading";
-assert lib.assertMsg (lib.all (config: lib.all (hasPackage config) [ "ngc" "pw" "lsblkrm" ]) [
+assert lib.assertMsg (lib.all (config: lib.all (hasPackage config) [ "ngc" "pw" "lsblkrm" "gs" "gc" "gca" "gcas" ]) [
   androidConfig
   desktopConfig
-]) "standard-terminal must package ngc, pw, and lsblkrm on desktop and Droid";
+]) "standard-terminal must package the terminal shortcuts on desktop and Droid";
 assert lib.assertMsg (lib.all (config: lib.all (name: !(hasPackage config name)) [ "ts" "ts-sock" ]) [
   androidConfig
   desktopConfig
@@ -82,7 +83,7 @@ assert lib.assertMsg (lib.all (config: lib.all (hasPackage config) [ "ts" "ts-so
   desktopTailnetConfig
 ]) "standard-terminal must package ts and ts-sock on desktop and Droid when tailscale.domain is set";
 pkgs.runCommand "standard-terminal-test" {
-  nativeBuildInputs = [ androidConfig.programs.nushell.package ];
+  nativeBuildInputs = [ androidConfig.programs.nushell.package pkgs.git ] ++ map shortcut [ "gs" "gc" "gca" "gcas" ];
   configFile = androidConfig.home.file."/tmp/terminal-fixture/.config/nushell/config.nu".source;
 } ''
   if ${initrd}/bin/ssh-initrd unknown; then exit 1; fi
@@ -92,6 +93,31 @@ pkgs.runCommand "standard-terminal-test" {
     grep -Fx "$setting" settings
   done
   grep -Fx '[192.0.2.12]:2022 ssh-ed25519 fixture-key' "$(sed -n 's/^userknownhostsfile //p' settings)"
+
+  export HOME="$TMPDIR/home"
+  mkdir -p "$HOME" repo
+  cd repo
+  git init -q
+  git config user.name Test
+  git config user.email test@example.test
+  echo first > file
+  git add file
+  if gc; then exit 1; fi
+  gc initial message
+  test "$(git log -1 --format=%s)" = 'initial message'
+  if gca; then exit 1; fi
+  gca amended message
+  test "$(git log -1 --format=%s)" = 'amended message'
+  echo second >> file
+  git add file
+  gcas
+  test "$(git log -1 --format=%s)" = 'amended message'
+  test "$(git show HEAD:file)" = "$(printf 'first\nsecond')"
+  echo changed >> file
+  gs --no-color > summary
+  grep -F file summary
+  gs --version
+  cd ..
 
   export XDG_CONFIG_HOME="$TMPDIR/config"
   export XDG_CACHE_HOME="$TMPDIR/cache"

@@ -22,6 +22,8 @@
   `lsblkrm` lists removable block devices as a table, or preserves lsblk's
   JSON structure with --json for structured consumers. A thin Nushell adapter
   returns device records so its existing pipelines and table display work.
+  `gs` runs the pinned upstream gitsummary; `gc` and `gca` join their
+  arguments into a commit message, and `gcas` amends without editing it.
   `ngc` previews profile pruning and requires confirmation before store GC.
   It retains generations newer than `--older-than 14d`, the newest
   `--keep-last 5` per profile, and the selected generation. NixOS runs it
