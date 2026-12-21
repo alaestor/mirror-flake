@@ -50,6 +50,8 @@ let
       api = "openai-completions";
       baseURL = "http://armatus.${tailnet.dnsSuffix}:${toString inputs.self.fleet.ports.armatus.inference}/v1";
       apiKeyEnv = "STRATA_ARMATUS_API_KEY";
+      # A cold compaction prefill on this host can take several minutes.
+      streamIdleTimeoutMs = 900000;
       models = [
         {
           # model_name and ctx from data/features/inference/inferenix-armatus.toml
