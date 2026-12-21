@@ -1,4 +1,4 @@
-config_version = "3.0.0"
+config_version = "3.2.0"
 # The inference feature supplies the port from the fleet port plan via --port.
 
 [shared]
@@ -11,6 +11,8 @@ llm = "~/Documents/llm/qwen-image/AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-AD-
 llm_vision = "~/Documents/llm/qwen-image/AtomicChat/mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf"
 offload = true
 vae_tiling = true
+# Bound Strata generation while preserving the requested aspect ratio.
+max_side = 1024
 
 [qwen4]
 model = "~/Documents/llm/qwen4/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
