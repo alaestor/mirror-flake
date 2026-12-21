@@ -24,6 +24,7 @@
   returns device records so its existing pipelines and table display work.
   `gs` runs the pinned upstream gitsummary; `gc` and `gca` join their
   arguments into a commit message, and `gcas` amends without editing it.
+  `np` searches unstable packages with up to 10 results.
   `ngc` previews profile pruning and requires confirmation before store GC.
   It retains generations newer than `--older-than 14d`, the newest
   `--keep-last 5` per profile, and the selected generation. NixOS runs it

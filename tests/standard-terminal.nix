@@ -48,6 +48,13 @@ let
   androidTailnetConfig = androidTailnet.config;
   desktopTailnetConfig = desktopTailnet.config;
   shortcut = name: (import (inputs.self.data.path "features/standard-terminal/scripts/${name}.nix") { inherit inputs pkgs; }).package;
+  np = (import (inputs.self.data.path "features/standard-terminal/scripts/np.nix") {
+    inherit pkgs;
+    inputs.unstable-nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nix-search-cli =
+      pkgs.writeShellScriptBin "nix-search" ''
+        printf '<%s>\n' "$@"
+      '';
+  }).package;
   initrd = (import (inputs.self.data.path "features/standard-terminal/scripts/ssh-initrd.nix") {
     inputs.self = {
       data.vars.identities.ssh-initrd.fixture = "ssh-ed25519 fixture-key";
@@ -70,7 +77,7 @@ assert lib.assertMsg (androidConfig.programs.nushell.settings.show_banner == fal
   "Droid must receive the shared Nushell configuration";
 assert lib.assertMsg desktopConfig.programs.nushell.loadSessionVariables
   "desktop must retain Nushell session-variable loading";
-assert lib.assertMsg (lib.all (config: lib.all (hasPackage config) [ "ngc" "pw" "lsblkrm" "gs" "gc" "gca" "gcas" ]) [
+assert lib.assertMsg (lib.all (config: lib.all (hasPackage config) [ "np" "ngc" "pw" "lsblkrm" "gs" "gc" "gca" "gcas" ]) [
   androidConfig
   desktopConfig
 ]) "standard-terminal must package the terminal shortcuts on desktop and Droid";
@@ -86,6 +93,15 @@ pkgs.runCommand "standard-terminal-test" {
   nativeBuildInputs = [ androidConfig.programs.nushell.package pkgs.git ] ++ map shortcut [ "gs" "gc" "gca" "gcas" ];
   configFile = androidConfig.home.file."/tmp/terminal-fixture/.config/nushell/config.nu".source;
 } ''
+  ${np}/bin/np python linter > actual
+  printf '%s\n' '<--max-results>' '<10>' '<--channel=unstable>' '<python>' '<linter>' > expected
+  diff -u expected actual
+  ${np}/bin/np --program python > actual
+  printf '%s\n' '<--max-results>' '<10>' '<--channel=unstable>' '<--program>' '<python>' > expected
+  diff -u expected actual
+  ${np}/bin/np '--query-string=package_programs:(crystal OR irb)' > actual
+  printf '%s\n' '<--max-results>' '<10>' '<--channel=unstable>' '<--query-string=package_programs:(crystal OR irb)>' > expected
+  diff -u expected actual
   if ${initrd}/bin/ssh-initrd unknown; then exit 1; fi
   if ${initrd}/bin/ssh-initrd fixture extra; then exit 1; fi
   ${initrd}/bin/ssh-initrd fixture > settings
