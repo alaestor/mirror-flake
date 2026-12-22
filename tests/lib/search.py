@@ -20,9 +20,37 @@ class SearchTest(unittest.TestCase):
             body = search.query_body(kind, "python linter")
             self.assertEqual(body["size"], 10)
             self.assertEqual(body["query"]["bool"]["filter"], [{"term": {"type": kind}}])
-            self.assertEqual(len(body["query"]["bool"]["must"]), 2)
-        self.assertIn("package_programs", json.dumps(search.query_body("package", "", "python")))
-        self.assertIn("query_string", json.dumps(search.query_body("package", "", query_string="type:package")))
+        self.assertEqual(len(search.query_body("option", "python linter")["query"]["bool"]["must"]), 2)
+
+    def test_package_ranking_uses_name_program_popularity_and_rescore(self):
+        body = search.query_body("package", "python")
+        clauses = body["query"]["bool"]
+        matches = clauses["must"][0]["dis_max"]["queries"]
+        self.assertIn("package_programs^0.441", matches[0]["multi_match"]["fields"])
+        self.assertEqual(matches[0]["multi_match"]["query"], "python")
+        self.assertIn({"term": {"package_attr_name": {"value": "python", "boost": 127.0}}}, clauses["should"])
+        self.assertTrue(any(clause.get("rank_feature", {}).get("field") == "package_repology_repos"
+                            for clause in clauses["should"]))
+        self.assertEqual(body["sort"], [{"_score": "desc"}])
+        self.assertEqual(body["rescore"]["window_size"], 100)
+
+    def test_package_multiword_and_negation_keep_website_matching(self):
+        clauses = search.query_body("package", "Python linter -python_packages")["query"]["bool"]
+        matches = clauses["must"][0]["dis_max"]["queries"]
+        self.assertEqual(matches[0]["constant_score"]["filter"]["multi_match"]["query"], "python linter")
+        self.assertEqual(matches[1]["multi_match"]["query"], "linter")
+        self.assertEqual([item["wildcard"]["package_attr_name"]["value"] for item in clauses["must_not"]],
+                         ["*python-packages*", "*python_packages*"])
+
+    def test_package_filters_do_not_affect_relevance(self):
+        body = search.query_body("package", "", "python", "type:package")
+        self.assertEqual(body["query"]["bool"]["filter"], [
+            {"term": {"type": "package"}},
+            {"wildcard": {"package_programs": {"value": "python*", "case_insensitive": True}}},
+            {"query_string": {"query": "type:package"}},
+        ])
+        self.assertNotIn("must", body["query"]["bool"])
+        self.assertNotIn("rescore", body)
 
     def test_discovery(self):
         page = '<script defer src="/static/js/index.123.js"></script>'
@@ -83,6 +111,8 @@ class SearchTest(unittest.TestCase):
             return json.dumps({"hits": {"hits": [{"_source": source}]}})
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_CACHE_HOME": directory}), \
              patch.object(search, "site_config", return_value=config), patch.object(search, "request", side_effect=request):
+            old_key = json.dumps(["v1", "package", "unstable", "waybar", None, None], ensure_ascii=False)
+            search.cached(old_key, lambda: [{"package_attr_name": "outdated-ranking"}])
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(search.main(["waybar"], "np"), 0)

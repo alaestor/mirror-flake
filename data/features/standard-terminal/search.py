@@ -106,9 +106,102 @@ def site_config():
     raise ValueError("website search configuration not found")
 
 
+def package_query(query, program, query_string):
+    # Ranking parameters from the NixOS Search frontend's Search/Query.elm
+    # (0633802b287edf0ef597edbdf062c3dc62ef5fb4, MIT). Keep these together:
+    # the upstream ranking was tuned against a benchmark, not by hand.
+    # Copyright (c) 2020-2026 Rok Garbas and the nixos-search contributors
+    #
+    # Permission is hereby granted, free of charge, to any person obtaining
+    # a copy of this software and associated documentation files (the
+    # "Software"), to deal in the Software without restriction, including
+    # without limitation the rights to use, copy, modify, merge, publish,
+    # distribute, sublicense, and/or sell copies of the Software, and to
+    # permit persons to whom the Software is furnished to do so, subject to
+    # the following conditions:
+    #
+    # The above copyright notice and this permission notice shall be
+    # included in all copies or substantial portions of the Software.
+    #
+    # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    # EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    # MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    # NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+    # LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    # OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+    # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+    def keyword(kind, field, value, **params):
+        return {kind: {field: {"value": value, **params}}}
+
+    def multi(kind, value, fields, **params):
+        return {"multi_match": {"type": kind, "query": value, "fields": fields, **params}}
+
+    def variants(words):
+        return dict.fromkeys(variant for word in words
+                             for variant in (word.replace("_", "-"), word.replace("-", "_"), word))
+
+    field = "package_attr_name"
+    words = query.lower().split()
+    positive = [word for word in words if not word.startswith("-")]
+    negative = [word[1:] for word in words if word.startswith("-")]
+    filters = [{"term": {"type": "package"}}]
+    if program:
+        filters.append(keyword("wildcard", "package_programs", program + "*", case_insensitive=True))
+    if query_string:
+        filters.append({"query_string": {"query": query_string}})
+    clauses = {"filter": filters, "must_not": [
+        keyword("wildcard", field, f"*{word}*", case_insensitive=True) for word in variants(negative)
+    ]}
+    body = {"size": LIMIT, "query": {"bool": clauses}, "sort": [{"_score": "desc"}, {field: "asc"}]}
+    if not positive:
+        return body
+
+    matches = []
+    if len(positive) > 1:
+        matches.append({"constant_score": {"boost": 110.0, "filter": multi(
+            "phrase", " ".join(positive), ["package_description^7.42", "package_longDescription^1"]
+        )}})
+    matches.append(multi("best_fields", positive[-1], [
+        "package_attr_name^0.378", "package_programs^0.441", "package_mainProgram^0.413", "package_pname^0.30000000000000004"
+    ], fuzziness="1", prefix_length=1, minimum_should_match="20%", _name="fuzzy_" + "_".join(positive)))
+    matches.extend(keyword("wildcard", field, f"*{word}*", case_insensitive=True) for word in variants(positive))
+    clauses["must"] = [{"dis_max": {"tie_breaker": 0.387, "queries": matches}}]
+
+    rank = [keyword("term", field, "-".join(positive), boost=127.0),
+            keyword("prefix", field, "".join(positive), boost=16.4, case_insensitive=True)]
+    if len(positive) > 1:
+        rank.append(multi("cross_fields", " ".join(positive[:-1]), [
+            "package_pname.edge^3.52", "package_description^1.17", "package_programs^117"
+        ], analyzer="keyword"))
+    rank.extend([
+        keyword("prefix", "package_pname", "".join(positive), boost=10.1, case_insensitive=True),
+        {"rank_feature": {"field": "package_repology_repos", "boost": 328.0, "log": {"scaling_factor": 5140.0}}},
+        {"rank_feature": {"field": "package_repology_repos", "boost": 5.0,
+                          "_name": "popularity_package_repology_repos", "saturation": {"pivot": 13.5}}},
+        {"bool": {"boost": 0.364, "must": [{"rank_feature": {
+            "field": "package_dep_count", "sigmoid": {"pivot": 7580.0, "exponent": 0.434}
+        }}], "should": [multi("best_fields", word, [
+            "package_longDescription.edge^12", "package_attr_set^2.97", "package_attr_name.edge^0.307"
+        ], analyzer="lowercase", boost=0.128) for word in dict.fromkeys(positive)]}},
+        keyword("wildcard", "package_programs", ".".join(positive), boost=12.8, case_insensitive=True),
+    ])
+    clauses["should"] = rank
+    # Re-rank the top 100 candidates to favour shorter attribute names.
+    body["sort"] = [{"_score": "desc"}]
+    body["rescore"] = {"window_size": 100, "query": {
+        "rescore_query_weight": 30.3,
+        "rescore_query": {"function_score": {"script_score": {"script": {
+            "source": "doc['package_attr_name'].size() == 0 ? 0 : 1.0 / doc['package_attr_name'].value.length()"
+        }}}},
+    }}
+    return body
+
+
 def query_body(kind, query, program=None, query_string=None):
-    field = "package_attr_name" if kind == "package" else "option_name"
-    description = "package_description" if kind == "package" else "option_description"
+    if kind == "package":
+        return package_query(query, program, query_string)
+    field = "option_name"
+    description = "option_description"
     must = []
     if query:
         # Match all search terms; rank name substrings above description matches.
@@ -123,7 +216,7 @@ def query_body(kind, query, program=None, query_string=None):
         must.append({"query_string": {"query": query_string}})
     rank = []
     if query:
-        name = ".".join(query.lower().split()) if kind == "option" else "-".join(query.lower().split())
+        name = ".".join(query.lower().split())
         rank = [{"term": {field: {"value": name, "boost": 100}}},
                 {"prefix": {field: {"value": name, "case_insensitive": True, "boost": 20}}}]
     return {"size": LIMIT, "query": {"bool": {"filter": [{"term": {"type": kind}}], "must": must, "should": rank}},
@@ -131,7 +224,7 @@ def query_body(kind, query, program=None, query_string=None):
 
 
 def search(kind, channel, query, program, query_string, refresh):
-    key = json.dumps(["v1", kind, channel, query, program, query_string], ensure_ascii=False)
+    key = json.dumps(["v2" if kind == "package" else "v1", kind, channel, query, program, query_string], ensure_ascii=False)
     def fetch():
         config = cached("site-config-v1", site_config, refresh)
         branch = config["channels"]["rolling" if channel == "unstable" else "stable"]

@@ -28,6 +28,8 @@
   Both default to unstable, return up to 10 results, cache successful searches
   for 24 hours, and support --channel stable, --detailed, and --refresh.
   `np` additionally accepts --program and --query-string filters.
+  Package relevance follows the NixOS Search frontend's ranking, including
+  popularity, executable names, and attribute-name length.
   `ngc` previews profile pruning and requires confirmation before store GC.
   It retains generations newer than `--older-than 14d`, the newest
   `--keep-last 5` per profile, and the selected generation. NixOS runs it
