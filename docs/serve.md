@@ -259,11 +259,19 @@ host. The RPM window counts routed attempts, including concurrency rejections.
 
 Inference requires exactly one lowercase `model` field with a nonempty string
 and no surrounding whitespace. Image requests may omit `response_format` or
-specify it once, in lowercase, with the exact value `b64_json`. Configure
-image backends to default to base64 and never return private file URLs:
-the gateway validates requests, not response bodies. In multipart edits,
+specify it once, in lowercase, with the exact value `b64_json`. The
+gateway explicitly requests that format even when omitted. In multipart edits,
 these fields must be plain text, not files or transfer-encoded parts.
 Repeated image files and structured chat formats remain supported.
+
+Use uncompressed UTF-8 JSON or multipart edits. Inference does not support
+query parameters, protocol upgrades, or arbitrary header forwarding.
+Configure final backend URLs: neither discovery nor inference accepts
+redirects. Image backends must return HTTP 200 with a JSON body of at most
+32 MiB and nonempty base64 images. The gateway returns only `created`
+(when nonzero) and `data[].b64_json`, or a gateway error. This excludes
+private file URLs and optional metadata. Text responses, including SSE,
+stream without image buffering.
 
 `maxRequestBytes` caps the whole buffered body at up to 32 MiB. Limit each
 request to 256 top-level JSON fields or multipart parts and each model ID

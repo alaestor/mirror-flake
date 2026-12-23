@@ -468,7 +468,8 @@ func NewGateway(lifetime context.Context, cfg *ParsedConfig, keys []*APIKey, log
 		logger:   logger,
 		nowFunc:  time.Now,
 		probeClient: &http.Client{
-			Timeout: cfg.ProbeTimeout,
+			Timeout:       cfg.ProbeTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Transport: &http.Transport{
 				DialContext:         dialer.DialContext,
 				MaxIdleConns:        16,
@@ -479,6 +480,7 @@ func NewGateway(lifetime context.Context, cfg *ParsedConfig, keys []*APIKey, log
 			},
 		},
 		proxyTrans: &http.Transport{
+			DisableCompression: true,
 			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				conn, err := dialer.DialContext(ctx, network, address)
 				if err != nil {
@@ -975,7 +977,7 @@ func parseJSONModel(body []byte, image bool) (string, error) {
 	return fields.model, nil
 }
 
-func rewriteModelField(body []byte, newModel string) ([]byte, error) {
+func rewriteModelField(body []byte, newModel string, image bool) ([]byte, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
@@ -985,6 +987,9 @@ func rewriteModelField(body []byte, newModel string) ([]byte, error) {
 		return nil, err
 	}
 	payload["model"] = encodedModel
+	if image {
+		payload["response_format"] = json.RawMessage(`"b64_json"`)
+	}
 	return json.Marshal(payload)
 }
 
@@ -1013,18 +1018,23 @@ func (sr *statusRecorder) Unwrap() http.ResponseWriter {
 func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *APIKey) {
 	start := g.nowFunc()
 
+	isMultipartEdit := r.URL.Path == "/v1/images/edits"
+	image := isMultipartEdit || r.URL.Path == "/v1/images/generations"
+	if !validRequest(r, isMultipartEdit) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_request", "Unsupported request encoding, query or protocol")
+		return
+	}
 	body, ok := readRequest(w, r, g.cfg.MaxRequestBytes)
 	if !ok || r.Context().Err() != nil {
 		return
 	}
 
-	isMultipartEdit := r.URL.Path == "/v1/images/edits"
 	var requestedModel string
 	var err error
 	if isMultipartEdit {
 		requestedModel, err = parseMultipartImageEditModel(r.Header.Get("Content-Type"), body)
 	} else {
-		requestedModel, err = parseJSONModel(body, r.URL.Path == "/v1/images/generations")
+		requestedModel, err = parseJSONModel(body, image)
 	}
 	if errors.Is(err, errImageFormat) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", errImageFormat.Error())
@@ -1124,12 +1134,12 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 	}
 
 	forwardBody := body
-	contentType := r.Header.Get("Content-Type")
-	if res.rewriteModel {
+	contentType := "application/json"
+	if res.rewriteModel || image {
 		if isMultipartEdit {
-			forwardBody, contentType, err = rewriteEditModel(body, contentType, res.upstreamModel)
+			forwardBody, contentType, err = rewriteEditModel(body, r.Header.Get("Content-Type"), res.upstreamModel)
 		} else {
-			forwardBody, err = rewriteModelField(body, res.upstreamModel)
+			forwardBody, err = rewriteModelField(body, res.upstreamModel, image)
 		}
 		if err != nil {
 			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_body", "Failed to rewrite model field")
@@ -1144,27 +1154,11 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		Transport:     g.proxyTrans,
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(res.backend.URL)
-			pr.Out.Host = res.backend.HostHeader
-			pr.Out.Header.Del("Authorization")
-			pr.Out.Header.Del("Cookie")
-			pr.Out.Header.Del("X-Forwarded-For")
-			pr.Out.Header.Del("X-Forwarded-Host")
-			pr.Out.Header.Del("X-Forwarded-Proto")
-			pr.Out.Header.Del("Forwarded")
-			pr.Out.Body = io.NopCloser(bytes.NewReader(forwardBody))
-			if isMultipartEdit && res.rewriteModel {
-				pr.Out.Header.Set("Content-Type", contentType)
-			}
-			pr.Out.ContentLength = int64(len(forwardBody))
-			pr.Out.TransferEncoding = nil
-			pr.Out.GetBody = func() (io.ReadCloser, error) {
-				return io.NopCloser(bytes.NewReader(forwardBody)), nil
-			}
+			setUpstream(pr, res.backend, forwardBody, contentType)
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Body = idleBody{resp.Body, g.cfg.UpstreamTimeout, cancel}
-			return nil
+			return filterResponse(resp, image)
 		},
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
 			if r.Context().Err() != nil {
@@ -1219,6 +1213,9 @@ func rewriteEditModel(body []byte, contentType, model string) ([]byte, string, e
 		if err != nil {
 			return nil, "", err
 		}
+		if part.FormName() == "response_format" {
+			continue
+		}
 		var src io.Reader = part
 		if part.FormName() == "model" {
 			part.Header.Del("Content-Length")
@@ -1232,6 +1229,9 @@ func rewriteEditModel(body []byte, contentType, model string) ([]byte, string, e
 		if _, err := io.Copy(dst, src); err != nil {
 			return nil, "", err
 		}
+	}
+	if err := mw.WriteField("response_format", "b64_json"); err != nil {
+		return nil, "", err
 	}
 	if err := mw.Close(); err != nil {
 		return nil, "", err

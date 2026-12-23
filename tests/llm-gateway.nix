@@ -119,12 +119,18 @@ pkgs.runCommand "llm-gateway-test"
         def do_POST(self):
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length)
-            body = json.dumps({
+            reply = {
                 "ok": True,
                 "host": self.headers.get("Host"),
                 "had_auth": "Authorization" in self.headers,
                 "model": json.loads(raw).get("model"),
-            }).encode()
+            }
+            if self.path == "/v1/images/generations":
+                assert reply["host"] == "fixture.tailnet.example" and not reply["had_auth"]
+                assert reply["model"] == "qwen-image-2.1-turbo"
+                assert json.loads(raw)["response_format"] == "b64_json"
+                reply = {"data": [{"b64_json": "YWJj"}], "private": "not for clients"}
+            body = json.dumps(reply).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -203,9 +209,7 @@ pkgs.runCommand "llm-gateway-test"
       -H "Content-Type: application/json" \
       -d '{"model":"qwen-image-2.1-turbo","prompt":"a lighthouse"}' \
       http://127.0.0.1:18088/v1/images/generations)
-    grep -Fq '"host": "fixture.tailnet.example"' <<< "$img_reply"
-    grep -Fq '"had_auth": false' <<< "$img_reply"
-    grep -Fq '"model": "qwen-image-2.1-turbo"' <<< "$img_reply"
+    python3 -c 'import json, sys; assert json.load(sys.stdin) == {"data":[{"b64_json":"YWJj"}]}' <<< "$img_reply"
 
     # response_format=url is rejected with 400 to avoid exposing private backend URLs.
     status=$(curl --silent --noproxy '*' -o /dev/null -w '%{http_code}' \
