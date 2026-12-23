@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -151,7 +152,9 @@ func (k *APIKey) AllowRPM(now time.Time) (bool, int) {
 	k.timestamps = k.timestamps[:keep]
 
 	if len(k.timestamps) >= k.RPM {
-		wait := k.timestamps[0].Add(time.Minute).Sub(now)
+		// Callers sample time before locking, so insertion order can differ.
+		oldest := slices.MinFunc(k.timestamps, time.Time.Compare)
+		wait := oldest.Add(time.Minute).Sub(now)
 		secs := int((wait + time.Second - 1) / time.Second)
 		if secs < 1 {
 			secs = 1

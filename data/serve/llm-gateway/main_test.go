@@ -936,6 +936,20 @@ func TestRetryAfterBoundary(t *testing.T) {
 	}
 }
 
+func TestRetryAfterOutOfOrder(t *testing.T) {
+	k := APIKey{RPM: 2}
+	start := time.Now()
+	// Concurrent callers can acquire the lock in reverse timestamp order.
+	k.AllowRPM(start.Add(time.Second))
+	k.AllowRPM(start)
+	if ok, wait := k.AllowRPM(start.Add(2 * time.Second)); ok || wait != 58 {
+		t.Fatalf("allowed=%v wait=%d, want rejection until first expiry in 58s", ok, wait)
+	}
+	if ok, _ := k.AllowRPM(start.Add(time.Minute)); !ok {
+		t.Fatal("request rejected at first expiry")
+	}
+}
+
 func TestFinalProxyStatus(t *testing.T) {
 	w := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
 	w.WriteHeader(http.StatusEarlyHints)
