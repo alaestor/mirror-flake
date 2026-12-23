@@ -479,7 +479,13 @@ func NewGateway(lifetime context.Context, cfg *ParsedConfig, keys []*APIKey, log
 			},
 		},
 		proxyTrans: &http.Transport{
-			DialContext:           dialer.DialContext,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				conn, err := dialer.DialContext(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				return writeConn{conn, socketWriteTimeout}, nil
+			},
 			MaxIdleConns:          64,
 			MaxIdleConnsPerHost:   16,
 			IdleConnTimeout:       90 * time.Second,
@@ -1131,6 +1137,8 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		}
 	}
 
+	upstream, cancel := context.WithCancel(r.Context())
+	defer cancel()
 	recorder := &statusRecorder{ResponseWriter: w}
 	proxy := &httputil.ReverseProxy{
 		Transport:     g.proxyTrans,
@@ -1154,8 +1162,12 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 				return io.NopCloser(bytes.NewReader(forwardBody)), nil
 			}
 		},
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Body = idleBody{resp.Body, g.cfg.UpstreamTimeout, cancel}
+			return nil
+		},
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
-			if req.Context().Err() != nil {
+			if r.Context().Err() != nil {
 				recorder.status = 499
 				return
 			}
@@ -1185,7 +1197,7 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 			"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
 		)
 	}()
-	proxy.ServeHTTP(recorder, r)
+	proxy.ServeHTTP(recorder, r.WithContext(upstream))
 	returned = true
 }
 
@@ -1365,26 +1377,17 @@ func main() {
 	defer stop()
 
 	gw := NewGateway(ctx, cfg, keys, logger)
-	gw.StartPoller()
-
-	server := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           gw.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      0, // streaming SSE responses may run indefinitely
-		IdleTimeout:       120 * time.Second,
-	}
-
+	server := gw.server()
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		logger.Error("listen failed", "error", err.Error())
 		os.Exit(1)
 	}
+	gw.StartPoller()
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("llm-gateway listening", "listen", listener.Addr().String(), "backends", len(cfg.Backends), "keys", len(keys))
-		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(gatewayListener{listener}); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)
@@ -1402,6 +1405,7 @@ func main() {
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			logger.Error("graceful shutdown error", "error", err.Error())
+			_ = server.Close()
 		}
 	}
 }

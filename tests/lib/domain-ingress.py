@@ -19,8 +19,22 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler
 
 
+stream_closed = threading.Event()
+
+
 class Backend(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.server.identity == "gateway" and self.path == "/v1/responses":
+            self.protocol_version = "HTTP/1.1"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"data: first\n\n")
+            self.connection.settimeout(5)
+            if not self.rfile.read(1):
+                stream_closed.set()
+            return
         body = f"backend:{self.server.identity}:{self.command}:{self.path}".encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -155,6 +169,11 @@ with contextlib.ExitStack() as stack:
                     ("/v1/chat/completions", "POST"),
                 ]:
                     assert request(port, "llm.0x04.cc", path, method) == (200, f"backend:gateway:{method}:{path}"), path
+                req = Request(f"http://127.0.0.1:{port}/v1/responses", data=b"",
+                              headers={"Host": "llm.0x04.cc", "Accept-Encoding": "identity"})
+                with opener.open(req, timeout=2) as stream:
+                    assert stream.readline() == b"data: first\n"
+                assert stream_closed.wait(2), "Caddy did not propagate the client disconnect"
                 for path in ["/", "/healthz", "/metrics"]:
                     status, body = request(port, "llm.0x04.cc", path)
                     assert status == 404 and not body.startswith("backend:"), (path, status, body)

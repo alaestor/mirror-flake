@@ -214,11 +214,12 @@ in
 
           handle /v1/* {
             reverse_proxy ${llmGatewayUpstream} {
-              flush_interval -1
+              # SSE flushes immediately by default. Negative flush intervals
+              # would keep inference running after client disconnects.
               transport http {
                 response_header_timeout ${llmGateway.upstreamTimeout}
                 read_timeout ${llmGateway.upstreamTimeout}
-                write_timeout 0
+                write_timeout 60s
               }
             }
           }

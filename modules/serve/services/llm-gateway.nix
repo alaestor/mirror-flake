@@ -174,7 +174,7 @@
         upstreamTimeout = lib.mkOption {
           type = lib.types.nonEmptyStr;
           default = "10m";
-          description = "Go duration timeout waiting for upstream response headers (long prompt prefill).";
+          description = "Go duration for upstream response headers and each subsequent idle read. Allow for prompt prefill and image generation.";
         };
 
         maxRequestBytes = lib.mkOption {

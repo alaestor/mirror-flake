@@ -275,7 +275,11 @@ charging inference RPM. Retry after the indicated delay. Process restarts
 reset RPM history. Body limits exclude decoder, rewrite and response memory;
 measure representative concurrent traffic before raising service budgets.
 
-`upstreamTimeout` limits the wait for response headers, not the duration of an active stream.
+`upstreamTimeout` limits both the wait for response headers and each
+subsequent backend read, not the duration of an active stream. Allow for
+prefill and image generation when setting it. Gateway socket writes time
+out after 30 seconds. Use Caddy's default SSE flushing: a negative flush
+interval prevents cancellation when the client disconnects.
 The completion log distinguishes the HTTP status from an interrupted transfer.
 
 API keys live in a required runtime JSON file supplied to systemd via
