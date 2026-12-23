@@ -189,7 +189,8 @@ type Gateway struct {
 	states      map[string]BackendState
 	lastRefresh time.Time
 
-	refreshMu sync.Mutex
+	lifetime   context.Context
+	refreshing chan struct{} // protected by stateMu
 }
 
 func parseStrictJSON(data []byte, dst any) error {
@@ -427,7 +428,7 @@ func ParseKeys(data []byte) ([]*APIKey, error) {
 	return keys, nil
 }
 
-func NewGateway(cfg *ParsedConfig, keys []*APIKey, logger *slog.Logger) *Gateway {
+func NewGateway(lifetime context.Context, cfg *ParsedConfig, keys []*APIKey, logger *slog.Logger) *Gateway {
 	if logger == nil {
 		logger = slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	}
@@ -444,6 +445,7 @@ func NewGateway(cfg *ParsedConfig, keys []*APIKey, logger *slog.Logger) *Gateway
 	}
 
 	return &Gateway{
+		lifetime: lifetime,
 		cfg:      cfg,
 		keys:     keys,
 		backends: backendsByName,
@@ -490,10 +492,29 @@ func (g *Gateway) Authenticate(authHeader string) *APIKey {
 	return matched
 }
 
-func (g *Gateway) RefreshAll(ctx context.Context) {
-	g.refreshMu.Lock()
-	defer g.refreshMu.Unlock()
+// The service owns the probes. A caller can abandon its wait without
+// canceling discovery for the poller or other requests.
+func (g *Gateway) refresh(ctx context.Context, force bool) {
+	g.stateMu.Lock()
+	if ctx.Err() != nil || g.lifetime.Err() != nil ||
+		(!force && !g.lastRefresh.IsZero() && g.nowFunc().Sub(g.lastRefresh) < g.cfg.RefreshCooldown) {
+		g.stateMu.Unlock()
+		return
+	}
+	done := g.refreshing
+	if done == nil {
+		done = make(chan struct{})
+		g.refreshing = done
+		go g.probeAll()
+	}
+	g.stateMu.Unlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
 
+func (g *Gateway) probeAll() {
 	type result struct {
 		name  string
 		state BackendState
@@ -505,7 +526,7 @@ func (g *Gateway) RefreshAll(ctx context.Context) {
 		wg.Add(1)
 		go func(b *Backend) {
 			defer wg.Done()
-			results <- result{name: b.Name, state: g.probeBackend(ctx, b)}
+			results <- result{name: b.Name, state: g.probeBackend(g.lifetime, b)}
 		}(backend)
 	}
 	wg.Wait()
@@ -513,9 +534,16 @@ func (g *Gateway) RefreshAll(ctx context.Context) {
 
 	g.stateMu.Lock()
 	defer g.stateMu.Unlock()
+	defer func() {
+		close(g.refreshing)
+		g.refreshing = nil
+	}()
+	if g.lifetime.Err() != nil {
+		return
+	}
 	for res := range results {
 		prev := g.states[res.name]
-		if prev.Online != res.state.Online || len(prev.Models) != len(res.state.Models) {
+		if prev.Online != res.state.Online || prev.LastError != res.state.LastError || !sameModelIDs(prev, res.state) {
 			g.logger.Info("backend state updated",
 				"backend", res.name,
 				"online", res.state.Online,
@@ -528,17 +556,21 @@ func (g *Gateway) RefreshAll(ctx context.Context) {
 	g.lastRefresh = g.nowFunc()
 }
 
-func (g *Gateway) RefreshIfStale(ctx context.Context) {
-	g.stateMu.RLock()
-	stale := g.nowFunc().Sub(g.lastRefresh) >= g.cfg.RefreshCooldown
-	g.stateMu.RUnlock()
-	if stale {
-		g.RefreshAll(ctx)
+func sameModelIDs(a, b BackendState) bool {
+	if len(a.ModelMap) != len(b.ModelMap) {
+		return false
 	}
+	for id := range a.ModelMap {
+		if _, ok := b.ModelMap[id]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
-func (g *Gateway) StartPoller(ctx context.Context) {
-	g.RefreshAll(ctx)
+func (g *Gateway) StartPoller() {
+	ctx := g.lifetime
+	g.refresh(ctx, true)
 	go func() {
 		ticker := time.NewTicker(g.cfg.PollInterval)
 		defer ticker.Stop()
@@ -547,7 +579,7 @@ func (g *Gateway) StartPoller(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				g.RefreshAll(ctx)
+				g.refresh(ctx, true)
 			}
 		}
 	}()
@@ -587,17 +619,19 @@ func (g *Gateway) probeBackend(ctx context.Context, b *Backend) BackendState {
 	var payload struct {
 		Data []json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
 		return BackendState{Online: false, ModelMap: map[string]ModelEntry{}, LastError: "invalid /v1/models JSON"}
 	}
 
+	invalid := 0
 	models := make([]ModelEntry, 0, len(payload.Data))
 	modelMap := make(map[string]ModelEntry, len(payload.Data))
 	for _, rawItem := range payload.Data {
 		var meta struct {
 			ID string `json:"id"`
 		}
-		if err := json.Unmarshal(rawItem, &meta); err != nil || meta.ID == "" {
+		if err := json.Unmarshal(rawItem, &meta); err != nil || strings.TrimSpace(meta.ID) == "" {
+			invalid++
 			continue
 		}
 		if _, exists := modelMap[meta.ID]; exists {
@@ -608,6 +642,9 @@ func (g *Gateway) probeBackend(ctx context.Context, b *Backend) BackendState {
 		modelMap[meta.ID] = entry
 	}
 
+	if invalid > 0 && len(models) == 0 {
+		return BackendState{LastError: "no valid entries in /v1/models"}
+	}
 	return BackendState{
 		Online:   true,
 		Models:   models,
@@ -703,7 +740,7 @@ func (g *Gateway) listVisibleModels(key *APIKey) []ModelEntry {
 
 func (g *Gateway) handleListModels(w http.ResponseWriter, r *http.Request, key *APIKey) {
 	start := g.nowFunc()
-	g.RefreshIfStale(r.Context())
+	g.refresh(r.Context(), false)
 
 	models := g.listVisibleModels(key)
 	items := make([]json.RawMessage, 0, len(models))
@@ -739,7 +776,7 @@ func (g *Gateway) handleGetModel(w http.ResponseWriter, r *http.Request, key *AP
 		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", "Model not found")
 		return
 	}
-	g.RefreshIfStale(r.Context())
+	g.refresh(r.Context(), false)
 
 	for _, m := range g.listVisibleModels(key) {
 		if m.ID == modelID {
@@ -944,7 +981,7 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 
 	res := g.resolveRoute(key, requestedModel)
 	if res.backend == nil && !res.forbidden {
-		g.RefreshIfStale(r.Context())
+		g.refresh(r.Context(), false)
 		res = g.resolveRoute(key, requestedModel)
 	}
 	if res.forbidden {
@@ -1256,8 +1293,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	gw := NewGateway(cfg, keys, logger)
-	gw.StartPoller(ctx)
+	gw := NewGateway(ctx, cfg, keys, logger)
+	gw.StartPoller()
 
 	server := &http.Server{
 		Addr:              cfg.Listen,

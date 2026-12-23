@@ -247,8 +247,8 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 		t.Fatalf("ParseKeys: %v", err)
 	}
 
-	gw := NewGateway(cfg, keys, discardLogger())
-	gw.RefreshAll(context.Background())
+	gw := NewGateway(context.Background(), cfg, keys, discardLogger())
+	gw.refresh(context.Background(), true)
 	srv := httptest.NewServer(gw.Handler())
 	defer srv.Close()
 
@@ -466,10 +466,10 @@ func TestGatewayRPMRateLimiting(t *testing.T) {
 		t.Fatalf("ParseKeys: %v", err)
 	}
 
-	gw := NewGateway(cfg, keys, discardLogger())
+	gw := NewGateway(context.Background(), cfg, keys, discardLogger())
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	gw.nowFunc = func() time.Time { return now }
-	gw.RefreshAll(context.Background())
+	gw.refresh(context.Background(), true)
 
 	srv := httptest.NewServer(gw.Handler())
 	defer srv.Close()
@@ -565,8 +565,8 @@ func TestGatewayImageGenerations(t *testing.T) {
 		t.Fatalf("ParseKeys: %v", err)
 	}
 
-	gw := NewGateway(cfg, keys, discardLogger())
-	gw.RefreshAll(context.Background())
+	gw := NewGateway(context.Background(), cfg, keys, discardLogger())
+	gw.refresh(context.Background(), true)
 	srv := httptest.NewServer(gw.Handler())
 	defer srv.Close()
 
@@ -735,8 +735,8 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 		t.Fatalf("ParseKeys: %v", err)
 	}
 
-	gw := NewGateway(cfg, keys, discardLogger())
-	gw.RefreshAll(context.Background())
+	gw := NewGateway(context.Background(), cfg, keys, discardLogger())
+	gw.refresh(context.Background(), true)
 	srv := httptest.NewServer(gw.Handler())
 	defer srv.Close()
 
@@ -828,4 +828,81 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 		t.Fatalf("expected 405 for GET /v1/images/edits, got %v err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
+}
+
+func TestSharedDiscovery(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		io.WriteString(w, `{"data":[{"id":"m"}]}`)
+	}))
+	defer backend.Close()
+	cfg, err := ParseConfig([]byte(`{"backends":[{"name":"b","url":"` + backend.URL + `"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	life, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	g := NewGateway(life, cfg, nil, discardLogger())
+	caller, cancel := context.WithCancel(life)
+	defer cancel()
+	returned := make(chan struct{})
+	go func() { g.refresh(caller, false); close(returned) }()
+	select {
+	case <-started:
+	case <-life.Done():
+		t.Fatal("probe did not start")
+	}
+	cancel()
+	select {
+	case <-returned:
+	case <-life.Done():
+		t.Fatal("canceled waiter did not return")
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); g.refresh(life, false) }()
+	}
+	close(release)
+	wg.Wait()
+	g.refresh(life, false)
+	key := &APIKey{Models: []string{"*"}, Backends: []string{"*"}}
+	if calls.Load() != 1 || len(g.listVisibleModels(key)) != 1 {
+		t.Fatalf("expected one shared successful probe, got %d calls", calls.Load())
+	}
+}
+
+func TestDiscoveryEnvelopes(t *testing.T) {
+	for _, tc := range []struct {
+		body   string
+		online bool
+		count  int
+	}{
+		{`{}`, false, 0}, {`{"data":null}`, false, 0}, {`{"data":[]}`, true, 0},
+		{`{"data":[{}]}`, false, 0}, {`{"data":[{},{"id":"m"},{"id":"m"}]}`, true, 1},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, tc.body) }))
+			defer b.Close()
+			cfg, err := ParseConfig([]byte(`{"backends":[{"name":"b","url":"` + b.URL + `"}]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := NewGateway(context.Background(), cfg, nil, discardLogger())
+			state := g.probeBackend(context.Background(), cfg.Backends[0])
+			if state.Online != tc.online || len(state.Models) != tc.count {
+				t.Fatalf("unexpected state: %+v", state)
+			}
+		})
+	}
 }
