@@ -646,6 +646,65 @@ func makeEditMultipart(t *testing.T, fields map[string]string, imageBytes []byte
 	return &buf, mw.FormDataContentType()
 }
 
+func TestJSONInferenceFields(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		image bool
+		want  string // empty means reject
+	}{
+		{`{"model":"m","response_format":{"type":"text"}}`, false, "m"},
+		{`{"metadata":{"model":"nested"},"model":"east/m"}`, true, "east/m"},
+		{`{"response_format":"b64_json","model":"m"}`, true, "m"},
+		{`{"model":"m","model":"m"}`, false, ""},
+		{`{"Model":"m"}`, false, ""},
+		{`{"model":"m","Response_Format":"b64_json"}`, true, ""},
+		{`{"model":"m","response_format":"b64_json","response_format":"b64_json"}`, true, ""},
+		{`{"model":"m","response_format":null}`, true, ""},
+		{`{"model":"m","response_format":{}}`, true, ""},
+		{`{"model":"m"} {}`, false, ""},
+		{`{"model":"m"`, false, ""},
+		{`{}`, true, ""},
+	} {
+		got, err := parseJSONModel([]byte(tc.body), tc.image)
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("%s: model=%q err=%v, want %q", tc.body, got, err, tc.want)
+		}
+	}
+}
+
+func TestEditFieldCardinality(t *testing.T) {
+	for _, duplicate := range []string{"", "model", "response_format"} {
+		var body bytes.Buffer
+		w := multipart.NewWriter(&body)
+		for _, name := range []string{"model", "response_format"} {
+			value := "m"
+			if name == "response_format" {
+				value = "b64_json"
+			}
+			if err := w.WriteField(name, value); err != nil {
+				t.Fatal(err)
+			}
+			if name == duplicate {
+				if err := w.WriteField(name, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for _, file := range []string{"a.png", "b.png"} {
+			if _, err := w.CreateFormFile("image", file); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := parseMultipartImageEditModel(w.FormDataContentType(), body.Bytes())
+		if (err != nil) != (duplicate != "") || (err == nil && got != "m") {
+			t.Errorf("duplicate=%q: model=%q err=%v", duplicate, got, err)
+		}
+	}
+}
+
 func TestRewriteEditModelPartLength(t *testing.T) {
 	body := "--edit\r\nContent-Disposition: form-data; name=\"model\"\r\n" +
 		"Content-Length: 10\r\n\r\neast/org/m\r\n--edit--\r\n"

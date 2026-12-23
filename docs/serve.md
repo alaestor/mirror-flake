@@ -237,9 +237,8 @@ Never put plaintext account data or hashes directly in Nix configuration.
 aggregating private inference backends (such as tailnet GPU hosts) behind a
 reverse proxy. It serves only `/v1/models`, `/v1/models/{id}`,
 `/v1/chat/completions`, `/v1/completions`, `/v1/responses`,
-`/v1/images/generations` and `/v1/images/edits` (`b64_json` only;
-`response_format: "url"` is rejected so private backend file URLs are not
-exposed), and a loopback-only `/healthz` probe. Domain compositions proxy only `/v1/*` and omit browser-only
+`/v1/images/generations` and `/v1/images/edits`, and a loopback-only
+`/healthz` probe. Domain compositions proxy only `/v1/*` and omit browser-only
 challenges such as Cerberus so API clients can authenticate directly.
 
 The gateway polls `GET /v1/models` and shares a single refresh across
@@ -258,9 +257,16 @@ with model namespaces. For replicas, lower `priority` wins, then backend name.
 A busy preferred backend returns 429 rather than spilling work to another
 host. The RPM window counts routed attempts, including concurrency rejections.
 
+Inference requires exactly one lowercase `model` field with a nonempty string
+and no surrounding whitespace. Image requests may omit `response_format` or
+specify it once, in lowercase, with the exact value `b64_json`. Configure
+image backends to default to base64 and never return private file URLs:
+the gateway validates requests, not response bodies. In multipart edits,
+these fields must be plain text, not files or transfer-encoded parts.
+Repeated image files and structured chat formats remain supported.
+
 `maxRequestBytes` limits the full JSON or multipart body, which the gateway
-buffers before dispatch. Structured chat formats pass through to the backend;
-the string format restriction applies only to images. `upstreamTimeout`
+buffers before dispatch. `upstreamTimeout`
 limits the wait for response headers, not the duration of an active stream.
 The completion log distinguishes the HTTP status from an interrupted transfer.
 

@@ -887,6 +887,84 @@ func (g *Gateway) keyCouldPossiblyAccess(key *APIKey, requestedModel string) boo
 	return false
 }
 
+var errImageFormat = errors.New("expected at most one response_format with value b64_json")
+
+type inferenceFields struct {
+	model      string
+	seenFormat bool
+}
+
+func isPolicyField(name string, image bool) bool {
+	return strings.EqualFold(name, "model") || (image && strings.EqualFold(name, "response_format"))
+}
+
+func (f *inferenceFields) add(name, value string) error {
+	switch name {
+	case "model":
+		if f.model != "" || value == "" || strings.TrimSpace(value) != value {
+			return errors.New("expected one non-empty model without surrounding whitespace")
+		}
+		f.model = value
+	case "response_format":
+		if f.seenFormat || value != "b64_json" {
+			return errImageFormat
+		}
+		f.seenFormat = true
+	default:
+		return errors.New("expected lowercase field name")
+	}
+	return nil
+}
+
+// Ignore backend-specific values without copying them into a second payload.
+type ignoredValue struct{}
+
+func (*ignoredValue) UnmarshalJSON([]byte) error { return nil }
+
+// Read top-level names before decoding their values: struct and map decoding
+// both discard information about repeated fields.
+func parseJSONModel(body []byte, image bool) (string, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') {
+		return "", errors.New("expected a JSON object")
+	}
+	var fields inferenceFields
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return "", err
+		}
+		name, ok := key.(string)
+		if !ok {
+			return "", errors.New("expected a field name")
+		}
+		if !isPolicyField(name, image) {
+			if err := dec.Decode(&ignoredValue{}); err != nil {
+				return "", err
+			}
+			continue
+		}
+		var value string
+		if err := dec.Decode(&value); err != nil {
+			if name == "response_format" {
+				return "", errImageFormat
+			}
+			return "", err
+		}
+		if err := fields.add(name, value); err != nil {
+			return "", err
+		}
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') || dec.Decode(&ignoredValue{}) != io.EOF {
+		return "", errors.New("expected one complete JSON object")
+	}
+	if fields.model == "" {
+		return "", errors.New("missing model")
+	}
+	return fields.model, nil
+}
+
 func rewriteModelField(body []byte, newModel string) ([]byte, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -944,34 +1022,17 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 	isMultipartEdit := r.URL.Path == "/v1/images/edits"
 	var requestedModel string
 	if isMultipartEdit {
-		model, rf, err := parseMultipartImageEditFields(r.Header.Get("Content-Type"), body)
-		if err != nil || strings.TrimSpace(model) == "" {
-			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Request body must be multipart/form-data with a non-empty \"model\" field")
-			return
-		}
-		if rf = strings.TrimSpace(rf); rf != "" && rf != "b64_json" {
-			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", "Only response_format \"b64_json\" is supported on /v1/images/edits")
-			return
-		}
-		requestedModel = model
+		requestedModel, err = parseMultipartImageEditModel(r.Header.Get("Content-Type"), body)
 	} else {
-		var envelope struct {
-			Model          string          `json:"model"`
-			ResponseFormat json.RawMessage `json:"response_format"`
-		}
-		if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.Model) == "" {
-			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Request body must be JSON with a non-empty \"model\" field")
-			return
-		}
-		if r.URL.Path == "/v1/images/generations" {
-			var format string
-			if (len(envelope.ResponseFormat) > 0 && json.Unmarshal(envelope.ResponseFormat, &format) != nil) ||
-				(strings.TrimSpace(format) != "" && strings.TrimSpace(format) != "b64_json") {
-				writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", "Only response_format \"b64_json\" is supported on /v1/images/generations")
-				return
-			}
-		}
-		requestedModel = envelope.Model
+		requestedModel, err = parseJSONModel(body, r.URL.Path == "/v1/images/generations")
+	}
+	if errors.Is(err, errImageFormat) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", errImageFormat.Error())
+		return
+	}
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Expected a valid request with one non-empty model field")
+		return
 	}
 
 	// Reject disallowed model patterns early before probing backends.
@@ -1168,48 +1229,47 @@ func rewriteEditModel(body []byte, contentType, model string) ([]byte, string, e
 	return buf.Bytes(), mw.FormDataContentType(), nil
 }
 
-func parseMultipartImageEditFields(contentType string, body []byte) (string, string, error) {
+func parseMultipartImageEditModel(contentType string, body []byte) (string, error) {
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType != "multipart/form-data" {
-		return "", "", errors.New("expected multipart/form-data")
+		return "", errors.New("expected multipart/form-data")
 	}
 	boundary := params["boundary"]
 	if boundary == "" {
-		return "", "", errors.New("missing multipart boundary")
+		return "", errors.New("missing multipart boundary")
 	}
 	mr := multipart.NewReader(bytes.NewReader(body), boundary)
-	var model, responseFormat string
+	var fields inferenceFields
 	for {
-		part, err := mr.NextPart()
+		part, err := mr.NextRawPart()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return "", "", err
+			return "", err
 		}
 		name := part.FormName()
-		if name == "model" || name == "response_format" {
-			val, readErr := io.ReadAll(io.LimitReader(part, 1025))
-			_ = part.Close()
-			if readErr != nil {
-				return "", "", readErr
-			}
-			if len(val) > 1024 {
-				return "", "", fmt.Errorf("%s too long", name)
-			}
-			if name == "model" {
-				if model != "" || strings.TrimSpace(string(val)) != string(val) || len(val) == 0 {
-					return "", "", errors.New("expected one non-empty model without surrounding whitespace")
-				}
-				model = string(val)
-			} else {
-				responseFormat = strings.TrimSpace(string(val))
-			}
-		} else {
-			_ = part.Close()
+		if !isPolicyField(name, true) {
+			continue
+		}
+		if part.FileName() != "" || part.Header.Get("Content-Transfer-Encoding") != "" {
+			return "", errors.New("expected plain text form fields")
+		}
+		val, err := io.ReadAll(io.LimitReader(part, 1025))
+		if err != nil {
+			return "", err
+		}
+		if len(val) > 1024 {
+			return "", fmt.Errorf("%s too long", name)
+		}
+		if err := fields.add(name, string(val)); err != nil {
+			return "", err
 		}
 	}
-	return model, responseFormat, nil
+	if fields.model == "" {
+		return "", errors.New("missing model")
+	}
+	return fields.model, nil
 }
 
 func writeOpenAIError(w http.ResponseWriter, status int, errType, code, message string) {
