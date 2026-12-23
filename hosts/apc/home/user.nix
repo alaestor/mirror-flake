@@ -168,8 +168,6 @@ in
         protonmail-desktop
         #libreoffice-qt6-fresh
         obsidian
-        discord
-        webcord
         element-desktop
         jellyfin-desktop
         ripgrep

@@ -57,7 +57,7 @@ and mpv has first-class flags for loading them. The legacy
 bundle. MIME associations should remain in a small Home Manager adapter.
 
 Nushell is a reasonable second experiment. Git is worth trying only after the
-package/config boundary is established. GPG, WebCord, and the stateful parts of
+package/config boundary is established. GPG and the stateful parts of
 LibreWolf and Zed should remain Home Manager-managed.
 
 ## What the wrapper approach actually changes
@@ -150,11 +150,12 @@ a read-only store file.
 
 ### Mutable files and application-owned databases
 
-The current WebCord module intentionally copies a declarative seed to a writable
-`config.json` because WebCord updates it. A store-backed file cannot replace that
-workflow. Wrapping with a whole alternate XDG directory would mix immutable
-configuration with mutable Electron state and would be a much larger behavioral
-change. Keep it in Home Manager.
+Vesktop illustrates a narrower alternative to replacing an Electron profile.
+The [wrapper](../../modules/app-config/vesktop.nix) refreshes its own theme
+files and seeds new themes and plugins once, preserving subsequent user
+choices. The client keeps its writable settings, session, and QuickCSS.
+The [Home Manager adapter](../../modules/programs/discord.nix) installs the
+wrapper alongside official Discord without managing either profile.
 
 LibreWolf has an especially important split:
 
@@ -236,7 +237,7 @@ the lower-level `makeWrapper`, `makeBinaryWrapper`, `wrapProgram`, and
 | GPG/agent | Poor | Keep Home Manager and user services. At most package harmless client defaults separately. |
 | LibreWolf | Hybrid | Consider package-level enterprise policies; retain Home Manager profiles, extensions, bookmarks, search, containers, and mutable browser state. |
 | Zed | Poor today | Keep Home Manager. Reconsider if upstream exposes a narrow, supported settings override. |
-| WebCord | Poor | Keep the current declarative-seed-to-mutable-copy activation model. |
+| Vesktop | Hybrid | Package themes and seed defaults without replacing the mutable profile. |
 | Fastfetch/Hyfetch leaf commands | Good | Optional small wrappers/variants, while the `standard-terminal` feature continues composing them with the shell. |
 
 ## Library options
@@ -453,7 +454,7 @@ Every wrapper must document its precedence contract:
    autoload, plugin, and all standard-terminal integrations; Nushell documents
    different startup behavior for these modes.
 6. Reassess the dependency and facade. Only then consider Git or Ghostty.
-7. Leave GPG, SSH, browsers, Zed, and WebCord in Home Manager until a concrete
+7. Leave GPG, SSH, browsers, and Zed in Home Manager until a concrete
    application capability makes a narrower split worthwhile.
 
 Do not migrate all program modules mechanically. The success criterion is fewer

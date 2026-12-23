@@ -1,0 +1,27 @@
+/**
+ * @name Darknacho
+ * @author Alaestor Weissman
+ * @version 0.3.0
+ * @description Dark orange color scheme.
+ */
+
+:is(.theme-light, .theme-dark, .theme-darker, .theme-midnight) {
+  --background-base-lowest: #151515;
+  --background-base-lower: #111111;
+  --background-base-low: #0a0a0a;
+  --background-surface-high: #171717;
+  --background-surface-higher: #131313;
+  --background-surface-highest: #040404;
+  --background-mod-subtle: rgba(47, 47, 34, 0.3);
+  --background-mod-normal: #ffc80036;
+  --background-mod-strong: rgba(0, 0, 0, 0);
+  --text-default: #e6dba3;
+  --text-strong: #d78600;
+  --text-subtle: #00d7d3;
+  --text-muted: #656a4c;
+  --chat-background-default: #000;
+}
+
+* {
+  scrollbar-width: none;
+}

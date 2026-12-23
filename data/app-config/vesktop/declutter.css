@@ -1,0 +1,52 @@
+:root {
+  --bool-settings-payment-section: false;
+  --display-settings-gift-inventory-tab: none;
+  --bool-hide-available-quests: true;
+  --display-app-launcher: none;
+
+  /* All three buttons open the same tabbed picker. Prefer GIF when present. */
+  --display-gif-button: flex;
+  --display-sticker-button: none;
+  --display-emoji-button: flex;
+}
+
+/* Emoji is redundant only while GIF is present. In narrow composers Discord
+   can omit GIF altogether, leaving emoji as the only way into the picker. */
+[class*="channelBottomBarArea_"] [class*="buttons_"]:has(
+  [aria-label="Open GIF picker" i],
+  .expression-picker-chat-input-button + span[class^="hiddenVisually_"] + .expression-picker-chat-input-button [class*="stickerButton_"]
+) {
+  --display-emoji-button: none;
+}
+
+/* These DM shortcuts are redundant: invite from the member list or turn
+   on the camera during a voice call. Keep those controls available. */
+[class*="toolbar_"] :is([aria-label="Invite to Group DM" i], [aria-label="Start Video Call" i]) {
+  display: none;
+}
+
+/* Remove Discover's entire server-list slot and reclaim its footer space. */
+[class*="listItem_"]:has([data-list-item-id="guildsnav___guild-discover-button"]) {
+  display: none;
+}
+
+[class*="unreadMentionsFixedFooter"] {
+  bottom: 0;
+}
+
+/* Hide Games & Apps as a section, including its heading. */
+[data-list-id="settings-sidebar"] [data-settings-sidebar-item="games_and_apps_section"],
+[data-list-id="settings-sidebar"] li[class*="section"]:has(
+  [aria-label="Games & Apps"],
+  [data-settings-sidebar-item="activity_privacy_panel"],
+  [data-settings-sidebar-item="registered_games_panel"],
+  [data-settings-sidebar-item="game_overlay_panel"]
+) {
+  display: none;
+}
+
+/* Keep support links in messages and settings. */
+[class*="bar_"] > [class*="trailing_"] > a[href*="support.discord.com"],
+section[class^="panels"] > [class*="mask"]:has([class*="questRewardTile"]) {
+  display: none;
+}

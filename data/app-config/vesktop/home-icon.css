@@ -1,0 +1,14 @@
+/**
+ * @name Home Icon
+ * @description Replace the Home glyph without changing its click target or badges.
+ */
+
+[data-list-item-id="guildsnav___home"] [class*="childWrapper_"] {
+  background: center / contain no-repeat url("@icon@") !important;
+}
+
+/* Discord can wrap the logo or render an unclassed SVG. Hide the contents
+   of the icon slot, not the slot itself or the surrounding badge layers. */
+[data-list-item-id="guildsnav___home"] [class*="childWrapper_"] > * {
+  opacity: 0 !important;
+}
