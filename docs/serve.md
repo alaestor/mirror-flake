@@ -242,13 +242,27 @@ reverse proxy. It serves only `/v1/models`, `/v1/models/{id}`,
 exposed), and a loopback-only `/healthz` probe. Domain compositions proxy only `/v1/*` and omit browser-only
 challenges such as Cerberus so API clients can authenticate directly.
 
-Backends are polled periodically via `GET /v1/models`; offline backends are
-hidden from model listings rather than failing startup. Each backend can
+The gateway polls `GET /v1/models` and shares a single refresh across
+concurrent requests. Disconnecting stops a caller's wait, not the probes.
+Offline backends and invalid catalogs disappear from listings rather than
+failing startup. An empty `data` array is valid. Each backend can
 declare an explicit `hostHeader` so upstream servers enforcing DNS-rebinding
 `Host` checks accept proxied requests, and gateway `Authorization` headers are
-stripped before forwarding. When multiple online backends advertise the same
-model ID, the lowest `priority` wins, and callers may disambiguate explicitly
-with `<backend>/<model>`.
+stripped before forwarding.
+
+The catalog and model detail endpoints use advertised IDs. For inference,
+literal IDs (including names with slashes) take precedence. Otherwise
+`<backend>/<model>` selects a host and the gateway forwards only the model
+portion, including in multipart image edits. Avoid backend names that collide
+with model namespaces. For replicas, lower `priority` wins, then backend name.
+A busy preferred backend returns 429 rather than spilling work to another
+host. The RPM window counts routed attempts, including concurrency rejections.
+
+`maxRequestBytes` limits the full JSON or multipart body, which the gateway
+buffers before dispatch. Structured chat formats pass through to the backend;
+the string format restriction applies only to images. `upstreamTimeout`
+limits the wait for response headers, not the duration of an active stream.
+The completion log distinguishes the HTTP status from an interrupted transfer.
 
 API keys live in a required runtime JSON file supplied to systemd via
 `LoadCredential` (normally a root-owned `0400` agenix secret):
