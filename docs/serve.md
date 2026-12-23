@@ -313,6 +313,15 @@ hashed in memory at load time. Missing, empty, malformed, or weak key files
 fail startup. Rotate keys by updating the encrypted secret and triggering a
 unit restart via `restartTriggers`.
 
+Run the `llm-gateway` check for the compiled CLI and `llm-gateway-runtime`
+for the confined service behind the domain's Caddy route with a disposable
+CA, key rotation, and mock backend. The `domain-ingress` check also verifies
+SSE delivery and disconnect propagation. Before opening ingress, verify
+real certificate issuance, private backend reachability, and the intended
+catalog with a scoped key. Exercise a representative stream and image
+request and confirm resource use on the target host. A healthy loopback
+probe alone says nothing about backend readiness.
+
 ## Extension checklist
 
 When adding a service:
