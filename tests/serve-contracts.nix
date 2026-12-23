@@ -419,6 +419,8 @@ let
           assertion = with config.systemd.services.llm-gateway.serviceConfig;
             User == "llm-gateway"
             && Group == "llm-gateway"
+            && MemoryHigh == "1G"
+            && MemoryMax == "1536M"
             && ProtectSystem == "strict"
             && ProtectHome
             && PrivateTmp

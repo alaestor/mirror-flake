@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -104,7 +105,8 @@ type APIKey struct {
 	MaxConcurrent int
 	RPM           int
 
-	sem chan struct{}
+	sem              chan struct{}
+	uploads, catalog slots
 
 	rpmMu      sync.Mutex
 	timestamps []time.Time
@@ -178,12 +180,14 @@ type BackendState struct {
 }
 
 type Gateway struct {
-	cfg      *ParsedConfig
-	keys     []*APIKey
-	backends map[string]*Backend
-	ordered  []*Backend
-	logger   *slog.Logger
-	nowFunc  func() time.Time
+	rejected, nextReport atomic.Int64
+	uploads, catalog     slots
+	cfg                  *ParsedConfig
+	keys                 []*APIKey
+	backends             map[string]*Backend
+	ordered              []*Backend
+	logger               *slog.Logger
+	nowFunc              func() time.Time
 
 	probeClient *http.Client
 	proxyTrans  *http.Transport
@@ -263,7 +267,7 @@ func ParseConfig(data []byte) (*ParsedConfig, error) {
 		}
 		out.UpstreamTimeout = d
 	}
-	if raw.MaxRequestBytes < 0 {
+	if raw.MaxRequestBytes < 0 || raw.MaxRequestBytes > defaultMaxRequestBytes {
 		return nil, fmt.Errorf("invalid maxRequestBytes %d", raw.MaxRequestBytes)
 	}
 	if raw.MaxRequestBytes > 0 {
@@ -429,6 +433,8 @@ func ParseKeys(data []byte) ([]*APIKey, error) {
 			MaxConcurrent: maxConcurrent,
 			RPM:           rpm,
 			sem:           make(chan struct{}, maxConcurrent),
+			uploads:       make(slots, min(maxConcurrent, maxUploads-1)+1),
+			catalog:       make(slots, 2),
 		})
 	}
 
@@ -453,6 +459,8 @@ func NewGateway(lifetime context.Context, cfg *ParsedConfig, keys []*APIKey, log
 
 	return &Gateway{
 		lifetime: lifetime,
+		uploads:  make(slots, maxUploads),
+		catalog:  make(slots, maxCatalogRequests),
 		cfg:      cfg,
 		keys:     keys,
 		backends: backendsByName,
@@ -637,7 +645,7 @@ func (g *Gateway) probeBackend(ctx context.Context, b *Backend) BackendState {
 		var meta struct {
 			ID string `json:"id"`
 		}
-		if err := json.Unmarshal(rawItem, &meta); err != nil || strings.TrimSpace(meta.ID) == "" {
+		if err := json.Unmarshal(rawItem, &meta); err != nil || meta.ID == "" || len(meta.ID) > maxModelBytes || strings.TrimSpace(meta.ID) != meta.ID {
 			invalid++
 			continue
 		}
@@ -681,38 +689,31 @@ func (g *Gateway) Handler() http.Handler {
 		if key == nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="llm-gateway"`)
 			writeOpenAIError(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", "Missing or invalid API key")
-			g.logger.Warn("unauthorized request", "method", r.Method, "path", r.URL.Path, "status", http.StatusUnauthorized)
+			g.noteUnauthorized()
 			return
 		}
 
 		switch {
-		case r.URL.Path == "/v1/models":
+		case r.URL.Path == "/v1/models" || strings.HasPrefix(r.URL.Path, "/v1/models/"):
 			if r.Method != http.MethodGet {
 				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
 				return
 			}
-			g.handleListModels(w, r, key)
-		case strings.HasPrefix(r.URL.Path, "/v1/models/"):
-			if r.Method != http.MethodGet {
-				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
-				return
-			}
-			modelID := strings.TrimPrefix(r.URL.Path, "/v1/models/")
-			g.handleGetModel(w, r, key, modelID)
+			admit(w, g.catalog, key.catalog, func() {
+				if r.URL.Path == "/v1/models" {
+					g.handleListModels(w, r, key)
+				} else {
+					g.handleGetModel(w, r, key, strings.TrimPrefix(r.URL.Path, "/v1/models/"))
+				}
+			})
 		case r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/completions" || r.URL.Path == "/v1/responses" || r.URL.Path == "/v1/images/generations" || r.URL.Path == "/v1/images/edits":
 			if r.Method != http.MethodPost {
 				writeOpenAIError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Method not allowed")
 				return
 			}
-			g.handleInference(w, r, key)
+			admit(w, g.uploads, key.uploads, func() { g.handleInference(w, r, key) })
 		default:
 			writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "not_found", "Unknown endpoint")
-			g.logger.Info("request handled",
-				"key", key.Name,
-				"method", r.Method,
-				"path", r.URL.Path,
-				"status", http.StatusNotFound,
-			)
 		}
 	})
 }
@@ -779,7 +780,7 @@ func (g *Gateway) handleListModels(w http.ResponseWriter, r *http.Request, key *
 
 func (g *Gateway) handleGetModel(w http.ResponseWriter, r *http.Request, key *APIKey, modelID string) {
 	start := g.nowFunc()
-	if modelID == "" {
+	if modelID == "" || len(modelID) > maxModelBytes {
 		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", "Model not found")
 		return
 	}
@@ -901,7 +902,7 @@ func isPolicyField(name string, image bool) bool {
 func (f *inferenceFields) add(name, value string) error {
 	switch name {
 	case "model":
-		if f.model != "" || value == "" || strings.TrimSpace(value) != value {
+		if f.model != "" || len(value) > maxModelBytes || value == "" || strings.TrimSpace(value) != value {
 			return errors.New("expected one non-empty model without surrounding whitespace")
 		}
 		f.model = value
@@ -930,7 +931,10 @@ func parseJSONModel(body []byte, image bool) (string, error) {
 		return "", errors.New("expected a JSON object")
 	}
 	var fields inferenceFields
-	for dec.More() {
+	for n := 0; dec.More(); n++ {
+		if n >= maxFields {
+			return "", errors.New("too many JSON fields")
+		}
 		key, err := dec.Token()
 		if err != nil {
 			return "", err
@@ -1003,24 +1007,14 @@ func (sr *statusRecorder) Unwrap() http.ResponseWriter {
 func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *APIKey) {
 	start := g.nowFunc()
 
-	limited := io.LimitReader(r.Body, g.cfg.MaxRequestBytes+1)
-	body, err := io.ReadAll(limited)
-	if err != nil {
-		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_body", "Failed to read request body")
-		return
-	}
-	if int64(len(body)) > g.cfg.MaxRequestBytes {
-		writeOpenAIError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large", "Request body exceeds configured limit")
-		g.logger.Warn("request rejected: body too large",
-			"key", key.Name,
-			"path", r.URL.Path,
-			"status", http.StatusRequestEntityTooLarge,
-		)
+	body, ok := readRequest(w, r, g.cfg.MaxRequestBytes)
+	if !ok || r.Context().Err() != nil {
 		return
 	}
 
 	isMultipartEdit := r.URL.Path == "/v1/images/edits"
 	var requestedModel string
+	var err error
 	if isMultipartEdit {
 		requestedModel, err = parseMultipartImageEditModel(r.Header.Get("Content-Type"), body)
 	} else {
@@ -1070,6 +1064,10 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 			"model", requestedModel,
 			"status", http.StatusNotFound,
 		)
+		return
+	}
+
+	if r.Context().Err() != nil {
 		return
 	}
 
@@ -1240,13 +1238,16 @@ func parseMultipartImageEditModel(contentType string, body []byte) (string, erro
 	}
 	mr := multipart.NewReader(bytes.NewReader(body), boundary)
 	var fields inferenceFields
-	for {
+	for n := 0; ; n++ {
 		part, err := mr.NextRawPart()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			return "", err
+		}
+		if n >= maxFields {
+			return "", errors.New("too many multipart fields")
 		}
 		name := part.FormName()
 		if !isPolicyField(name, true) {
@@ -1255,11 +1256,11 @@ func parseMultipartImageEditModel(contentType string, body []byte) (string, erro
 		if part.FileName() != "" || part.Header.Get("Content-Transfer-Encoding") != "" {
 			return "", errors.New("expected plain text form fields")
 		}
-		val, err := io.ReadAll(io.LimitReader(part, 1025))
+		val, err := io.ReadAll(io.LimitReader(part, maxModelBytes+1))
 		if err != nil {
 			return "", err
 		}
-		if len(val) > 1024 {
+		if len(val) > maxModelBytes {
 			return "", fmt.Errorf("%s too long", name)
 		}
 		if err := fields.add(name, string(val)); err != nil {

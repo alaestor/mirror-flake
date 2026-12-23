@@ -265,9 +265,17 @@ the gateway validates requests, not response bodies. In multipart edits,
 these fields must be plain text, not files or transfer-encoded parts.
 Repeated image files and structured chat formats remain supported.
 
-`maxRequestBytes` limits the full JSON or multipart body, which the gateway
-buffers before dispatch. `upstreamTimeout`
-limits the wait for response headers, not the duration of an active stream.
+`maxRequestBytes` caps the whole buffered body at up to 32 MiB. Limit each
+request to 256 top-level JSON fields or multipart parts and each model ID
+to 1,024 bytes. Before buffering, the gateway reserves one of four slots
+until proxying ends. Each key can hold at most `maxConcurrent + 1` slots,
+subject to that global limit. Catalog requests have separate capacity
+(eight overall, two per key). Admission returns 429 without queueing or
+charging inference RPM. Retry after the indicated delay. Process restarts
+reset RPM history. Body limits exclude decoder, rewrite and response memory;
+measure representative concurrent traffic before raising service budgets.
+
+`upstreamTimeout` limits the wait for response headers, not the duration of an active stream.
 The completion log distinguishes the HTTP status from an interrupted transfer.
 
 API keys live in a required runtime JSON file supplied to systemd via

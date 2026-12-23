@@ -178,7 +178,7 @@
         };
 
         maxRequestBytes = lib.mkOption {
-          type = lib.types.ints.positive;
+          type = lib.types.ints.between 1 (self.lib.units.IEC.bytes.MiB 32);
           default = self.lib.units.IEC.bytes.MiB 32;
           description = "Maximum JSON or multipart request body size in bytes, including multipart framing.";
         };
@@ -246,6 +246,7 @@
         };
 
         systemd.services.llm-gateway = {
+          environment.GOMEMLIMIT = "768MiB";
           enable = true;
           description = "API-keyed OpenAI-compatible LLM inference gateway";
           wantedBy = [ "multi-user.target" ];
@@ -260,6 +261,10 @@
             ExecStart = "${lib.getExe cfg.package} --config ${configFile} --keys /run/credentials/llm-gateway.service/keys";
             Restart = "on-failure";
             RestartSec = "5s";
+            MemoryHigh = "1G";
+            MemoryMax = "1536M";
+            LogRateLimitIntervalSec = "30s";
+            LogRateLimitBurst = 300;
             AppArmorProfile = "serve-llm-gateway";
             User = "llm-gateway";
             Group = "llm-gateway";
