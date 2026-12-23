@@ -134,14 +134,14 @@ func TestParseKeysValidation(t *testing.T) {
 
 func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	var (
-		mu              sync.Mutex
-		armatusAuth     string
-		armatusHost     string
-		armatusModel    string
-		apcAuth         string
-		apcHost         string
-		armatusOnline   atomic.Bool
-		streamReleaseCh = make(chan struct{})
+		mu               sync.Mutex
+		armatusAuth      string
+		armatusHost      string
+		armatusModel     string
+		apcBody, apcAuth string
+		apcHost          string
+		armatusOnline    atomic.Bool
+		streamReleaseCh  = make(chan struct{})
 	)
 	armatusOnline.Store(true)
 
@@ -199,6 +199,7 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 			}
 			_ = json.Unmarshal(body, &req)
 			mu.Lock()
+			apcBody = string(body)
 			apcAuth = r.Header.Get("Authorization")
 			apcHost = r.Host
 			mu.Unlock()
@@ -357,6 +358,22 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 		t.Fatalf("apc upstream headers unexpected: auth=%q host=%q", apcAuth, apcHost)
 	}
 	mu.Unlock()
+
+	for _, format := range []string{`{"type":"json_object"}`, `{"type":"json_schema","json_schema":{"name":"item","schema":{"type":"object"}}}`} {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"apc/shared-model","response_format":`+format+`}`))
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		mu.Lock()
+		got := apcBody
+		mu.Unlock()
+		if resp.StatusCode != 200 || !strings.Contains(got, format) {
+			t.Fatalf("structured chat: %d %s", resp.StatusCode, got)
+		}
+	}
 
 	// 8. SSE streaming flushes chunk 1 immediately AND enforces per-key concurrency cap while stream is open.
 	streamReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen4-35b-a3b-q6kxl","stream":true}`))
@@ -676,6 +693,9 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 			gotPath = r.URL.Path
 			gotHost = r.Host
 			gotAuth = r.Header.Get("Authorization")
+			if got := r.FormValue("model"); got != "qwen-image-2.1-turbo" {
+				t.Errorf("upstream edit model = %q", got)
+			}
 			gotPrompt = r.FormValue("prompt")
 			gotImgBytes = imgData
 			backendHits++
@@ -744,7 +764,7 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 		"model":           "armatus/qwen-image-2.1-turbo",
 		"prompt":          "add snow",
 		"response_format": "b64_json",
-	}, []byte("PNG2"))
+	}, []byte("P\x00NG2"))
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
 	req.Header.Set("Authorization", "Bearer "+imgToken)
 	req.Header.Set("Content-Type", ct)
@@ -753,6 +773,12 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 		t.Fatalf("explicit backend edit request: status=%v err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
+
+	mu.Lock()
+	if backendHits != 2 || string(gotImgBytes) != "P\x00NG2" || gotPrompt != "add snow" {
+		t.Errorf("rewritten edit: hits=%d image=%q prompt=%q", backendHits, gotImgBytes, gotPrompt)
+	}
+	mu.Unlock()
 
 	// 3. response_format=url is rejected with 400 before hitting backend.
 	buf, ct = makeEditMultipart(t, map[string]string{

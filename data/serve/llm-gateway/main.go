@@ -912,15 +912,17 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		requestedModel = model
 	} else {
 		var envelope struct {
-			Model          string `json:"model"`
-			ResponseFormat string `json:"response_format"`
+			Model          string          `json:"model"`
+			ResponseFormat json.RawMessage `json:"response_format"`
 		}
 		if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.Model) == "" {
 			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_model", "Request body must be JSON with a non-empty \"model\" field")
 			return
 		}
 		if r.URL.Path == "/v1/images/generations" {
-			if rf := strings.TrimSpace(envelope.ResponseFormat); rf != "" && rf != "b64_json" {
+			var format string
+			if (len(envelope.ResponseFormat) > 0 && json.Unmarshal(envelope.ResponseFormat, &format) != nil) ||
+				(strings.TrimSpace(format) != "" && strings.TrimSpace(format) != "b64_json") {
 				writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", "Only response_format \"b64_json\" is supported on /v1/images/generations")
 				return
 			}
@@ -1013,13 +1015,17 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 	}
 
 	forwardBody := body
-	if res.rewriteModel && !isMultipartEdit {
-		rewritten, err := rewriteModelField(body, res.upstreamModel)
+	contentType := r.Header.Get("Content-Type")
+	if res.rewriteModel {
+		if isMultipartEdit {
+			forwardBody, contentType, err = rewriteEditModel(body, contentType, res.upstreamModel)
+		} else {
+			forwardBody, err = rewriteModelField(body, res.upstreamModel)
+		}
 		if err != nil {
 			writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "invalid_body", "Failed to rewrite model field")
 			return
 		}
-		forwardBody = rewritten
 	}
 
 	recorder := &statusRecorder{ResponseWriter: w}
@@ -1036,6 +1042,9 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 			pr.Out.Header.Del("X-Forwarded-Proto")
 			pr.Out.Header.Del("Forwarded")
 			pr.Out.Body = io.NopCloser(bytes.NewReader(forwardBody))
+			if isMultipartEdit && res.rewriteModel {
+				pr.Out.Header.Set("Content-Type", contentType)
+			}
 			pr.Out.ContentLength = int64(len(forwardBody))
 			pr.Out.TransferEncoding = nil
 			pr.Out.GetBody = func() (io.ReadCloser, error) {
@@ -1075,6 +1084,43 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 	)
 }
 
+// The edit was already validated. Copy raw parts so file encodings and
+// repeated fields survive the translation from a qualified model ID.
+func rewriteEditModel(body []byte, contentType, model string) ([]byte, string, error) {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return nil, "", err
+	}
+	mr := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for {
+		part, err := mr.NextRawPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		var src io.Reader = part
+		if part.FormName() == "model" {
+			part.Header.Del("Content-Transfer-Encoding")
+			src = strings.NewReader(model)
+		}
+		dst, err := mw.CreatePart(part.Header)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := io.Copy(dst, src); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), mw.FormDataContentType(), nil
+}
+
 func parseMultipartImageEditFields(contentType string, body []byte) (string, string, error) {
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType != "multipart/form-data" {
@@ -1096,13 +1142,19 @@ func parseMultipartImageEditFields(contentType string, body []byte) (string, str
 		}
 		name := part.FormName()
 		if name == "model" || name == "response_format" {
-			val, readErr := io.ReadAll(io.LimitReader(part, 1024))
+			val, readErr := io.ReadAll(io.LimitReader(part, 1025))
 			_ = part.Close()
 			if readErr != nil {
 				return "", "", readErr
 			}
+			if len(val) > 1024 {
+				return "", "", fmt.Errorf("%s too long", name)
+			}
 			if name == "model" {
-				model = strings.TrimSpace(string(val))
+				if model != "" || strings.TrimSpace(string(val)) != string(val) || len(val) == 0 {
+					return "", "", errors.New("expected one non-empty model without surrounding whitespace")
+				}
+				model = string(val)
 			} else {
 				responseFormat = strings.TrimSpace(string(val))
 			}
