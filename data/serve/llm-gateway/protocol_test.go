@@ -122,3 +122,37 @@ func TestInferenceProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicCatalog(t *testing.T) {
+	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"data":[{"id":"org/demo","created":12,"private":"internal","owned_by":"internal"}]}`)
+	}))
+	defer b.Close()
+	cfg, err := ParseConfig([]byte(`{"backends":[{"name":"b","url":"` + b.URL + `"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := ParseKeys([]byte(`{"keys":[{"name":"user","token":"` + fixtureToken + `","models":["*"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := NewGateway(context.Background(), cfg, keys, discardLogger())
+	for _, path := range []string{"/v1/models", "/v1/models/org/demo"} {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", "Bearer "+fixtureToken)
+		w := httptest.NewRecorder()
+		g.Handler().ServeHTTP(w, r)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "internal") || !strings.Contains(w.Body.String(), `"id":"org/demo"`) {
+			t.Fatalf("unexpected catalog: %s", w.Body)
+		}
+	}
+	keys[0].Backends = []string{"other"}
+	for _, id := range []string{"org/demo", "other"} {
+		r := fixturePost("/v1/responses", strings.NewReader(`{"model":"`+id+`"}`))
+		w := httptest.NewRecorder()
+		g.Handler().ServeHTTP(w, r)
+		if w.Code != 404 {
+			t.Errorf("unavailable model %s: got %d", id, w.Code)
+		}
+	}
+}

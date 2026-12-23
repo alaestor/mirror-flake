@@ -91,7 +91,7 @@
           url = lib.mkOption {
             type = lib.types.nonEmptyStr;
             example = "http://armatus.tailnet.0x04.cc:8080";
-            description = "Base HTTP(S) URL of the OpenAI-compatible inference backend.";
+            description = "Final HTTP(S) base URL without credentials, query or fragment. Discovery will not follow redirects.";
           };
 
           hostHeader = lib.mkOption {
@@ -162,19 +162,19 @@
         pollInterval = lib.mkOption {
           type = lib.types.nonEmptyStr;
           default = "10s";
-          description = "Go duration between background `/v1/models` polls of configured backends.";
+          description = "Go duration between background `/v1/models` polls, from 1s to 24h.";
         };
 
         probeTimeout = lib.mkOption {
           type = lib.types.nonEmptyStr;
           default = "2s";
-          description = "Go duration timeout for each backend `/v1/models` probe.";
+          description = "Positive Go duration up to 1h for each backend `/v1/models` probe.";
         };
 
         upstreamTimeout = lib.mkOption {
           type = lib.types.nonEmptyStr;
           default = "10m";
-          description = "Go duration for upstream response headers and each subsequent idle read. Allow for prompt prefill and image generation.";
+          description = "Positive Go duration up to 1h for upstream response headers and each subsequent idle read. Allow for prefill and image generation.";
         };
 
         maxRequestBytes = lib.mkOption {
@@ -205,9 +205,9 @@
           }
           {
             assertion = builtins.all (
-              name: builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" name != null
+              name: builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}" name != null
             ) (builtins.attrNames cfg.backends);
-            message = "serve.llm-gateway backend names must start with an alphanumeric character and use only letters, digits, dots, underscores, or hyphens.";
+            message = "serve.llm-gateway backend names must be 1–64 characters, start with an alphanumeric character and use only letters, digits, dots, underscores, or hyphens.";
           }
         ];
 

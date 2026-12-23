@@ -249,13 +249,23 @@ declare an explicit `hostHeader` so upstream servers enforcing DNS-rebinding
 `Host` checks accept proxied requests, and gateway `Authorization` headers are
 stripped before forwarding.
 
-The catalog and model detail endpoints use advertised IDs. For inference,
-literal IDs (including names with slashes) take precedence. Otherwise
+Catalog and model detail return advertised IDs, object type, creation time
+(zero if unavailable) and a gateway owner label, not backend-specific metadata.
+For inference, literal IDs (including names with slashes) take precedence. Otherwise
 `<backend>/<model>` selects a host and the gateway forwards only the model
 portion, including in multipart image edits. Avoid backend names that collide
 with model namespaces. For replicas, lower `priority` wins, then backend name.
 A busy preferred backend returns 429 rather than spilling work to another
 host. The RPM window counts routed attempts, including concurrency rejections.
+
+Grant backend access separately from model access. A qualified selector
+can match either the full selector or its model portion; the selected
+backend must still match the key's backend list. Omission allows all
+backends. Use explicit lists for scoped keys. The gateway returns 403 for
+requests outside the key's model policy and 404 when no permitted backend
+offers a matching model. Model IDs are not an isolation boundary within
+an engine. Use only trusted backends and review the features they expose
+before granting keys. Keep their listeners on private networks.
 
 Inference requires exactly one lowercase `model` field with a nonempty string
 and no surrounding whitespace. Image requests may omit `response_format` or
@@ -308,10 +318,14 @@ API keys live in a required runtime JSON file supplied to systemd via
 }
 ```
 
-A raw `"token"` (at least 24 printable ASCII characters) is also accepted and
-hashed in memory at load time. Missing, empty, malformed, or weak key files
-fail startup. Rotate keys by updating the encrypted secret and triggering a
-unit restart via `restartTriggers`.
+Issue a separate randomly generated token per user and prefer storing its
+SHA-256 digest. A raw `"token"` (at least 24 printable non-space ASCII
+characters) is also accepted and hashed in memory. Length checks cannot
+establish entropy. Missing, empty or malformed key files fail startup.
+Omit optional fields instead of setting null; repeated fields are invalid.
+RPM must be between 1 and 60,000. Validate the configuration and keys with
+`--validate-only` before activation. Rotate keys by updating the encrypted
+secret and triggering a unit restart via `restartTriggers`.
 
 Run the `llm-gateway` check for the compiled CLI and `llm-gateway-runtime`
 for the confined service behind the domain's Caddy route with a disposable

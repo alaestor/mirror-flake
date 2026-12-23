@@ -416,8 +416,10 @@ Enabling `serve-llm-gateway` enables AppArmor and attaches the
 `serve-llm-gateway` profile with `AssertSecurity=apparmor` so the unit fails
 closed if AppArmor or the profile is unavailable. The profile grants read/exec
 access to the gateway binary, read access to its generated configuration, its
-runtime credential path, and system DNS/TLS files, plus IPv4/IPv6 sockets for
-loopback serving and backend polling; it grants no general filesystem writes.
+runtime credential path, system DNS/TLS files, and broad read access to
+the Nix store, proc and sys within the unit's mount namespace. IPv4/IPv6
+socket rules do not restrict destinations. Hosts must enforce backend
+network policy separately. The profile grants no general filesystem writes.
 Hosts with NAS mounts should still mask `/mnt` on the unit and attach
 `restartTriggers` to the encrypted keys file.
 

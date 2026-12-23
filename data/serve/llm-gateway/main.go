@@ -168,8 +168,10 @@ func (k *APIKey) AllowRPM(now time.Time) (bool, int) {
 }
 
 type ModelEntry struct {
-	ID  string
-	Raw json.RawMessage
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Created int64  `json:"created"`
+	OwnedBy string `json:"owned_by"`
 }
 
 type BackendState struct {
@@ -210,7 +212,7 @@ func parseStrictJSON(data []byte, dst any) error {
 	if err := dec.Decode(&trailing); err != io.EOF {
 		return errors.New("unexpected trailing JSON data")
 	}
-	return nil
+	return checkConfigFields(data)
 }
 
 func LoadConfig(path string) (*ParsedConfig, error) {
@@ -237,32 +239,38 @@ func ParseConfig(data []byte) (*ParsedConfig, error) {
 	}
 
 	if raw.Listen != "" {
-		_, port, err := net.SplitHostPort(raw.Listen)
+		host, port, err := net.SplitHostPort(raw.Listen)
 		if err != nil {
 			return nil, fmt.Errorf("invalid listen address %q: %w", raw.Listen, err)
 		}
 		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 			return nil, fmt.Errorf("invalid listen address %q: %w", raw.Listen, err)
 		}
-		out.Listen = raw.Listen
+		if host == "localhost" {
+			host = "127.0.0.1"
+		}
+		if !net.ParseIP(host).IsLoopback() {
+			return nil, errors.New("listen must use a loopback address")
+		}
+		out.Listen = net.JoinHostPort(host, port)
 	}
 	if raw.PollInterval != "" {
 		d, err := time.ParseDuration(raw.PollInterval)
-		if err != nil || d <= 0 {
+		if err != nil || d < time.Second || d > 24*time.Hour {
 			return nil, fmt.Errorf("invalid pollInterval %q", raw.PollInterval)
 		}
 		out.PollInterval = d
 	}
 	if raw.ProbeTimeout != "" {
 		d, err := time.ParseDuration(raw.ProbeTimeout)
-		if err != nil || d <= 0 {
+		if err != nil || d <= 0 || d > time.Hour {
 			return nil, fmt.Errorf("invalid probeTimeout %q", raw.ProbeTimeout)
 		}
 		out.ProbeTimeout = d
 	}
 	if raw.UpstreamTimeout != "" {
 		d, err := time.ParseDuration(raw.UpstreamTimeout)
-		if err != nil || d <= 0 {
+		if err != nil || d <= 0 || d > time.Hour {
 			return nil, fmt.Errorf("invalid upstreamTimeout %q", raw.UpstreamTimeout)
 		}
 		out.UpstreamTimeout = d
@@ -288,8 +296,9 @@ func ParseConfig(data []byte) (*ParsedConfig, error) {
 		seen[b.Name] = struct{}{}
 
 		u, err := url.Parse(strings.TrimRight(b.URL, "/"))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-			return nil, fmt.Errorf("backend %q has invalid url %q", b.Name, b.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !validAuthority(u.Host) ||
+			u.User != nil || u.RawPath != "" || strings.ContainsAny(b.URL, "?#") {
+			return nil, fmt.Errorf("backend %q has invalid base URL", b.Name)
 		}
 		if b.MaxConcurrent < 0 {
 			return nil, fmt.Errorf("backend %q has negative maxConcurrent %d", b.Name, b.MaxConcurrent)
@@ -297,6 +306,9 @@ func ParseConfig(data []byte) (*ParsedConfig, error) {
 		hostHeader := strings.TrimSpace(b.HostHeader)
 		if hostHeader == "" {
 			hostHeader = u.Host
+		}
+		if !validAuthority(hostHeader) {
+			return nil, fmt.Errorf("backend %q has invalid Host header", b.Name)
 		}
 		var sem chan struct{}
 		if b.MaxConcurrent > 0 {
@@ -333,7 +345,7 @@ func LoadKeys(path string) ([]*APIKey, error) {
 func ParseKeys(data []byte) ([]*APIKey, error) {
 	var raw KeysFile
 	if err := parseStrictJSON(data, &raw); err != nil {
-		return nil, fmt.Errorf("parse keys: %w", err)
+		return nil, errors.New("invalid keys document: check schema, duplicates, nulls and trailing data")
 	}
 	if len(raw.Keys) == 0 {
 		return nil, errors.New("keys file must define at least one API key")
@@ -419,8 +431,8 @@ func ParseKeys(data []byte) ([]*APIKey, error) {
 
 		rpm := defaultKeyRPM
 		if entry.RPM != nil {
-			if *entry.RPM <= 0 {
-				return nil, fmt.Errorf("key %q: rpm must be positive", entry.Name)
+			if *entry.RPM <= 0 || *entry.RPM > 60000 {
+				return nil, fmt.Errorf("key %q: rpm must be between 1 and 60000", entry.Name)
 			}
 			rpm = *entry.RPM
 		}
@@ -555,28 +567,30 @@ func (g *Gateway) probeAll() {
 	wg.Wait()
 	close(results)
 
+	var changed []result
 	g.stateMu.Lock()
-	defer g.stateMu.Unlock()
-	defer func() {
-		close(g.refreshing)
-		g.refreshing = nil
-	}()
-	if g.lifetime.Err() != nil {
-		return
-	}
-	for res := range results {
-		prev := g.states[res.name]
-		if prev.Online != res.state.Online || prev.LastError != res.state.LastError || !sameModelIDs(prev, res.state) {
-			g.logger.Info("backend state updated",
-				"backend", res.name,
-				"online", res.state.Online,
-				"model_count", len(res.state.Models),
-				"error", res.state.LastError,
-			)
+	if g.lifetime.Err() == nil {
+		for res := range results {
+			prev := g.states[res.name]
+			if prev.Online != res.state.Online || prev.LastError != res.state.LastError || !sameModelIDs(prev, res.state) {
+				changed = append(changed, res)
+			}
+			g.states[res.name] = res.state
 		}
-		g.states[res.name] = res.state
+		g.lastRefresh = g.nowFunc()
 	}
-	g.lastRefresh = g.nowFunc()
+	close(g.refreshing)
+	g.refreshing = nil
+	g.stateMu.Unlock()
+
+	for _, res := range changed {
+		g.logger.Info("backend state updated",
+			"backend", res.name,
+			"online", res.state.Online,
+			"model_count", len(res.state.Models),
+			"error", res.state.LastError,
+		)
+	}
 }
 
 func sameModelIDs(a, b BackendState) bool {
@@ -651,7 +665,8 @@ func (g *Gateway) probeBackend(ctx context.Context, b *Backend) BackendState {
 	modelMap := make(map[string]ModelEntry, len(payload.Data))
 	for _, rawItem := range payload.Data {
 		var meta struct {
-			ID string `json:"id"`
+			ID      string          `json:"id"`
+			Created json.RawMessage `json:"created"`
 		}
 		if err := json.Unmarshal(rawItem, &meta); err != nil || meta.ID == "" || len(meta.ID) > maxModelBytes || strings.TrimSpace(meta.ID) != meta.ID {
 			invalid++
@@ -660,7 +675,11 @@ func (g *Gateway) probeBackend(ctx context.Context, b *Backend) BackendState {
 		if _, exists := modelMap[meta.ID]; exists {
 			continue
 		}
-		entry := ModelEntry{ID: meta.ID, Raw: append(json.RawMessage(nil), rawItem...)}
+		entry := ModelEntry{ID: meta.ID, Object: "model", OwnedBy: "gateway"}
+		// Optional backend metadata must not hide an otherwise usable ID.
+		if created, err := strconv.ParseInt(string(meta.Created), 10, 64); err == nil {
+			entry.Created = created
+		}
 		models = append(models, entry)
 		modelMap[meta.ID] = entry
 	}
@@ -759,18 +778,10 @@ func (g *Gateway) handleListModels(w http.ResponseWriter, r *http.Request, key *
 	g.refresh(r.Context(), false)
 
 	models := g.listVisibleModels(key)
-	items := make([]json.RawMessage, 0, len(models))
-	for _, m := range models {
-		items = append(items, m.Raw)
-	}
-
 	resp := struct {
-		Object string            `json:"object"`
-		Data   []json.RawMessage `json:"data"`
-	}{
-		Object: "list",
-		Data:   items,
-	}
+		Object string       `json:"object"`
+		Data   []ModelEntry `json:"data"`
+	}{Object: "list", Data: models}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -781,7 +792,7 @@ func (g *Gateway) handleListModels(w http.ResponseWriter, r *http.Request, key *
 		"method", r.Method,
 		"path", r.URL.Path,
 		"status", http.StatusOK,
-		"models", len(items),
+		"models", len(models),
 		"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
 	)
 }
@@ -798,8 +809,7 @@ func (g *Gateway) handleGetModel(w http.ResponseWriter, r *http.Request, key *AP
 		if m.ID == modelID {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(m.Raw)
-			_, _ = w.Write([]byte("\n"))
+			_ = json.NewEncoder(w).Encode(m)
 			g.logger.Info("request handled",
 				"key", key.Name,
 				"method", r.Method,
@@ -827,7 +837,6 @@ type routeResolution struct {
 	backend       *Backend
 	upstreamModel string
 	rewriteModel  bool
-	forbidden     bool
 }
 
 func (g *Gateway) resolveRoute(key *APIKey, requestedModel string) routeResolution {
@@ -854,7 +863,7 @@ func (g *Gateway) resolveRoute(key *APIKey, requestedModel string) routeResoluti
 		}
 	}
 	if foundOnline {
-		return routeResolution{forbidden: true}
+		return routeResolution{}
 	}
 
 	// 2. Explicit backend disambiguation: "<backend>/<model>".
@@ -873,7 +882,7 @@ func (g *Gateway) resolveRoute(key *APIKey, requestedModel string) routeResoluti
 							rewriteModel:  true,
 						}
 					}
-					return routeResolution{forbidden: true}
+					return routeResolution{}
 				}
 			}
 		}
@@ -1058,19 +1067,9 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 	}
 
 	res := g.resolveRoute(key, requestedModel)
-	if res.backend == nil && !res.forbidden {
+	if res.backend == nil {
 		g.refresh(r.Context(), false)
 		res = g.resolveRoute(key, requestedModel)
-	}
-	if res.forbidden {
-		writeOpenAIError(w, http.StatusForbidden, "permission_error", "model_not_allowed", fmt.Sprintf("API key is not permitted to access model %q", requestedModel))
-		g.logger.Warn("request forbidden",
-			"key", key.Name,
-			"path", r.URL.Path,
-			"model", requestedModel,
-			"status", http.StatusForbidden,
-		)
-		return
 	}
 	if res.backend == nil {
 		writeOpenAIError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", fmt.Sprintf("Model %q is not currently available", requestedModel))
