@@ -19,6 +19,19 @@ import (
 	"time"
 )
 
+var testClient = &http.Client{Timeout: 5 * time.Second}
+
+func checkStatus(t *testing.T, resp *http.Response, err error, want int) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != want {
+		resp.Body.Close()
+		t.Fatalf("%s %s: status %d, want %d", resp.Request.Method, resp.Request.URL.Path, resp.StatusCode, want)
+	}
+}
+
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewJSONHandler(io.Discard, nil))
 }
@@ -172,7 +185,11 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 				flusher := w.(http.Flusher)
 				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n"))
 				flusher.Flush()
-				<-streamReleaseCh
+				select {
+				case <-streamReleaseCh:
+				case <-r.Context().Done():
+					return
+				}
 				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n"))
 				_, _ = w.Write([]byte("data: [DONE]\n\n"))
 				flusher.Flush()
@@ -253,26 +270,20 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	defer srv.Close()
 
 	// 1. Healthz is unauthenticated and returns 200.
-	resp, err := http.Get(srv.URL + "/healthz")
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /healthz: status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err := testClient.Get(srv.URL + "/healthz")
+	checkStatus(t, resp, err, http.StatusOK)
 	resp.Body.Close()
 
 	// 2. Unauthenticated /v1/models rejected with 401.
-	resp, err = http.Get(srv.URL + "/v1/models")
-	if err != nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 without auth, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Get(srv.URL + "/v1/models")
+	checkStatus(t, resp, err, http.StatusUnauthorized)
 	resp.Body.Close()
 
 	// 3. Admin sees deduplicated union of online backends (3 models, offline hidden).
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("admin /v1/models: status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	var listResp struct {
 		Object string `json:"object"`
 		Data   []struct {
@@ -288,10 +299,8 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	// 4. Friend sees only qwen4-35b-a3b-q6kxl.
 	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+friendToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("friend /v1/models: status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	listResp.Data = nil
 	_ = json.NewDecoder(resp.Body).Decode(&listResp)
 	resp.Body.Close()
@@ -302,19 +311,15 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	// 5. Friend forbidden from apc model.
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen3-coder-q4km","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+friendToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 for forbidden model, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusForbidden)
 	resp.Body.Close()
 
 	// 6. Routing to armatus strips Authorization and rewrites Host to configured hostHeader.
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen4-35b-a3b-q6kxl","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+friendToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 from armatus, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(body), `"backend":"armatus"`) {
@@ -332,10 +337,8 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	// 7. Priority tie-breaking routes shared-model to armatus (priority 100), while explicit apc/shared-model routes to apc and strips prefix!
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"shared-model","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+adminToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("shared-model status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(body), `"backend":"armatus"`) {
@@ -344,10 +347,8 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"apc/shared-model","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+adminToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("apc/shared-model status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(body), `"backend":"apc"`) || !strings.Contains(string(body), `"model":"shared-model"`) {
@@ -362,7 +363,7 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	for _, format := range []string{`{"type":"json_object"}`, `{"type":"json_schema","json_schema":{"name":"item","schema":{"type":"object"}}}`} {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"apc/shared-model","response_format":`+format+`}`))
 		req.Header.Set("Authorization", "Bearer "+adminToken)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -378,10 +379,9 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	// 8. SSE streaming flushes chunk 1 immediately AND enforces per-key concurrency cap while stream is open.
 	streamReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen4-35b-a3b-q6kxl","stream":true}`))
 	streamReq.Header.Set("Authorization", "Bearer "+friendToken)
-	streamResp, err := http.DefaultClient.Do(streamReq)
-	if err != nil || streamResp.StatusCode != http.StatusOK {
-		t.Fatalf("stream request failed: %v", err)
-	}
+	streamResp, err := testClient.Do(streamReq)
+	checkStatus(t, streamResp, err, http.StatusOK)
+	defer streamResp.Body.Close()
 	reader := bufio.NewReader(streamResp.Body)
 	firstLine, err := reader.ReadString('\n')
 	if err != nil || !strings.Contains(firstLine, `"hel"`) {
@@ -391,10 +391,8 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	// While friend's single slot (maxConcurrent=1) is held, a second request must return 429.
 	req2, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"qwen4-35b-a3b-q6kxl"}`))
 	req2.Header.Set("Authorization", "Bearer "+friendToken)
-	resp2, err := http.DefaultClient.Do(req2)
-	if err != nil || resp2.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("expected 429 when key concurrency exceeded, got %v err=%v", resp2.StatusCode, err)
-	}
+	resp2, err := testClient.Do(req2)
+	checkStatus(t, resp2, err, http.StatusTooManyRequests)
 	resp2.Body.Close()
 
 	// Release stream and read completion.
@@ -409,29 +407,23 @@ func TestGatewayRoutingAuthFilteringAndStreaming(t *testing.T) {
 	bigPayload := `{"model":"qwen4-35b-a3b-q6kxl","padding":"` + strings.Repeat("a", 600) + `"}`
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(bigPayload))
 	req.Header.Set("Authorization", "Bearer "+adminToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413 for oversized body, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusRequestEntityTooLarge)
 	resp.Body.Close()
 
 	// 10. Unknown endpoint returns 404.
 	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/internal/admin", nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404 for unknown route, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusNotFound)
 	resp.Body.Close()
 
 	// 11. Backend going offline removes its models on refresh.
 	armatusOnline.Store(false)
 	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+friendToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("friend /v1/models after offline: status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	listResp.Data = nil
 	_ = json.NewDecoder(resp.Body).Decode(&listResp)
 	resp.Body.Close()
@@ -477,7 +469,7 @@ func TestGatewayRPMRateLimiting(t *testing.T) {
 	post := func() int {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", bytes.NewBufferString(`{"model":"test-model"}`))
 		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := testClient.Do(req)
 		if err != nil {
 			t.Fatalf("request failed: %v", err)
 		}
@@ -574,10 +566,8 @@ func TestGatewayImageGenerations(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/images/generations",
 		strings.NewReader(`{"model":"qwen-image-2.1-turbo","prompt":"a red apple"}`))
 	req.Header.Set("Authorization", "Bearer "+imgToken)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /v1/images/generations: status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err := testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(body), `"b64_json"`) {
@@ -593,10 +583,8 @@ func TestGatewayImageGenerations(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/generations",
 		strings.NewReader(`{"model":"armatus/qwen-image-2.1-turbo","prompt":"a blue cup","response_format":"b64_json"}`))
 	req.Header.Set("Authorization", "Bearer "+imgToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("explicit backend image request: status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	resp.Body.Close()
 	mu.Lock()
 	if gotModel != "qwen-image-2.1-turbo" || backendHits != 2 {
@@ -608,10 +596,8 @@ func TestGatewayImageGenerations(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/generations",
 		strings.NewReader(`{"model":"qwen-image-2.1-turbo","prompt":"a red apple","response_format":"url"}`))
 	req.Header.Set("Authorization", "Bearer "+imgToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 for response_format=url, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusBadRequest)
 	resp.Body.Close()
 	mu.Lock()
 	if backendHits != 2 {
@@ -623,19 +609,15 @@ func TestGatewayImageGenerations(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/generations",
 		strings.NewReader(`{"model":"qwen-image-2.1-turbo","prompt":"a red apple"}`))
 	req.Header.Set("Authorization", "Bearer "+chatOnlyToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 for chat-only key, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusForbidden)
 	resp.Body.Close()
 
 	// 5. GET /v1/images/generations returns 405.
 	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/images/generations", nil)
 	req.Header.Set("Authorization", "Bearer "+imgToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("expected 405 for GET /v1/images/generations, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusMethodNotAllowed)
 	resp.Body.Close()
 }
 
@@ -748,10 +730,8 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
 	req.Header.Set("Authorization", "Bearer "+imgToken)
 	req.Header.Set("Content-Type", ct)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /v1/images/edits: status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err := testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	resp.Body.Close()
 	mu.Lock()
 	if gotPath != "/v1/images/edits" || gotHost != "armatus.tailnet.0x04.cc" || gotAuth != "" || gotPrompt != "make the lantern blue" || string(gotImgBytes) != "PNGDATA" {
@@ -768,10 +748,8 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
 	req.Header.Set("Authorization", "Bearer "+imgToken)
 	req.Header.Set("Content-Type", ct)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("explicit backend edit request: status=%v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusOK)
 	resp.Body.Close()
 
 	mu.Lock()
@@ -789,10 +767,8 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
 	req.Header.Set("Authorization", "Bearer "+imgToken)
 	req.Header.Set("Content-Type", ct)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 for response_format=url, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusBadRequest)
 	resp.Body.Close()
 
 	// 4. Non-multipart JSON body or missing model field is rejected with 400.
@@ -800,10 +776,8 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 		strings.NewReader(`{"model":"qwen-image-2.1-turbo","prompt":"x"}`))
 	req.Header.Set("Authorization", "Bearer "+imgToken)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 for non-multipart /v1/images/edits, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusBadRequest)
 	resp.Body.Close()
 
 	// 5. Key without image model allowlist gets 403.
@@ -814,19 +788,15 @@ func TestImageEditsRoutingAndValidation(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/images/edits", buf)
 	req.Header.Set("Authorization", "Bearer "+chatOnlyToken)
 	req.Header.Set("Content-Type", ct)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 for chat-only key, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusForbidden)
 	resp.Body.Close()
 
 	// 6. GET /v1/images/edits returns 405.
 	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/images/edits", nil)
 	req.Header.Set("Authorization", "Bearer "+imgToken)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("expected 405 for GET /v1/images/edits, got %v err=%v", resp.StatusCode, err)
-	}
+	resp, err = testClient.Do(req)
+	checkStatus(t, resp, err, http.StatusMethodNotAllowed)
 	resp.Body.Close()
 }
 
