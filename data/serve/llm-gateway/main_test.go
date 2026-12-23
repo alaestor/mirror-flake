@@ -460,7 +460,8 @@ func TestGatewayRPMRateLimiting(t *testing.T) {
 
 	gw := NewGateway(context.Background(), cfg, keys, discardLogger())
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
-	gw.nowFunc = func() time.Time { return now }
+	var elapsed atomic.Int64
+	gw.nowFunc = func() time.Time { return now.Add(time.Duration(elapsed.Load())) }
 	gw.refresh(context.Background(), true)
 
 	srv := httptest.NewServer(gw.Handler())
@@ -488,7 +489,7 @@ func TestGatewayRPMRateLimiting(t *testing.T) {
 	}
 
 	// Advance past the 60s sliding window; requests succeed again.
-	now = now.Add(61 * time.Second)
+	elapsed.Store(int64(61 * time.Second))
 	if got := post(); got != http.StatusOK {
 		t.Fatalf("req 4 after window: expected 200, got %d", got)
 	}
@@ -874,5 +875,46 @@ func TestDiscoveryEnvelopes(t *testing.T) {
 				t.Fatalf("unexpected state: %+v", state)
 			}
 		})
+	}
+}
+
+func TestListenPort(t *testing.T) {
+	for _, tc := range []struct {
+		addr  string
+		valid bool
+	}{
+		{"localhost:70000", false}, {"localhost:", false}, {"hostname:http", false},
+		{"localhost:0", true}, {"[::1]:8088", true},
+	} {
+		_, err := ParseConfig([]byte(`{"listen":"` + tc.addr + `","backends":[{"name":"b","url":"http://localhost"}]}`))
+		if (err == nil) != tc.valid {
+			t.Errorf("listen %s: %v", tc.addr, err)
+		}
+	}
+}
+
+func TestRetryAfterBoundary(t *testing.T) {
+	k := APIKey{RPM: 1}
+	start := time.Now()
+	k.AllowRPM(start)
+	for _, tc := range []struct {
+		elapsed time.Duration
+		want    int
+	}{
+		{0, 60}, {time.Millisecond, 60}, {59 * time.Second, 1}, {time.Minute, 0},
+	} {
+		ok, wait := k.AllowRPM(start.Add(tc.elapsed))
+		if wait != tc.want || ok != (tc.want == 0) {
+			t.Errorf("after %s: allowed=%v wait=%d", tc.elapsed, ok, wait)
+		}
+	}
+}
+
+func TestFinalProxyStatus(t *testing.T) {
+	w := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	w.WriteHeader(http.StatusEarlyHints)
+	w.WriteHeader(http.StatusServiceUnavailable)
+	if w.status != http.StatusServiceUnavailable {
+		t.Fatalf("recorded %d", w.status)
 	}
 }

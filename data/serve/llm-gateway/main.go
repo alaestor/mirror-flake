@@ -152,7 +152,7 @@ func (k *APIKey) AllowRPM(now time.Time) (bool, int) {
 
 	if len(k.timestamps) >= k.RPM {
 		wait := k.timestamps[0].Add(time.Minute).Sub(now)
-		secs := int(wait.Seconds()) + 1
+		secs := int((wait + time.Second - 1) / time.Second)
 		if secs < 1 {
 			secs = 1
 		}
@@ -230,7 +230,11 @@ func ParseConfig(data []byte) (*ParsedConfig, error) {
 	}
 
 	if raw.Listen != "" {
-		if _, _, err := net.SplitHostPort(raw.Listen); err != nil {
+		_, port, err := net.SplitHostPort(raw.Listen)
+		if err != nil {
+			return nil, fmt.Errorf("invalid listen address %q: %w", raw.Listen, err)
+		}
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 			return nil, fmt.Errorf("invalid listen address %q: %w", raw.Listen, err)
 		}
 		out.Listen = raw.Listen
@@ -899,7 +903,7 @@ type statusRecorder struct {
 }
 
 func (sr *statusRecorder) WriteHeader(code int) {
-	if sr.status == 0 {
+	if sr.status == 0 && code >= 200 {
 		sr.status = code
 	}
 	sr.ResponseWriter.WriteHeader(code)
@@ -1102,23 +1106,25 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		},
 	}
 
+	// ReverseProxy aborts an interrupted response by unwinding the handler.
+	// Log the committed status independently; let net/http handle the abort.
+	returned := false
+	defer func() {
+		g.logger.Info("request handled",
+			"key", key.Name,
+			"method", r.Method,
+			"path", r.URL.Path,
+			"model", requestedModel,
+			"upstream_model", res.upstreamModel,
+			"backend", res.backend.Name,
+			"status", recorder.status,
+			"completed", returned && r.Context().Err() == nil,
+			"in_flight", key.InFlight(),
+			"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
+		)
+	}()
 	proxy.ServeHTTP(recorder, r)
-
-	status := recorder.status
-	if status == 0 {
-		status = http.StatusOK
-	}
-	g.logger.Info("request handled",
-		"key", key.Name,
-		"method", r.Method,
-		"path", r.URL.Path,
-		"model", requestedModel,
-		"upstream_model", res.upstreamModel,
-		"backend", res.backend.Name,
-		"status", status,
-		"in_flight", key.InFlight(),
-		"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
-	)
+	returned = true
 }
 
 // The edit was already validated. Copy raw parts so file encodings and
@@ -1305,10 +1311,15 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 	}
 
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		logger.Error("listen failed", "error", err.Error())
+		os.Exit(1)
+	}
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("llm-gateway listening", "listen", cfg.Listen, "backends", len(cfg.Backends), "keys", len(keys))
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Info("llm-gateway listening", "listen", listener.Addr().String(), "backends", len(cfg.Backends), "keys", len(keys))
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)
