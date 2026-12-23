@@ -1147,6 +1147,7 @@ func rewriteEditModel(body []byte, contentType, model string) ([]byte, string, e
 		}
 		var src io.Reader = part
 		if part.FormName() == "model" {
+			part.Header.Del("Content-Length")
 			part.Header.Del("Content-Transfer-Encoding")
 			src = strings.NewReader(model)
 		}

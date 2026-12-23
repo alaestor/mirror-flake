@@ -646,6 +646,32 @@ func makeEditMultipart(t *testing.T, fields map[string]string, imageBytes []byte
 	return &buf, mw.FormDataContentType()
 }
 
+func TestRewriteEditModelPartLength(t *testing.T) {
+	body := "--edit\r\nContent-Disposition: form-data; name=\"model\"\r\n" +
+		"Content-Length: 10\r\n\r\neast/org/m\r\n--edit--\r\n"
+	out, contentType, err := rewriteEditModel([]byte(body), "multipart/form-data; boundary=edit", "org/m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(out))
+	req.Header.Set("Content-Type", contentType)
+	reader, err := req.MultipartReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := reader.NextRawPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := io.ReadAll(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if length := part.Header.Get("Content-Length"); string(model) != "org/m" || (length != "" && length != "5") {
+		t.Fatalf("rewritten model = %q, part Content-Length = %q", model, length)
+	}
+}
+
 func TestImageEditsRoutingAndValidation(t *testing.T) {
 	var (
 		mu          sync.Mutex
