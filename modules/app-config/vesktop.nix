@@ -70,8 +70,6 @@
         "BetterGifAltText"
         "CharacterCounter"
         "ClearURLs"
-        "CustomIdle"
-        "CustomRPC"
         "DirectFileDownload"
         "FixCodeblockGap"
         "FixImagesQuality"
