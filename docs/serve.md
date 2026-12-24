@@ -241,11 +241,14 @@ reverse proxy. It serves only `/v1/models`, `/v1/models/{id}`,
 `/healthz` probe. Domain compositions proxy only `/v1/*` and omit browser-only
 challenges such as Cerberus so API clients can authenticate directly.
 
-The gateway polls `GET /v1/models` and shares a single refresh across
-concurrent requests. Disconnecting stops a caller's wait, not the probes.
+The gateway starts serving while the first `GET /v1/models` poll runs.
+`/healthz` reports process liveness, not backend readiness. Concurrent
+requests share a refresh; request-triggered refreshes have a two-second
+cooldown after completion. Disconnecting stops a caller's wait, not the probes.
 Offline backends and invalid catalogs disappear from listings rather than
-failing startup. An empty `data` array is valid. Each backend can
-declare an explicit `hostHeader` so upstream servers enforcing DNS-rebinding
+failing startup. Each backend may advertise 0–32 entries in `data`, counted
+before filtering or deduplication. Larger catalogs are rejected in full.
+Each backend can declare a `hostHeader` so servers enforcing DNS-rebinding
 `Host` checks accept proxied requests, and gateway `Authorization` headers are
 stripped before forwarding.
 
@@ -267,6 +270,7 @@ offers a matching model. Model IDs are not an isolation boundary within
 an engine. Use only trusted backends and review the features they expose
 before granting keys. Keep their listeners on private networks.
 
+Top-level JSON field names must be unique.
 Inference requires exactly one lowercase `model` field with a nonempty string
 and no surrounding whitespace. Image requests may omit `response_format` or
 specify it once, in lowercase, with the exact value `b64_json`. The
@@ -276,12 +280,15 @@ Repeated image files and structured chat formats remain supported.
 
 Use uncompressed UTF-8 JSON or multipart edits. Inference does not support
 query parameters, protocol upgrades, or arbitrary header forwarding.
-Configure final backend URLs: neither discovery nor inference accepts
-redirects. Image backends must return HTTP 200 with a JSON body of at most
+Configure final backend URLs without `.` or `..` path segments. Neither
+discovery nor inference accepts redirects.
+Image backends must return HTTP 200 with a JSON body of at most
 32 MiB and nonempty base64 images. The gateway returns only `created`
 (when nonzero) and `data[].b64_json`, or a gateway error. This excludes
 private file URLs and optional metadata. Text responses, including SSE,
-stream without image buffering.
+stream without image buffering. `maxResponseBytes` limits non-image responses
+to 64 MiB by default. The gateway rejects known excess lengths before
+forwarding and interrupts streams that exceed the limit after headers.
 
 `maxRequestBytes` caps the whole buffered body at up to 32 MiB. Limit each
 request to 256 top-level JSON fields or multipart parts and each model ID
@@ -294,8 +301,9 @@ reset RPM history. Body limits exclude decoder, rewrite and response memory;
 measure representative concurrent traffic before raising service budgets.
 
 `upstreamTimeout` limits both the wait for response headers and each
-subsequent backend read, not the duration of an active stream. Allow for
-prefill and image generation when setting it. Gateway socket writes time
+subsequent backend read. Independently, `maxInferenceDuration` limits the
+whole upstream request, including active streams, to one hour by default.
+Allow for prefill and image generation when setting both. Socket writes time
 out after 30 seconds. Use Caddy's default SSE flushing: a negative flush
 interval prevents cancellation when the client disconnects.
 The completion log distinguishes the HTTP status from an interrupted transfer.
@@ -323,8 +331,9 @@ SHA-256 digest. A raw `"token"` (at least 24 printable non-space ASCII
 characters) is also accepted and hashed in memory. Length checks cannot
 establish entropy. Missing, empty or malformed key files fail startup.
 Omit optional fields instead of setting null; repeated fields are invalid.
-RPM must be between 1 and 60,000. Validate the configuration and keys with
-`--validate-only` before activation. Rotate keys by updating the encrypted
+RPM defaults to 60 per key and must be between 1 and 60,000. Validate the
+configuration and keys with `--validate-only` before activation.
+Rotate keys by updating the encrypted
 secret and triggering a unit restart via `restartTriggers`.
 
 Run the `llm-gateway` check for the compiled CLI and `llm-gateway-runtime`

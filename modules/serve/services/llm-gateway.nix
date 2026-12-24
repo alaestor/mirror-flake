@@ -72,6 +72,8 @@
             pollInterval
             probeTimeout
             upstreamTimeout
+            maxInferenceDuration
+            maxResponseBytes
             maxRequestBytes
             ;
           backends = lib.mapAttrsToList (name: backend: {
@@ -175,6 +177,18 @@
           type = lib.types.nonEmptyStr;
           default = "10m";
           description = "Positive Go duration up to 1h for upstream response headers and each subsequent idle read. Allow for prefill and image generation.";
+        };
+
+        maxInferenceDuration = lib.mkOption {
+          type = lib.types.nonEmptyStr;
+          default = "1h";
+          description = "Positive Go duration limiting each upstream inference request, including active streams.";
+        };
+
+        maxResponseBytes = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = self.lib.units.IEC.bytes.MiB 64;
+          description = "Maximum non-image inference response body in bytes, including SSE framing.";
         };
 
         maxRequestBytes = lib.mkOption {

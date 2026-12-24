@@ -33,27 +33,31 @@ import (
 )
 
 const (
-	defaultListen          = "127.0.0.1:8088"
-	defaultPollInterval    = 10 * time.Second
-	defaultProbeTimeout    = 2 * time.Second
-	defaultUpstreamTimeout = 10 * time.Minute
-	defaultRefreshCooldown = 2 * time.Second
-	defaultMaxRequestBytes = 32 << 20 // 32 MiB
-	defaultKeyConcurrent   = 2
-	defaultKeyRPM          = 60
-	minRawTokenLength      = 24
-	maxProbeBodyBytes      = 4 << 20 // 4 MiB
+	defaultListen           = "127.0.0.1:8088"
+	defaultPollInterval     = 10 * time.Second
+	defaultProbeTimeout     = 2 * time.Second
+	defaultUpstreamTimeout  = 10 * time.Minute
+	defaultRefreshCooldown  = 2 * time.Second
+	defaultMaxRequestBytes  = 32 << 20 // 32 MiB
+	defaultMaxResponseBytes = 64 << 20
+	maxCatalogEntries       = 32
+	defaultKeyConcurrent    = 2
+	defaultKeyRPM           = 60
+	minRawTokenLength       = 24
+	maxProbeBodyBytes       = 4 << 20 // 4 MiB
 )
 
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 type Config struct {
-	Listen          string          `json:"listen"`
-	PollInterval    string          `json:"pollInterval"`
-	ProbeTimeout    string          `json:"probeTimeout"`
-	UpstreamTimeout string          `json:"upstreamTimeout"`
-	MaxRequestBytes int64           `json:"maxRequestBytes"`
-	Backends        []BackendConfig `json:"backends"`
+	Listen               string          `json:"listen"`
+	PollInterval         string          `json:"pollInterval"`
+	ProbeTimeout         string          `json:"probeTimeout"`
+	UpstreamTimeout      string          `json:"upstreamTimeout"`
+	MaxRequestBytes      int64           `json:"maxRequestBytes"`
+	MaxResponseBytes     *int64          `json:"maxResponseBytes"`
+	MaxInferenceDuration string          `json:"maxInferenceDuration"`
+	Backends             []BackendConfig `json:"backends"`
 }
 
 type BackendConfig struct {
@@ -65,13 +69,15 @@ type BackendConfig struct {
 }
 
 type ParsedConfig struct {
-	Listen          string
-	PollInterval    time.Duration
-	ProbeTimeout    time.Duration
-	UpstreamTimeout time.Duration
-	RefreshCooldown time.Duration
-	MaxRequestBytes int64
-	Backends        []*Backend
+	Listen               string
+	PollInterval         time.Duration
+	ProbeTimeout         time.Duration
+	UpstreamTimeout      time.Duration
+	RefreshCooldown      time.Duration
+	MaxRequestBytes      int64
+	MaxResponseBytes     int64
+	MaxInferenceDuration time.Duration
+	Backends             []*Backend
 }
 
 type Backend struct {
@@ -230,12 +236,14 @@ func ParseConfig(data []byte) (*ParsedConfig, error) {
 	}
 
 	out := &ParsedConfig{
-		Listen:          defaultListen,
-		PollInterval:    defaultPollInterval,
-		ProbeTimeout:    defaultProbeTimeout,
-		UpstreamTimeout: defaultUpstreamTimeout,
-		RefreshCooldown: defaultRefreshCooldown,
-		MaxRequestBytes: defaultMaxRequestBytes,
+		Listen:               defaultListen,
+		PollInterval:         defaultPollInterval,
+		ProbeTimeout:         defaultProbeTimeout,
+		UpstreamTimeout:      defaultUpstreamTimeout,
+		RefreshCooldown:      defaultRefreshCooldown,
+		MaxRequestBytes:      defaultMaxRequestBytes,
+		MaxResponseBytes:     defaultMaxResponseBytes,
+		MaxInferenceDuration: time.Hour,
 	}
 
 	if raw.Listen != "" {
@@ -275,6 +283,19 @@ func ParseConfig(data []byte) (*ParsedConfig, error) {
 		}
 		out.UpstreamTimeout = d
 	}
+	if raw.MaxInferenceDuration != "" {
+		d, err := time.ParseDuration(raw.MaxInferenceDuration)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("invalid maxInferenceDuration %q", raw.MaxInferenceDuration)
+		}
+		out.MaxInferenceDuration = d
+	}
+	if raw.MaxResponseBytes != nil {
+		if *raw.MaxResponseBytes <= 0 {
+			return nil, errors.New("maxResponseBytes must be positive")
+		}
+		out.MaxResponseBytes = *raw.MaxResponseBytes
+	}
 	if raw.MaxRequestBytes < 0 || raw.MaxRequestBytes > defaultMaxRequestBytes {
 		return nil, fmt.Errorf("invalid maxRequestBytes %d", raw.MaxRequestBytes)
 	}
@@ -299,6 +320,11 @@ func ParseConfig(data []byte) (*ParsedConfig, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !validAuthority(u.Host) ||
 			u.User != nil || u.RawPath != "" || strings.ContainsAny(b.URL, "?#") {
 			return nil, fmt.Errorf("backend %q has invalid base URL", b.Name)
+		}
+		for _, segment := range strings.Split(u.Path, "/") {
+			if segment == "." || segment == ".." {
+				return nil, fmt.Errorf("backend %q has a dot segment in its base URL", b.Name)
+			}
 		}
 		if b.MaxConcurrent < 0 {
 			return nil, fmt.Errorf("backend %q has negative maxConcurrent %d", b.Name, b.MaxConcurrent)
@@ -607,8 +633,8 @@ func sameModelIDs(a, b BackendState) bool {
 
 func (g *Gateway) StartPoller() {
 	ctx := g.lifetime
-	g.refresh(ctx, true)
 	go func() {
+		g.refresh(ctx, false)
 		ticker := time.NewTicker(g.cfg.PollInterval)
 		defer ticker.Stop()
 		for {
@@ -620,6 +646,29 @@ func (g *Gateway) StartPoller() {
 			}
 		}
 	}()
+}
+
+// Count advertised entries before validation or deduplication. The outer
+// json.Unmarshal validates the entire array, including its closing delimiter.
+type catalogEntries []json.RawMessage
+
+func (entries *catalogEntries) UnmarshalJSON(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := dec.Token(); err != nil || start != json.Delim('[') {
+		return errors.New("expected model array")
+	}
+	*entries = make(catalogEntries, 0, maxCatalogEntries)
+	for dec.More() {
+		if len(*entries) == maxCatalogEntries {
+			return errors.New("too many advertised models")
+		}
+		var item json.RawMessage
+		if err := dec.Decode(&item); err != nil {
+			return err
+		}
+		*entries = append(*entries, item)
+	}
+	return nil
 }
 
 func (g *Gateway) probeBackend(ctx context.Context, b *Backend) BackendState {
@@ -654,7 +703,7 @@ func (g *Gateway) probeBackend(ctx context.Context, b *Backend) BackendState {
 	}
 
 	var payload struct {
-		Data []json.RawMessage `json:"data"`
+		Data catalogEntries `json:"data"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
 		return BackendState{Online: false, ModelMap: map[string]ModelEntry{}, LastError: "invalid /v1/models JSON"}
@@ -905,6 +954,7 @@ func (g *Gateway) keyCouldPossiblyAccess(key *APIKey, requestedModel string) boo
 	return false
 }
 
+var errDuplicateField = errors.New("duplicate top-level JSON field")
 var errImageFormat = errors.New("expected at most one response_format with value b64_json")
 
 type inferenceFields struct {
@@ -948,6 +998,7 @@ func parseJSONModel(body []byte, image bool) (string, error) {
 		return "", errors.New("expected a JSON object")
 	}
 	var fields inferenceFields
+	seen := make(map[string]bool)
 	for n := 0; dec.More(); n++ {
 		if n >= maxFields {
 			return "", errors.New("too many JSON fields")
@@ -961,6 +1012,10 @@ func parseJSONModel(body []byte, image bool) (string, error) {
 			return "", errors.New("expected a field name")
 		}
 		if !isPolicyField(name, image) {
+			if seen[name] {
+				return "", errDuplicateField
+			}
+			seen[name] = true
 			if err := dec.Decode(&ignoredValue{}); err != nil {
 				return "", err
 			}
@@ -1044,6 +1099,10 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		requestedModel, err = parseMultipartImageEditModel(r.Header.Get("Content-Type"), body)
 	} else {
 		requestedModel, err = parseJSONModel(body, image)
+	}
+	if errors.Is(err, errDuplicateField) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "duplicate_field", err.Error())
+		return
 	}
 	if errors.Is(err, errImageFormat) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "unsupported_response_format", errImageFormat.Error())
@@ -1146,7 +1205,7 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		}
 	}
 
-	upstream, cancel := context.WithCancel(r.Context())
+	upstream, cancel := context.WithTimeout(r.Context(), g.cfg.MaxInferenceDuration)
 	defer cancel()
 	recorder := &statusRecorder{ResponseWriter: w}
 	proxy := &httputil.ReverseProxy{
@@ -1157,7 +1216,7 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Body = idleBody{resp.Body, g.cfg.UpstreamTimeout, cancel}
-			return filterResponse(resp, image)
+			return filterResponse(resp, image, g.cfg.MaxResponseBytes)
 		},
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
 			if r.Context().Err() != nil {
@@ -1165,7 +1224,7 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 				return
 			}
 			var netErr net.Error
-			if errors.As(proxyErr, &netErr) && netErr.Timeout() {
+			if upstream.Err() != nil || (errors.As(proxyErr, &netErr) && netErr.Timeout()) {
 				writeOpenAIError(rw, http.StatusGatewayTimeout, "server_error", "upstream_timeout", "Inference backend timed out")
 				return
 			}
@@ -1177,6 +1236,15 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 	// Log the committed status independently; let net/http handle the abort.
 	returned := false
 	defer func() {
+		reason := ""
+		switch {
+		case r.Context().Err() != nil:
+			reason = "client_disconnected"
+		case upstream.Err() == context.DeadlineExceeded:
+			reason = "inference_deadline"
+		case upstream.Err() == context.Canceled:
+			reason = "idle_timeout"
+		}
 		g.logger.Info("request handled",
 			"key", key.Name,
 			"method", r.Method,
@@ -1186,6 +1254,7 @@ func (g *Gateway) handleInference(w http.ResponseWriter, r *http.Request, key *A
 			"backend", res.backend.Name,
 			"status", recorder.status,
 			"completed", returned && r.Context().Err() == nil,
+			"cancellation", reason,
 			"in_flight", key.InFlight(),
 			"duration_ms", g.nowFunc().Sub(start).Milliseconds(),
 		)

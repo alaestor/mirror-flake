@@ -657,6 +657,9 @@ func TestJSONInferenceFields(t *testing.T) {
 		{`{"response_format":"b64_json","model":"m"}`, true, "m"},
 		{`{"model":"m","model":"m"}`, false, ""},
 		{`{"Model":"m"}`, false, ""},
+		{`{"model":"m","messages":[],"messages":[]}`, false, ""},
+		{`{"model":"b/m","prompt":"a","pro\u006dpt":"b"}`, true, ""},
+		{`{"model":"m","a":{"x":1},"b":{"x":2}}`, false, "m"},
 		{`{"model":"m","Response_Format":"b64_json"}`, true, ""},
 		{`{"model":"m","response_format":"b64_json","response_format":"b64_json"}`, true, ""},
 		{`{"model":"m","response_format":null}`, true, ""},
@@ -939,12 +942,16 @@ func TestSharedDiscovery(t *testing.T) {
 }
 
 func TestDiscoveryEnvelopes(t *testing.T) {
+	catalog := func(n int) string {
+		return `{"data":[` + strings.Repeat(`{"id":"m"},`, n-1) + `{"id":"m"}]}`
+	}
 	for _, tc := range []struct {
 		body   string
 		online bool
 		count  int
 	}{
 		{`{}`, false, 0}, {`{"data":null}`, false, 0}, {`{"data":[]}`, true, 0},
+		{catalog(32), true, 1}, {catalog(33), false, 0},
 		{`{"data":[{}]}`, false, 0}, {`{"data":[{},{"id":"m"},{"id":"m"}]}`, true, 1},
 	} {
 		t.Run(tc.body, func(t *testing.T) {
@@ -1015,5 +1022,57 @@ func TestFinalProxyStatus(t *testing.T) {
 	w.WriteHeader(http.StatusServiceUnavailable)
 	if w.status != http.StatusServiceUnavailable {
 		t.Fatalf("recorded %d", w.status)
+	}
+}
+
+func TestPollerStartup(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/prefix/v1/models":
+			close(started)
+			select {
+			case <-release:
+				io.WriteString(w, `{"data":[{"id":"m"}]}`)
+			case <-r.Context().Done():
+			}
+		case "/prefix/v1/responses":
+			io.WriteString(w, "ok")
+		default:
+			t.Errorf("unexpected upstream path %s", r.URL.Path)
+		}
+	}))
+	defer backend.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg, err := ParseConfig([]byte(`{"maxInferenceDuration":"2s","maxResponseBytes":2,"backends":[{"name":"b","url":"` + backend.URL + `/prefix/"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxInferenceDuration != 2*time.Second || cfg.MaxResponseBytes != 2 {
+		t.Fatal("unexpected inference budgets")
+	}
+	keys, err := ParseKeys([]byte(`{"keys":[{"name":"test","token":"` + fixtureToken + `","models":["*"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := NewGateway(ctx, cfg, keys, discardLogger())
+	g.StartPoller()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("initial discovery did not start")
+	}
+	w := httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/healthz", nil))
+	if w.Code != 200 {
+		t.Fatalf("health check: %d", w.Code)
+	}
+	close(release)
+	w = httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, fixturePost("/v1/responses", strings.NewReader(`{"model":"m"}`)))
+	if w.Code != 200 || w.Body.String() != "ok" {
+		t.Fatalf("first request: %d %s", w.Code, w.Body.String())
 	}
 }

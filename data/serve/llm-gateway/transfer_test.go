@@ -42,7 +42,7 @@ func serveFixture(t *testing.T, g *Gateway) string {
 }
 
 func TestStreamCapacity(t *testing.T) {
-	for _, mode := range []string{"idle", "disconnect", "active"} {
+	for _, mode := range []string{"idle", "disconnect", "active", "deadline"} {
 		t.Run(mode, func(t *testing.T) {
 			done := make(chan struct{})
 			g := fixtureGateway(t, func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +55,19 @@ func TestStreamCapacity(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				io.WriteString(w, "data: first\n\n")
 				w.(http.Flusher).Flush()
+				if mode == "deadline" {
+					ticker := time.NewTicker(25 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-r.Context().Done():
+							return
+						case <-ticker.C:
+							io.WriteString(w, "data: more\n\n")
+							w.(http.Flusher).Flush()
+						}
+					}
+				}
 				if mode == "active" {
 					for i := 0; i < 8; i++ {
 						time.Sleep(50 * time.Millisecond)
@@ -70,6 +83,10 @@ func TestStreamCapacity(t *testing.T) {
 				}
 			})
 			g.cfg.UpstreamTimeout = 250 * time.Millisecond
+			if mode == "deadline" {
+				g.cfg.MaxInferenceDuration = 300 * time.Millisecond
+				g.cfg.UpstreamTimeout = 5 * time.Second
+			}
 			if mode == "disconnect" {
 				g.cfg.UpstreamTimeout = 10 * time.Second
 			}
@@ -95,9 +112,9 @@ func TestStreamCapacity(t *testing.T) {
 			switch mode {
 			case "disconnect":
 				stream.Body.Close()
-			case "idle":
-				if _, err := io.ReadAll(stream.Body); err == nil {
-					t.Fatal("idle stream reported clean completion")
+			case "idle", "deadline":
+				if _, err := io.ReadAll(stream.Body); !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("expected interrupted stream, got %v", err)
 				}
 			case "active":
 				tail, err := io.ReadAll(stream.Body)
@@ -115,6 +132,49 @@ func TestStreamCapacity(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			post(fixtureToken+"2", "application/json", 200).Body.Close()
+		})
+	}
+}
+
+func TestResponseBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		stream     bool
+		status     int
+	}{
+		{"exact", "abcd", false, 200},
+		{"known overflow", "abcde", false, 502},
+		{"stream exact", "abcd", true, 200},
+		{"stream overflow", "abcde", true, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := fixtureGateway(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/plain")
+				if tc.stream {
+					w.(http.Flusher).Flush()
+				}
+				io.WriteString(w, tc.body)
+			})
+			g.cfg.MaxResponseBytes = 4
+			req, err := http.NewRequest("POST", serveFixture(t, g), strings.NewReader(`{"model":"m"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+fixtureToken)
+			resp, err := testClient.Do(req)
+			checkStatus(t, resp, err, tc.status)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if tc.status == 502 {
+				return
+			}
+			var wantErr error
+			if len(tc.body) > 4 {
+				wantErr = io.ErrUnexpectedEOF
+			}
+			if string(body) != "abcd" || !errors.Is(err, wantErr) {
+				t.Fatalf("response %q, %v", body, err)
+			}
 		})
 	}
 }

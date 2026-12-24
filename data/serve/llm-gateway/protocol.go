@@ -49,7 +49,7 @@ func setUpstream(pr *httputil.ProxyRequest, backend *Backend, body []byte, conte
 }
 
 // Do not let backend routing, cookies, or trailers become public API.
-func filterResponse(resp *http.Response, image bool) error {
+func filterResponse(resp *http.Response, image bool, limit int64) error {
 	if resp.StatusCode < 200 || resp.StatusCode/100 == 3 || resp.Header.Get("Content-Encoding") != "" {
 		return errors.New("unsupported upstream response")
 	}
@@ -63,6 +63,11 @@ func filterResponse(resp *http.Response, image bool) error {
 		}
 		return imageReply(resp, maxImageReplyBytes)
 	}
+	if resp.ContentLength > limit {
+		return errors.New("upstream response too large")
+	}
+	// Signal overflow instead of returning a clean EOF on a truncated stream.
+	resp.Body = http.MaxBytesReader(nil, resp.Body, limit)
 	switch typ {
 	case "application/json", "text/event-stream", "text/plain":
 		resp.Header.Set("Content-Type", typ)
