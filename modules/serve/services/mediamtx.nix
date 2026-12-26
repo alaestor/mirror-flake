@@ -42,6 +42,8 @@
             srt = false;
             moq = false;
             webrtcAddress = "127.0.0.1:${toString cfg.port}";
+            # OBS can connect before its encoder produces the first packets.
+            webrtcTrackGatherTimeout = "10s";
             webrtcLocalUDPAddress = media;
             webrtcLocalTCPAddress = media;
             webrtcIPsFromInterfaces = false;
