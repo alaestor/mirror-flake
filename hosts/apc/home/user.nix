@@ -179,6 +179,11 @@ in
   };
 
   programs = {
+    obs-studio = {
+      enable = true;
+      plugins = [ pkgs.obs-studio-plugins.obs-pipewire-audio-capture ];
+    };
+
     neovim = {
       enable = true;
       viAlias = true;
