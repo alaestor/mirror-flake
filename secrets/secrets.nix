@@ -100,6 +100,7 @@ in
     |---|---|
     | `vpn_P2PUSCA560.conf.age` | Lanser torrent VPN namespace |
     | `headplane_cookie-secret.age` | Headplane session cookies |
+    | `stream-auth.env.age` | Caddy stream viewer login (`STREAM_HASH=<bcrypt hash>`) |
     | `dufs-auth.env.age` | Dufs media-download account hashes |
     | `llm-gateway-keys.json.age` | API-keyed LLM gateway client keys and limits |
     | `lanser-restic-password.age` | Lanser restic repositories |
@@ -148,6 +149,8 @@ in
   "vpn_P2PUSCA560.conf.age".publicKeys =
     administrators ++ [ (sshHost "lanser") ];
   "headplane_cookie-secret.age".publicKeys =
+    administrators ++ [ (sshHost "lanser") ];
+  "stream-auth.env.age".publicKeys =
     administrators ++ [ (sshHost "lanser") ];
   "dufs-auth.env.age".publicKeys =
     administrators ++ [ (sshHost "lanser") ];

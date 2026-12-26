@@ -439,6 +439,21 @@ let
       ];
     }
     {
+      name = "mediamtx";
+      hardenedUnits = [ "mediamtx" ];
+      module = nixos.serve-mediamtx;
+      activationPaths = [ [ "services" "mediamtx" "enable" ] ];
+      enabledConfig = streamConfig;
+      enabledAssertions = [ (config: {
+        assertion = with config.services.mediamtx.settings;
+          webrtcAddress == "127.0.0.1:18889"
+          && webrtcLocalUDPAddress == "127.0.0.1:18189"
+          && webrtcLocalTCPAddress == webrtcLocalUDPAddress
+          && !rtsp && !rtmp && !srt && !hls && !moq;
+        message = "MediaMTX must only listen for WebRTC and default to loopback";
+      }) ];
+    }
+    {
       name = "matrix";
       hardenedUnits = [ "tuwunel" ];
       module = nixos.serve-matrix;
@@ -575,6 +590,23 @@ let
     { serve.static-site-bokunopi = { enable = true; root = "/srv/other-site-fixture"; }; }
   ];
 
+  streamConfig = {
+    port = 18889;
+    mediaPort = 18189;
+    publisherNetworks = [ "192.0.2.0/24" ];
+  };
+  streamOnly = harness.evaluate [
+    nixos.domain-remotehost
+    { serve.mediamtx = streamConfig // { enable = true; }; }
+  ];
+  streamWithJellyfin = harness.evaluate [
+    nixos.domain-remotehost
+    {
+      serve.mediamtx = streamConfig // { enable = true; };
+      serve.jellyfin.enable = true;
+      domain.remotehost.streamAuthFile = "/run/secrets/stream.env";
+    }
+  ];
   remotehostDisabled = harness.evaluate [ nixos.domain-remotehost ];
   remotehostEnabled = harness.evaluate [
     nixos.domain-remotehost
@@ -763,15 +795,32 @@ let
       message = "domain-remotehost creates routes with all members disabled";
     }
     {
-      assertion = remotehostDisabled.networking.firewall.allowedTCPPorts == [ ];
+      assertion = remotehostDisabled.networking.firewall.allowedTCPPorts == [ ]
+        && remotehostDisabled.networking.firewall.allowedUDPPorts == [ ];
       message = "domain-remotehost opens public ingress with all members disabled";
     }
     {
       assertion = builtins.attrNames remotehostEnabled.services.caddy.virtualHosts == [
-        "jellyfin.remotehost.cc, jellyfin.remotehost.cc:44344, shota.zip, shota.zip:44344"
+        "jellyfin.remotehost.cc, jellyfin.remotehost.cc:44344, shota.zip:44344"
         "media.remotehost.cc"
+        "shota.zip"
       ];
       message = "domain-remotehost did not create the Dufs and Jellyfin routes";
+    }
+    {
+      assertion = streamOnly.networking.firewall.allowedTCPPorts == [ 80 443 18189 ]
+        && streamOnly.networking.firewall.allowedUDPPorts == [ 18189 ]
+        && lib.hasInfix "respond 503" streamOnly.services.caddy.virtualHosts."shota.zip".extraConfig;
+      message = "stream-only ingress must withhold playback without viewer credentials";
+    }
+    {
+      assertion = let route = streamWithJellyfin.services.caddy.virtualHosts."shota.zip".extraConfig;
+        in lib.hasInfix "import {$STREAM_GATE:stream-offline}" route
+          && lib.hasInfix "basic_auth" streamWithJellyfin.services.caddy.extraConfig
+          && lib.hasInfix "remote_ip 192.0.2.0/24" route
+          && lib.hasInfix "reverse_proxy localhost:8096" route
+          && streamWithJellyfin.services.mediamtx.settings.webrtcAdditionalHosts == [ "127.0.0.1" "shota.zip" ];
+      message = "stream ingress must restrict publishing and viewing while preserving Jellyfin";
     }
     {
       assertion = remotehostEnabled.networking.firewall.allowedTCPPorts == [ 80 443 44344 ];

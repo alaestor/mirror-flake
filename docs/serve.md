@@ -210,6 +210,30 @@ file. Credentials and secret runtime files do not belong in `data/` or literal
 Nix configuration. Their encrypted metadata belongs behind `self.secrets`, and
 the consuming host or service owns deployment to a runtime path.
 
+### WebRTC streaming
+
+MediaMTX separates HTTPS signaling from media transport. Keep the signaling
+listener on loopback. Caddy admits WHIP publishers by source network and
+authenticates viewers for both the player and WHEP sessions. MediaMTX trusts
+only the local proxy to forward publisher addresses. Every device in an
+allowed network can publish; use a single host prefix for tighter control.
+
+For `domain-remotehost`, set `domain.remotehost.streamAuthFile` to a runtime
+file containing exactly one unquoted line: `STREAM_HASH=<bcrypt hash>`.
+Use `caddy hash-password` (cost 10–14), encrypt the file with agenix, and
+restart Caddy on rotation. The viewer username is `friends`.
+
+The `stream-auth` unit validates the credential before Caddy starts. Only
+its generated environment file reaches Caddy. Missing or malformed input
+leaves playback at HTTP 503 without disabling other sites. Check
+`journalctl -u stream-auth` if that happens.
+
+Forward the configured media port unchanged over UDP and TCP to the media
+address. The advertised public hostname must resolve to the router's public
+address from the relay. Test playback from outside the LAN: loading the
+player verifies HTTPS, not media delivery. Use H.264 without B-frames,
+short keyframe intervals and Opus for browser compatibility.
+
 ### Read-only downloads
 
 `serve-dufs` exposes named shares inside a private filesystem root. All accounts

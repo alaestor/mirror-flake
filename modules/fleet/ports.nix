@@ -52,6 +52,7 @@
       tailscale = 41641;
       forgejo-ssh-public = 38502;
       grafana = 3030;
+      mediamtx-media = 8189; # WebRTC ICE over UDP and TCP
 
       # Local backends.
       alloy-http = 12345;
@@ -64,6 +65,7 @@
       llm-gateway = 8088;
       loki = 3101;
       matrix = 6167;
+      mediamtx = 8889;
       node-exporter = 19100;
       postgresql = 5432;
       prometheus = 9090;

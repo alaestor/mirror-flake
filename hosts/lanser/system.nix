@@ -9,6 +9,7 @@
 let
   username = config.hostIdentity.primaryUser;
   secretPath = inputs.self.secrets.path;
+  streamAuth = inputs.self.secrets.describe "stream-auth.env.age";
   vaultUnit = "${utils.escapeSystemdPath config.nas.vault.mountpoint}.mount";
   staticSites = lib.filterAttrs (_: site: site.enable) {
     "0x04" = config.serve.static-site-0x04;
@@ -25,6 +26,10 @@ in
       };
       lanser-headplane-cookie-secret = {
         file = secretPath "headplane_cookie-secret.age";
+        mode = "0400";
+      };
+      lanser-stream-auth = lib.mkIf streamAuth.exists {
+        file = streamAuth.file;
         mode = "0400";
       };
       lanser-dufs-auth = {
@@ -114,7 +119,16 @@ in
   # storage, which the encrypted-root migration established.
   lanser.backups.enable = true;
 
+  domain.remotehost.streamAuthFile = lib.mkIf streamAuth.exists config.age.secrets.lanser-stream-auth.path;
+
   serve = {
+    mediamtx = {
+      enable = true;
+      port = ports.mediamtx;
+      mediaPort = ports.mediamtx-media;
+      mediaAddress = lan.reservations.lanser;
+      publisherNetworks = [ lan.cidr ];
+    };
     caddy = {
       enable = true;
       bindAddress = lan.reservations.lanser;
@@ -202,7 +216,11 @@ in
   }) staticSites;
 
   systemd.services = {
+    stream-auth = lib.mkIf (config.serve.mediamtx.enable && streamAuth.exists) {
+      after = [ "agenix.service" ];
+    };
     caddy = lib.mkIf config.serve.caddy.enable {
+      restartTriggers = lib.optional streamAuth.exists (builtins.hashFile "sha256" streamAuth.file);
       serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
     };
     headplane = lib.mkIf config.serve.headscale.enable {
