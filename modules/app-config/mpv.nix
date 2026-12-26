@@ -74,7 +74,7 @@ let
           "FONTCONFIG_FILE"
           (toString fontsConf)
         ];
-        mpv-unwrapped = pkgs.mpv-unwrapped.override { ffmpeg = pkgs.ffmpeg-full; };
+        mpv-unwrapped = pkgs.mpv-unwrapped.override { ffmpeg = alpkgs.ffmpeg-hdr; };
       };
 
       # Upstream uses bare executable names, which the wrapper library's

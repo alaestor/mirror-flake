@@ -2,6 +2,7 @@
 { pkgs, ... }:
 let
   inherit (pkgs.lib) attrNames concatLists;
+  alpkgs = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system};
   localInferencePort = inputs.self.fleet.ports.apc.inference;
 
   # The profile's OpenAI-compatible gateways: one per inference host. Keeping
@@ -143,12 +144,12 @@ in
           # extraLibraries because the rootfs ships only direct multiPkgs paths, so
           # transitive codec libs the bundled GStreamer plugins need are missing and
           # H.264/AAC decode fails. extraLibraries adds them directly;
-          # ffmpeg-headless matches gst-libav's buildInput ABI.
+          # Use APC's HDR-capable headless FFmpeg consistently.
           extraLibraries =
             p:
             with p;
             [
-              ffmpeg-headless
+              alpkgs.ffmpeg-hdr
               openh264
               faad2
               fdk_aac
@@ -173,14 +174,13 @@ in
         ripgrep
         readability-cli
       ]
-      ++ (with inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}; [
-        ffmpeg-hdr
-      ]);
+      ++ [ alpkgs.ffmpeg-hdr ];
   };
 
   programs = {
     obs-studio = {
       enable = true;
+      package = pkgs.obs-studio.override { ffmpeg = alpkgs.ffmpeg-hdr; };
       plugins = [ pkgs.obs-studio-plugins.obs-pipewire-audio-capture ];
     };
 
