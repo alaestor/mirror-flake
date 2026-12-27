@@ -1,5 +1,5 @@
 /**
-  OBS Studio with HDR-capable FFmpeg and PipeWire audio capture.
+  OBS Studio with HDR-capable FFmpeg, PipeWire audio capture and WebRTC sender tuning.
 */
 { inputs, lib, self, ... }:
 {
@@ -17,6 +17,8 @@
     };
 
   flake.modules.nixos.obs-studio = {
+    imports = [ self.modules.nixos.webrtc-sender ];
+    webrtcSender.enable = lib.mkDefault true;
     userEnvironment.sharedModules = [ self.modules.homeManager.obs-studio ];
   };
 }

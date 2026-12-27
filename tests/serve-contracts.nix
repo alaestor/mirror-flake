@@ -442,7 +442,10 @@ let
       name = "mediamtx";
       hardenedUnits = [ "mediamtx" ];
       module = nixos.serve-mediamtx;
-      activationPaths = [ [ "services" "mediamtx" "enable" ] ];
+      activationPaths = [
+        [ "services" "mediamtx" "enable" ]
+        [ "webrtcSender" "enable" ]
+      ];
       enabledConfig = streamConfig;
       enabledAssertions = [ (config: {
         assertion = with config.services.mediamtx.settings;

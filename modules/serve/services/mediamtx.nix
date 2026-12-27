@@ -11,7 +11,10 @@
       media = "${cfg.mediaAddress}:${toString cfg.mediaPort}";
     in
     {
-      imports = [ self.modules.nixos.service-hardening ];
+      imports = [
+        self.modules.nixos.service-hardening
+        self.modules.nixos.webrtc-sender
+      ];
 
       options.serve.mediamtx = {
         enable = lib.mkEnableOption "the MediaMTX WebRTC relay";
@@ -32,6 +35,7 @@
       };
 
       config = lib.mkIf cfg.enable {
+        webrtcSender.enable = lib.mkDefault true;
         serviceHardening.units.mediamtx = { };
         services.mediamtx = {
           enable = true;
