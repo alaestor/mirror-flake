@@ -19,6 +19,11 @@
   --display-emoji-button: none;
 }
 
+/* Hide the whole cell so usable emoji can fill the gap within the row. */
+[class*="emojiListRow_"] li:is([class*="itemLocked_"], :has([class*="itemLocked_"])) {
+  display: none;
+}
+
 /* These DM shortcuts are redundant: invite from the member list or turn
    on the camera during a voice call. Keep those controls available. */
 [class*="toolbar_"] :is([aria-label="Invite to Group DM" i], [aria-label="Start Video Call" i]) {
