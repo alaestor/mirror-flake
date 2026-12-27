@@ -49,6 +49,8 @@ in
 
   services.bootvine.enable = true;
 
+  nixpkgs.overlays = [ inputs.self.overlays.unar-gnustep ];
+
   environment.systemPackages = with pkgs; [
     git
     openssh
@@ -60,7 +62,7 @@ in
     home-manager
     p7zip
     unrar
-    (inputs.self.lib.unarFor pkgs)
+    unar
     mozlz4a
     chromium
   ];

@@ -78,6 +78,8 @@ in
     inputs.self.data.vars.sshClientPublicKeys.noblesse
   ];
 
+  nixpkgs.overlays = [ inputs.self.overlays.unar-gnustep ];
+
   environment = {
     sessionVariables.NIXOS_OZONE_WL = "1";
     systemPackages = with pkgs; [
@@ -87,7 +89,7 @@ in
       nfs-utils
       p7zip
       unrar
-      (inputs.self.lib.unarFor pkgs)
+      unar
       lzip
       mozlz4a
       kdePackages.kgpg

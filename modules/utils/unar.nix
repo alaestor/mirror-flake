@@ -24,13 +24,14 @@ let
     };
 in
 {
-  flake.lib.unarFor = unarFor;
+  # Cover transitive users such as Bottles via patool, too.
+  flake.overlays.unar-gnustep = _: prev: { unar = unarFor prev; };
 
   perSystem = { pkgs, ... }: {
     checks.unar-gnustep =
       assert lib.assertMsg ((unarFor pkgs).drvPath != pkgs.unar.drvPath) ''
         Good news: the GNUstep Base workaround for nixpkgs#607236 no longer applies.
-        Verify stock unar builds, restore unar in hosts/{apc,lanser}/system.nix,
+        Verify stock unar builds, remove the overlay from hosts/{apc,lanser}/system.nix,
         and delete modules/utils/unar.nix (including this check).
       '';
       unarFor pkgs;
