@@ -1,5 +1,6 @@
 /**
   Standalone Vesktop with independent decluttering, Darknacho, and Home Icon themes.
+  Uses packaged Vencord with a local HideLockedEmojis picker plugin.
   Launches refresh the stylesheets and enable new themes and plugins once.
   Disabling a theme or a seeded plugin in Vencord persists.
   QuickCSS, other themes, and Electron state remain user-owned.
@@ -74,6 +75,7 @@
         "FixCodeblockGap"
         "FixImagesQuality"
         "ForceOwnerCrown"
+        "HideLockedEmojis"
         "ImageFilename"
         "MessageLatency"
         "MutualGroupDMs"
@@ -91,7 +93,15 @@
         "VoiceDownload"
       ] (_: { enabled = lib.mkDefault true; });
 
-      config.package = pkgs.vesktop;
+      config.package = pkgs.vesktop.override {
+        withSystemVencord = true;
+        vencord = pkgs.vencord.overrideAttrs (old: {
+          postPatch = (old.postPatch or "") + ''
+            install -Dm644 ${self.data.path "app-config/vesktop/hideLockedEmojis.ts"} \
+              src/userplugins/hideLockedEmojis/index.ts
+          '';
+        });
+      };
       config.runShell = [ "${pkgs.python3}/bin/python3 ${seed} ${themes} ${defaults} || exit 1" ];
 
       config.buildCommand.desktopEntry = {
