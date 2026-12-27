@@ -32,6 +32,7 @@ in
         kde
         memory-manager
         nas
+        obs-studio
         printer-brother-hl-l2320d
         serve-nix-cache
         server-hardening

@@ -178,12 +178,6 @@ in
   };
 
   programs = {
-    obs-studio = {
-      enable = true;
-      package = pkgs.obs-studio.override { ffmpeg = alpkgs.ffmpeg-hdr; };
-      plugins = [ pkgs.obs-studio-plugins.obs-pipewire-audio-capture ];
-    };
-
     neovim = {
       enable = true;
       viAlias = true;
