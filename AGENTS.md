@@ -96,6 +96,17 @@ timeout 60s nix eval --raw \
 
 - Where possible, try to build relevant targets to ensure correctness. You can use `nix build` with `--no-link` and `--dry-run` to avoid artifact pollution.
 
+### Temporary workarounds
+
+Put a one-line `# NOTE(workaround):` comment beside each workaround explaining
+why it exists. Include an upstream issue or PR number when available so the
+workaround stays searchable even if its removal check never fires.
+
+When a reliable signal exists, add a flake check that fails with `Good news:`
+when the workaround may be obsolete. Probe the unmodified upstream behavior
+or package, and say how to verify the fix and what to remove. Keep ordinary
+build failures distinct from this cleanup signal.
+
 ### Focused local checks
 
 Build a check with `nix build --no-link .#checks.x86_64-linux.<name>`.
