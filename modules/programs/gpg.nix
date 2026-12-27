@@ -1,5 +1,24 @@
 /** GnuPG, configured for smartcard/agent use. */
+{ lib, ... }:
+let
+  # NOTE(workaround): Rust 1.100 breaks sq's CLI tests (nixpkgs#606973); keep the install check.
+  needsWorkaround = sq: sq.version == "1.5.1" && sq.doCheck;
+  sqFor = pkgs:
+    if needsWorkaround pkgs.sequoia-sq then
+      pkgs.sequoia-sq.overrideAttrs { doCheck = false; }
+    else
+      pkgs.sequoia-sq;
+in
 {
+  perSystem = { pkgs, ... }: {
+    checks.sequoia-sq =
+      assert lib.assertMsg (needsWorkaround pkgs.sequoia-sq) ''
+        Good news: nixpkgs changed sequoia-sq or disabled its broken tests.
+        Restore pkgs.sequoia-sq in modules/programs/gpg.nix and remove the workaround and this check.
+      '';
+      sqFor pkgs;
+  };
+
   flake.modules.homeManager.gpg =
     {
       config,
@@ -8,7 +27,7 @@
       ...
     }:
     {
-      home.packages = [ pkgs.sequoia-sq ];
+      home.packages = [ (sqFor pkgs) ];
 
       programs.gpg = {
         enable = lib.mkDefault true;

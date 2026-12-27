@@ -87,7 +87,7 @@ in
       nfs-utils
       p7zip
       unrar
-      unar
+      (inputs.self.lib.unarFor pkgs)
       lzip
       mozlz4a
       kdePackages.kgpg

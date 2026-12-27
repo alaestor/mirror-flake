@@ -60,7 +60,7 @@ in
     home-manager
     p7zip
     unrar
-    unar
+    (inputs.self.lib.unarFor pkgs)
     mozlz4a
     chromium
   ];
