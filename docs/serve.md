@@ -143,7 +143,9 @@ passed to `nix flake update --flake` without a local hash refresh. Seed the
 shared target cache with a successful rebuild shortcut using `--flake`;
 `nwhere` prints the current reference. If the source derivation reports a hash
 mismatch, the helper updates `data/serve/caddy/source.json` and rebuilds the
-source to verify it. It does not compile Caddy or rebuild the host.
+source to verify it. By default, it does not compile Caddy or rebuild the host.
+For a local checkout, `nup --build` builds the configured system and activation
+outputs only after the update and any hash repair succeed. It does not activate them.
 
 Other failures leave the hash unchanged. A failed verification restores the
 previous hash but retains the updated lockfile for diagnosis. Review the hash

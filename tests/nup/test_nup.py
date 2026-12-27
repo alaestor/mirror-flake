@@ -13,6 +13,15 @@ OLD = "sha256-" + "A" * 43 + "="
 NEW = "sha256-" + "B" * 43 + "="
 TARGET = ".#nixosConfigurations.lanser.config.services.caddy.package.src"
 
+FLEET = [
+    "build", "--no-link", "--keep-going",
+    ".#nixosConfigurations.apc.config.system.build.toplevel",
+    '.#homeConfigurations."user@apc".activationPackage',
+    ".#nixosConfigurations.lanser.config.system.build.toplevel",
+    ".#nixosConfigurations.armatus.config.system.build.toplevel",
+    ".#nixOnDroidConfigurations.noblesse.activationPackage",
+]
+
 STUB = r'''
 import json
 import os
@@ -31,6 +40,8 @@ elif args[0] == "eval":
     if scenario == "eval-failure":
         sys.exit(1)
     print("/nix/store/test-caddy-src.drv", end="")
+elif args[0] == "build" and "--keep-going" in args:
+    sys.exit(1 if scenario == "fleet-failure" else 0)
 elif args[0] == "build":
     counter = Path("build-count")
     count = int(counter.read_text()) + 1 if counter.exists() else 1
@@ -68,10 +79,11 @@ class NupTests(unittest.TestCase):
             ("unchanged-hash", False, OLD, 1),
             ("verify-failure", False, OLD, 2),
         ]
-        for (scenario, success, expected_hash, builds), command in product(cases, ["nup", "nup-refresh-caddy"]):
+        commands = [("nup", []), ("nup", ["--build"]), ("nup-refresh-caddy", [])]
+        for (scenario, success, expected_hash, builds), (command, flags) in product(cases, commands):
             if command == "nup-refresh-caddy" and scenario == "update-failure":
                 continue
-            with self.subTest(scenario=scenario, command=command), tempfile.TemporaryDirectory() as temporary:
+            with self.subTest(scenario=scenario, command=command, flags=flags), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary) / "flake with spaces"
                 root.mkdir()
                 source = root / "data/serve/caddy/source.json"
@@ -90,7 +102,7 @@ class NupTests(unittest.TestCase):
                 cache.parent.mkdir(parents=True)
                 cache.write_text(f"path:{root}#test-host\n")
                 result = subprocess.run(
-                    [str(SHORTCUTS / command)],
+                    [str(SHORTCUTS / command), *flags],
                     cwd=temporary if command == "nup" else root,
                     env={**os.environ, "PATH": str(binary) + os.pathsep + os.environ["PATH"], "SCENARIO": scenario,
                          "XDG_STATE_HOME": str(state)},
@@ -105,13 +117,16 @@ class NupTests(unittest.TestCase):
                     self.assertEqual(calls[0], ["flake", "update"])
                 else:
                     self.assertFalse(any(call[0] == "flake" for call in calls))
-                self.assertEqual([call for call in calls if call[0] == "build"], [["build", "--no-link", TARGET]] * builds)
+                expected = [["build", "--no-link", TARGET]] * builds
+                if flags and success:
+                    expected.append(FLEET)
+                self.assertEqual([call for call in calls if call[0] == "build"], expected)
                 self.assertEqual((root / "flake.lock").read_text(),
                                  "original" if scenario == "update-failure" or command != "nup" else "updated")
 
     def test_target_selection(self):
-        for kind in ["missing", "remote", "local-without-caddy", "missing-directory"]:
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temporary:
+        for kind, flags in product(["missing", "remote", "local-without-caddy", "missing-directory"], [[], ["--build"]]):
+            with self.subTest(kind=kind, flags=flags), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 state = root / "state"
                 cache = state / "nix-flake-shortcuts/target"
@@ -128,16 +143,18 @@ class NupTests(unittest.TestCase):
                 nix.write_text(f"#!{sys.executable}\n" + STUB)
                 nix.chmod(0o755)
                 result = subprocess.run(
-                    [str(SHORTCUTS / "nup")], cwd=root,
+                    [str(SHORTCUTS / "nup"), *flags], cwd=root,
                     env={**os.environ, "PATH": str(binary) + os.pathsep + os.environ["PATH"],
-                         "XDG_STATE_HOME": str(state), "SCENARIO": "cached"},
+                         "XDG_STATE_HOME": str(state), "SCENARIO": "fleet-failure"},
                     capture_output=True, text=True, timeout=15,
                 )
-                self.assertEqual(result.returncode == 0, kind in ["remote", "local-without-caddy"], result.stderr)
+                self.assertEqual(result.returncode == 0, not flags and kind in ["remote", "local-without-caddy"], result.stderr)
                 log = root / "calls.jsonl"
                 calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
                 expected = {"remote": [["flake", "update", "--flake", "github:example/dotfiles"]],
                             "local-without-caddy": [["flake", "update"]]}.get(kind, [])
+                if flags:
+                    expected = [["flake", "update"], FLEET] if kind == "local-without-caddy" else []
                 self.assertEqual(calls, expected)
 
     def test_reject_arguments(self):

@@ -220,21 +220,34 @@ let
     name = "nup";
     runtimeInputs = [ backend refreshCaddy ];
     text = ''
-      if [ "$#" -ne 0 ]; then
-        printf 'Usage: nup\n' >&2
+      if [[ $# -gt 1 || ( $# -eq 1 && $1 != --build ) ]]; then
+        printf 'Usage: nup [--build]\n' >&2
         exit 2
       fi
       target=$(nflake-target show)
       base="''${target%%#*}"
       case "$base" in
         path:* | /* | .*) ;;
-        *:*) exec nix flake update --flake "$base" ;;
+        *:*)
+          if (( $# )); then
+            printf 'nup --build requires a cached local checkout\n' >&2
+            exit 2
+          fi
+          exec nix flake update --flake "$base" ;;
       esac
       directory=$(nflake-target local-path)
       cd -- "$directory"
       nix flake update
       if [ -f data/serve/caddy/source.json ]; then
         nup-refresh-caddy
+      fi
+      if (( $# )); then
+        exec nix build --no-link --keep-going \
+          .#nixosConfigurations.apc.config.system.build.toplevel \
+          '.#homeConfigurations."user@apc".activationPackage' \
+          .#nixosConfigurations.lanser.config.system.build.toplevel \
+          .#nixosConfigurations.armatus.config.system.build.toplevel \
+          .#nixOnDroidConfigurations.noblesse.activationPackage
       fi
     '';
   };

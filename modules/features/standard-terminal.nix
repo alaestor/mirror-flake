@@ -14,6 +14,8 @@
   `hbuild` uses the same cached target and --flake override as `hswitch`.
   `nup` updates the cached flake, automatically repairing and verifying the
   Caddy plugin source hash for local checkouts containing its source manifest.
+  `nup --build` then builds the selected local system and activation outputs
+  without switching or creating result links.
   `nup-refresh-caddy` performs only that repair from the current flake root.
   `pw` generates Diceware passphrases in any shell, defaulting to 4 to 7 words
   joined by underscores and a random number of fully uppercased words.
