@@ -46,12 +46,16 @@ in
         plasmaManager.enable = lib.mkEnableOption "Plasma Manager for this host's user environments" // {
           default = true;
         };
+
+        pim.enable = lib.mkEnableOption "KDE PIM suite (Akonadi, KMail, Kontact, Merkuro)";
       };
 
       config = {
         environment.plasma6.excludePackages = cfg.excludePackages;
 
         services.desktopManager.plasma6.enable = true;
+        # Plasma 6 defaults programs.kde-pim.enable to true; keep it off unless opted in.
+        programs.kde-pim.enable = cfg.pim.enable;
 
         services.displayManager = {
           defaultSession = "plasma";
