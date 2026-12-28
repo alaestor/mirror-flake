@@ -21,6 +21,10 @@
   joined by underscores and a random number of fully uppercased words.
   --words, --caps, and --sep override those defaults. Random choices use the
   operating system's random source, including word positions to uppercase.
+  `keygen` generates 32 random bytes as hex by default. --hex and --base64
+  take byte counts; --stdin reads text and removes one final LF. --hash
+  adds a SHA-256, SHA-384 or SHA-512 digest of the exact secret text.
+  Both plain and --json output contain the secret, not just the digest.
   `lsblkrm` lists removable block devices as a table, or preserves lsblk's
   JSON structure with --json for structured consumers. A thin Nushell adapter
   returns device records so its existing pipelines and table display work.
