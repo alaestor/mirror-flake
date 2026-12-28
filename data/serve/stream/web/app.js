@@ -130,9 +130,25 @@ bind("end", "click", async () => {
   await post("/end");
   await refresh();
 });
+let toastTimer;
+function showToast(message) {
+  const node = $("toast");
+  node.textContent = message;
+  node.classList.add("visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.classList.remove("visible"), 2400);
+}
+
 bind("invite", "click", async () => {
-  await post("/invite");
+  const id = await post("/invite");
   await refresh();
+  try {
+    const code = await post("/invitation", {invite: id});
+    await navigator.clipboard.writeText(base + "#invite=" + code);
+    showToast("Invitation link copied");
+  } catch {
+    showToast("Invitation created — copy manually");
+  }
 });
 
 bind("logout", "click", async () => {

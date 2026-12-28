@@ -43,6 +43,7 @@
       <span class="hint">before starting OBS.</span>
       <button type="button" id="end">Close room</button>
       <span class="hint">clears passwords and invitations.</span>
+      <button type="button" id="logout" title="Sign out" aria-label="Sign out"></button>
     </div>
     <form id="edit-slug" method="post">
       <div class="field-head">
@@ -122,7 +123,6 @@
       </div>
     </div>
     <div id="invites"></div>
-    <button type="button" id="logout">Sign out</button>
 
     <details id="admin-metrics" hidden>
       <summary>
@@ -154,5 +154,6 @@
   <video hidden id="player" controls autoplay muted playsinline></video>
   <a hidden id="hud-metrics" href="" target="_blank" rel="noopener">Metrics</a>
   <p id="error" role="alert"></p>
+  <div id="toast" role="status" aria-live="polite"></div>
 </main>
 </html>

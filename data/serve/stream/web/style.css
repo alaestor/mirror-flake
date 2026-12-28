@@ -158,8 +158,19 @@ dialog h2 { margin: 0; font-size: 1.35rem }
   #edit-slug .row { flex-wrap: wrap }
   #slug { flex-basis: 100% }
 }
-#room-actions { display: grid; grid-template-columns: 8rem 1fr; align-items: center; gap: .6rem }
+#room-actions { display: grid; grid-template-columns: 8rem 1fr auto; align-items: center; gap: .6rem }
 #room-actions button[hidden] + .hint { display: none }
+#logout {
+  display: grid; place-items: center;
+  width: 2.25rem; height: 2.25rem; padding: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); border-color: var(--line);
+}
+#logout::before, #logout::after {
+  content: ""; grid-area: 1 / 1; width: .75rem; height: 2px;
+  border-radius: 1px; background: currentColor; transform: rotate(45deg);
+}
+#logout::after { transform: rotate(-45deg) }
+#logout:hover { color: #f5f3ff; border-color: var(--muted); background: #ffffff0d }
 .actions { flex-wrap: wrap; gap: .75rem 1rem; margin-top: .85rem }
 #invites { margin-top: .5rem }
 .invite-heading {
@@ -270,3 +281,16 @@ details .metrics-body { margin-top: 1rem }
 #end:hover { background: #ff9c9c14 }
 [role="alert"] { text-align: center; color: var(--bad); margin-top: 1rem }
 [role="alert"]:empty { display: none }
+#toast {
+  position: fixed; bottom: 1.5rem; left: 50%; z-index: 3;
+  transform: translate(-50%, .5rem);
+  max-width: calc(100vw - 2rem); padding: .6rem 1rem; border-radius: .75rem;
+  background: #1a1925ee; border: 1px solid #433d59;
+  box-shadow: 0 .75rem 2rem #07060f88; backdrop-filter: blur(8px);
+  color: #f5f3ff; font-size: .88rem; font-weight: 560; text-align: center;
+  pointer-events: none; opacity: 0;
+}
+#toast.visible { opacity: 1; transform: translate(-50%, 0) }
+@media (prefers-reduced-motion: no-preference) {
+  #toast { transition: opacity .18s ease, transform .18s ease }
+}
