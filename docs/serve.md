@@ -214,22 +214,52 @@ the consuming host or service owns deployment to a runtime path.
 
 ### WebRTC streaming
 
-MediaMTX separates HTTPS signaling from media transport. Keep the signaling
-listener on loopback. Caddy admits WHIP publishers by source network and
-authenticates viewers for both the player and WHEP sessions. MediaMTX trusts
-only the local proxy to forward publisher addresses. Every device in an
-allowed network can publish; use a single host prefix for tighter control.
+`serve-stream` owns both the room application and MediaMTX. Route the whole
+`/stream/` namespace to the application over HTTPS, including WHIP and WHEP
+session requests. Overwrite `X-Real-IP` at the proxy for rate limiting. Keep
+MediaMTX signaling and control on loopback; only the application knows the
+per-start relay credential. Do not expose the relay's built-in player or API.
+Treat other scripts served on the same origin as trusted.
 
-For `domain-remotehost`, set `domain.remotehost.streamAuthFile` to a runtime
-file containing exactly one unquoted line: `STREAM_HASH=<bcrypt hash>`.
-Use `caddy hash-password` (cost 10–14), encrypt the file with agenix, and
-restart Caddy on rotation. The viewer username is `friends`.
+The only persistent state is a runtime JSON file supplied through
+`serve.stream.keysFile` and systemd credentials. Encrypt it with agenix and
+restart the unit on ciphertext changes. Give each host a unique nonempty
+label and an independent random token of 32–256 printable ASCII characters
+without spaces. Give the host the `secret` value and store only the `sha512`
+value (128 hex characters). Hash the exact token text, not decoded bytes or
+a trailing newline:
 
-The `stream-auth` unit validates the credential before Caddy starts. Only
-its generated environment file reaches Caddy. Missing or malformed input
-leaves playback at HTTP 503 without disabling other sites. Check
-`journalctl -u stream-auth` if that happens.
+```sh
+keygen --hex 32 --hash sha512
+```
 
+```json
+{"keys":{"guest":"<128-character SHA-512 digest>"}}
+```
+
+Each host token creates one room or restores management of its existing room
+without changing its password, invitations or expiry. End the room or let it
+expire to start another. Keep the token private. The host's browser
+gets a management cookie and shows the WHIP endpoint and a separate OBS
+bearer token. Share only the room link and password or a single-use invitation.
+An invitation fragment pre-fills the join form; explicit redemption exchanges
+it for a room-scoped viewer cookie that survives playback reconnects. Without
+a shared password (12–256 Unicode code points), only invitations grant playback.
+Creation and join attempts share a limit of 20 per minute per IPv4 address
+or IPv6 /64. There is no directory and no LAN exception. Room status and
+media require authentication.
+
+Room state lives in memory. With rooms present the gateway samples the private
+relay API every two seconds. A missing or incomplete snapshot preserves the
+last known state. Three consecutive failures or a single failed path deletion
+stop the gateway and trigger a unit restart. By default a room expires after
+ten minutes without a live publisher, including before the first broadcast. Reconnecting
+within the grace period preserves grants. Ending a room removes its relay
+path and disconnects participants. Restarting the unit (including key rotation)
+destroys **all** rooms: the gateway and relay share one systemd control group.
+
+Build `stream-runtime` for browser publication, playback and teardown against
+the real relay, and `domain-ingress` for Caddy routing and header handling.
 Forward the configured media port unchanged over UDP and TCP to the media
 address. The advertised public hostname must resolve to the router's public
 address from the relay. Test playback from outside the LAN: loading the

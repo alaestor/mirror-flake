@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101018">
+<title>Stream</title>
+<link rel="stylesheet" href="/stream/style.css">
+<script defer src="/stream/app.js"></script>
+<main>
+  <header>
+    <a href="/stream/">
+      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32">
+        <path d="M3 14v4m6-10v16m7-21v26m7-19v12m6-8v4" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      Stream
+    </a>
+    <span id="state" role="status"></span>
+  </header>
+  <form hidden id="create" method="post">
+    <small>Host</small>
+    <h1>Start or resume a room</h1>
+    <label>Host token<input id="token" type="password" required autocomplete="off"></label>
+    <p>If your room is still open, you’ll return to it without changing its password.</p>
+    <label>Shared password <em>Optional</em><input id="password" type="password" pattern="[\s\S]{12,256}" title="Use 12–256 characters." autocomplete="new-password"></label>
+    <p>Use 12–256 characters, or leave blank to admit guests by single-use invitation only.</p>
+    <button>Continue <span aria-hidden="true">→</span></button>
+  </form>
+  <form hidden id="join" method="post">
+    <small>Guest</small>
+    <h1>Join a room</h1>
+    <label>Password or invitation<input id="code" type="password" required autocomplete="off"></label>
+    <button>Join <span aria-hidden="true">→</span></button>
+  </form>
+  <section hidden id="manage">
+    <small>Host</small>
+    <h1>Broadcast with OBS</h1>
+    <p>Choose WHIP in Settings → Stream. Keep your bearer token private.</p>
+    <label for="server">WHIP server</label>
+    <div class="row"><input readonly id="server"><button data-copy="server">Copy</button></div>
+    <label for="bearer">Bearer token</label>
+    <div class="row"><input readonly id="bearer" type="password"><button data-copy="bearer">Copy</button></div>
+    <h2>Invite viewers</h2>
+    <label for="link">Room link</label>
+    <div class="row"><input readonly id="link"><button data-copy="link">Copy</button></div>
+    <p>Send the password separately, or share a single-use link below. Redeemed links disappear from this list.</p>
+    <button id="invite">+ New invitation</button>
+    <div id="invites"></div>
+    <button id="end">End room</button>
+  </section>
+  <section hidden id="waiting">
+    <small>Connected</small>
+    <h1>Standing by</h1>
+    <p>Playback will start automatically when the host goes live.</p>
+  </section>
+  <video hidden id="player" controls autoplay muted playsinline></video>
+  <p id="error" role="alert"></p>
+</main>
+</html>

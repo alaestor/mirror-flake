@@ -439,21 +439,20 @@ let
       ];
     }
     {
-      name = "mediamtx";
-      hardenedUnits = [ "mediamtx" ];
-      module = nixos.serve-mediamtx;
+      name = "stream";
+      hardenedUnits = [ "stream" ];
+      module = nixos.serve-stream;
       activationPaths = [
-        [ "services" "mediamtx" "enable" ]
+        [ "systemd" "services" "stream" "enable" ]
         [ "webrtcSender" "enable" ]
       ];
       enabledConfig = streamConfig;
       enabledAssertions = [ (config: {
-        assertion = with config.services.mediamtx.settings;
-          webrtcAddress == "127.0.0.1:18889"
-          && webrtcLocalUDPAddress == "127.0.0.1:18189"
-          && webrtcLocalTCPAddress == webrtcLocalUDPAddress
-          && !rtsp && !rtmp && !srt && !hls && !moq;
-        message = "MediaMTX must only listen for WebRTC and default to loopback";
+        assertion = with config.systemd.services.stream.serviceConfig;
+          LoadCredential == "keys:/run/secrets/stream.json"
+          && lib.hasInfix "-listen 127.0.0.1:18889" ExecStart
+          && KillMode == "control-group";
+        message = "Stream must bind loopback and couple credential and relay lifetimes";
       }) ];
     }
     {
@@ -596,18 +595,19 @@ let
   streamConfig = {
     port = 18889;
     mediaPort = 18189;
-    publisherNetworks = [ "192.0.2.0/24" ];
+    keysFile = "/run/secrets/stream.json";
+    apiPort = 19997;
+    signalingPort = 18890;
   };
   streamOnly = harness.evaluate [
     nixos.domain-remotehost
-    { serve.mediamtx = streamConfig // { enable = true; }; }
+    { serve.stream = streamConfig // { enable = true; }; }
   ];
   streamWithJellyfin = harness.evaluate [
     nixos.domain-remotehost
     {
-      serve.mediamtx = streamConfig // { enable = true; };
+      serve.stream = streamConfig // { enable = true; };
       serve.jellyfin.enable = true;
-      domain.remotehost.streamAuthFile = "/run/secrets/stream.env";
     }
   ];
   remotehostDisabled = harness.evaluate [ nixos.domain-remotehost ];
@@ -813,17 +813,16 @@ let
     {
       assertion = streamOnly.networking.firewall.allowedTCPPorts == [ 80 443 18189 ]
         && streamOnly.networking.firewall.allowedUDPPorts == [ 18189 ]
-        && lib.hasInfix "respond 503" streamOnly.services.caddy.virtualHosts."shota.zip".extraConfig;
-      message = "stream-only ingress must withhold playback without viewer credentials";
+        && lib.hasInfix "reverse_proxy 127.0.0.1:18889" streamOnly.services.caddy.virtualHosts."shota.zip".extraConfig;
+      message = "stream-only ingress must route to the gateway and open only HTTPS, HTTP and ICE";
     }
     {
       assertion = let route = streamWithJellyfin.services.caddy.virtualHosts."shota.zip".extraConfig;
-        in lib.hasInfix "import {$STREAM_GATE:stream-offline}" route
-          && lib.hasInfix "basic_auth" streamWithJellyfin.services.caddy.extraConfig
-          && lib.hasInfix "remote_ip 192.0.2.0/24" route
+        in lib.hasInfix "handle /stream/*" route
+          && lib.hasInfix "reverse_proxy 127.0.0.1:18889" route
           && lib.hasInfix "reverse_proxy localhost:8096" route
-          && streamWithJellyfin.services.mediamtx.settings.webrtcAdditionalHosts == [ "127.0.0.1" "shota.zip" ];
-      message = "stream ingress must restrict publishing and viewing while preserving Jellyfin";
+          && streamWithJellyfin.serve.stream.additionalHosts == [ "shota.zip" ];
+      message = "stream ingress must delegate authentication to the gateway while preserving Jellyfin";
     }
     {
       assertion = remotehostEnabled.networking.firewall.allowedTCPPorts == [ 80 443 44344 ];

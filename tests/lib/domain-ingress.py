@@ -5,7 +5,6 @@ the build sandbox. Domain matchers, route order, and handlers remain unchanged.
 The Caddy VM check separately covers TLS and systemd sandbox enforcement.
 """
 
-import base64
 import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -36,6 +35,9 @@ class Backend(BaseHTTPRequestHandler):
             if not self.rfile.read(1):
                 stream_closed.set()
             return
+        if self.server.identity == "stream":
+            assert self.headers["X-Real-IP"] == "127.0.0.1"
+            assert self.headers["Authorization"] == "Bearer fixture"
         body = f"backend:{self.server.identity}:{self.command}:{self.path}".encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -65,10 +67,10 @@ def request(port, host, path, method="GET", headers=None):
 
 
 @contextlib.contextmanager
-def serving(source, stream_env):
+def serving(source):
     # Adapt the actual NixOS-generated Caddyfile before changing transport.
     config = json.loads(subprocess.check_output(
-        [caddy, "adapt", "--config", source], env={**os.environ, **stream_env}
+        [caddy, "adapt", "--config", source]
     ))
     with tempfile.TemporaryDirectory(prefix="domain-ingress-") as directory:
         root = Path(directory)
@@ -124,21 +126,6 @@ def serving(source, stream_env):
                 process.wait(timeout=10)
 
 
-def stream_login(raw):
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        (root / "stream").write_bytes(raw)
-        subprocess.run([os.environ["STREAM_VALIDATOR"]], check=True, env={
-            "CREDENTIALS_DIRECTORY": directory, "RUNTIME_DIRECTORY": directory,
-        })
-        return dict(line.split("=", 1) for line in (root / "viewer.env").read_text().splitlines())
-
-
-digest = subprocess.check_output([caddy, "hash-password"], input=b"fixture").strip()
-valid = b"STREAM_HASH=" + digest
-assert not stream_login(valid + b"\nEXTRA=unexpected")
-assert not stream_login(valid + b"\0")
-assert not stream_login(b"")
 with contextlib.ExitStack() as stack:
     for identity, backend_port in json.loads(os.environ["DOMAIN_BACKENDS"]).items():
         backend = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", backend_port), Backend))
@@ -149,20 +136,11 @@ with contextlib.ExitStack() as stack:
         stack.callback(backend.shutdown)
 
     for name, source in json.loads(os.environ["DOMAIN_CONFIGS"]).items():
-        login = {
-            "allowed": stream_login(valid + b"\n"),
-            "denied": stream_login(b"STREAM_HASH=invalid-hash"),
-            "otherNetwork": {},
-        }[name]
-        with serving(source, login) as port:
-            for path in ["/stream/", "/stream/whep", "/stream/reader.js"]:
-                status, _ = request(port, "shota.zip", path)
-                assert status == (401 if name == "allowed" else 503), (name, path, status)
-            assert request(port, "shota.zip", "/stream/whip", "POST")[0] == 404
-            if name == "allowed":
-                auth = "Basic " + base64.b64encode(b"friends:fixture").decode()
-                assert request(port, "shota.zip", "/stream/", headers={"Authorization": auth}) == (
-                    200, "backend:stream:GET:/stream/"
+        with serving(source) as port:
+            for path in ["/stream/", "/stream/id/whip", "/stream/id/whep/session"]:
+                headers = {"Authorization": "Bearer fixture", "X-Real-IP": "192.0.2.10"}
+                assert request(port, "shota.zip", path, "POST", headers) == (
+                    200, f"backend:stream:POST:{path}"
                 )
             for path in ["/admin", "/admin/", "/admin/settings"]:
                 status, body = request(port, "headscale.0x04.cc", path)

@@ -9,7 +9,7 @@
 let
   username = config.hostIdentity.primaryUser;
   secretPath = inputs.self.secrets.path;
-  streamAuth = inputs.self.secrets.describe "stream-auth.env.age";
+  streamKeys = secretPath "stream-keys.json.age";
   vaultUnit = "${utils.escapeSystemdPath config.nas.vault.mountpoint}.mount";
   staticSites = lib.filterAttrs (_: site: site.enable) {
     "0x04" = config.serve.static-site-0x04;
@@ -28,8 +28,8 @@ in
         file = secretPath "headplane_cookie-secret.age";
         mode = "0400";
       };
-      lanser-stream-auth = lib.mkIf streamAuth.exists {
-        file = streamAuth.file;
+      lanser-stream-keys = {
+        file = streamKeys;
         mode = "0400";
       };
       lanser-dufs-auth = {
@@ -121,15 +121,15 @@ in
   # storage, which the encrypted-root migration established.
   lanser.backups.enable = true;
 
-  domain.remotehost.streamAuthFile = lib.mkIf streamAuth.exists config.age.secrets.lanser-stream-auth.path;
-
   serve = {
-    mediamtx = {
+    stream = {
       enable = true;
-      port = ports.mediamtx;
-      mediaPort = ports.mediamtx-media;
+      keysFile = config.age.secrets.lanser-stream-keys.path;
+      port = ports.stream;
+      apiPort = ports.stream-api;
+      signalingPort = ports.stream-signaling;
+      mediaPort = ports.stream-media;
       mediaAddress = lan.reservations.lanser;
-      publisherNetworks = [ lan.cidr ];
     };
     caddy = {
       enable = true;
@@ -218,11 +218,12 @@ in
   }) staticSites;
 
   systemd.services = {
-    stream-auth = lib.mkIf (config.serve.mediamtx.enable && streamAuth.exists) {
+    stream = lib.mkIf config.serve.stream.enable {
       after = [ "agenix.service" ];
+      restartTriggers = [ (builtins.hashFile "sha256" streamKeys) ];
+      serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
     };
     caddy = lib.mkIf config.serve.caddy.enable {
-      restartTriggers = lib.optional streamAuth.exists (builtins.hashFile "sha256" streamAuth.file);
       serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
     };
     headplane = lib.mkIf config.serve.headscale.enable {

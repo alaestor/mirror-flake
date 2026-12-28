@@ -16,13 +16,14 @@ let
       inputs.self.modules.nixos.domain-0x04
       inputs.self.modules.nixos.domain-remotehost
       {
-        domain.remotehost.streamAuthFile = "/run/secrets/fixture-stream.env";
         serve = {
-          mediamtx = {
+          stream = {
             enable = true;
             port = ports.stream;
             mediaPort = 18189;
-            publisherNetworks = [ "192.0.2.0/24" ];
+            keysFile = "/run/secrets/stream.json";
+            signalingPort = 18889;
+            apiPort = 19997;
           };
           caddy.enable = true;
           static-site-0x04 = {
@@ -54,7 +55,6 @@ in
 pkgs.runCommand "domain-ingress-test" {
   nativeBuildInputs = [ pkgs.python3 ];
   DOMAIN_BACKENDS = builtins.toJSON ports;
-  STREAM_VALIDATOR = denied.systemd.services.stream-auth.serviceConfig.ExecStart;
   DOMAIN_CADDY = lib.getExe denied.services.caddy.package;
   DOMAIN_CONFIGS = builtins.toJSON (lib.mapAttrs (_: config:
     config.environment.etc."caddy/caddy_config".source
