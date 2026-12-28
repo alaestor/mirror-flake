@@ -15,20 +15,27 @@ async function until(check) {
 }
 await until(() => fetch(origin).catch(() => false));
 const token = process.env.TEST_TOKEN;
-const create = await fetch(origin, {method: "POST", headers, body: JSON.stringify({token})});
-assert.equal(create.status, 200);
-const {id} = await create.json();
-const url = origin + id;
-headers.Cookie = create.headers.get("set-cookie").split(";")[0];
-async function manage(op) {
-  const response = await fetch(url+"/"+op, {headers,method:"POST",body:"{}"});
-  assert.equal(response.status,200);
+const login = await fetch(origin, {method: "POST", headers, body: JSON.stringify({token})});
+assert.equal(login.status, 200);
+headers.Cookie = login.headers.get("set-cookie").split(";")[0];
+async function manage(op, data = {}) {
+  const response = await fetch(origin+"manage/"+op, {headers,method:"POST",body:JSON.stringify(data)});
+  assert.equal(response.status,200,op);
   return response.json();
 }
-const {publisher} = await manage("status");
+const id = "test-room";
+const url = origin + id;
+const whip = origin + "whip";
+const {publisher, open} = await manage("status");
+assert.equal(open, false);
+const publishHeaders = {Authorization: "Bearer " + publisher};
+assert.equal((await fetch(whip,{method:"OPTIONS",headers:publishHeaders})).status,401);
+await manage("slug", {slug:id});
+await manage("open");
 const code = await manage("invite");
 assert.equal((await fetch("http://127.0.0.1:19997/v3/paths/list")).status,401);
-assert.equal((await fetch("http://127.0.0.1:18889/"+id+"/whip",{method:"OPTIONS"})).status,401);
+assert.equal((await fetch(whip,{method:"OPTIONS"})).status,401);
+assert.ok((await fetch(whip,{method:"OPTIONS",headers:publishHeaders})).ok);
 
 // Browser acts as both a WHIP publisher and a viewer; only Node has management access.
 const chrome = spawn(process.env.CHROME, ["--headless","--breakpad-dump-location="+process.cwd()+"/crashes","--no-sandbox","--disable-dev-shm-usage",
@@ -53,11 +60,6 @@ try {
     });
   }
   await until(()=>evaluate("document.querySelector('#join')?.hidden === false"));
-  assert.deepEqual(await evaluate(`[0, 11, 12, 256, 257].map(n => {
-    const input = document.querySelector("#password");
-    input.value = "😀".repeat(n);
-    return input.checkValidity();
-  })`), [true, false, true, true, false]);
   assert.equal(await evaluate("location.hash"),"");
   assert.equal(await evaluate("document.querySelector('#code').value"),code);
   assert.ok((await manage("status")).invites[code]);
@@ -86,21 +88,124 @@ try {
     pc.addTrack(canvas.captureStream(12).getVideoTracks()[0]);
     await pc.setLocalDescription(await pc.createOffer());
     await new Promise(resolve=>{pc.onicecandidate=e=>{if(!e.candidate)resolve()};setTimeout(resolve,1500)});
-    const res=await fetch(location.pathname+"/whip",{method:"POST",headers:{"Content-Type":"application/sdp",Authorization:"Bearer "+token},body:pc.localDescription.sdp});
+    const res=await fetch("/stream/whip",{method:"POST",headers:{"Content-Type":"application/sdp",Authorization:"Bearer "+token},body:pc.localDescription.sdp});
     if(res.status!==201)throw Error(res.status+" "+await res.text());
     await pc.setRemoteDescription({type:"answer",sdp:await res.text()});
     return res.headers.get("location");
   }
   const location=await evaluate("("+publish+")("+JSON.stringify(publisher)+")");
-  assert.ok(location.startsWith("/stream/"+id+"/whip/"),location);
+  assert.ok(location.startsWith("/stream/whip/"),location);
   await until(async()=>(await manage("status")).live);
   await until(()=>evaluate("document.querySelector('video').videoWidth > 0"));
   await until(async () => (await manage("status")).viewers === 1);
+  // Probe the actual private path, not the public slug (unknown paths return 500).
+  const relayPath = (await readFile("relay.log", "utf8")).match(/is reading from path '([^']+)'/)[1];
+  assert.notEqual(relayPath, id);
+  assert.equal((await fetch("http://127.0.0.1:18889/"+relayPath+"/whip",{method:"OPTIONS"})).status,401);
+  const fullBleed = await evaluate(`(() => {
+    const r = document.querySelector("#player").getBoundingClientRect();
+    const hdr = getComputedStyle(document.querySelector("header")).display;
+    return {top: r.top, left: r.left, w: r.width, h: r.height, iw: window.innerWidth, ih: window.innerHeight, hdr};
+  })()`);
+  assert.equal(fullBleed.top, 0);
+  assert.equal(fullBleed.left, 0);
+  assert.equal(fullBleed.w, fullBleed.iw);
+  assert.equal(fullBleed.h, fullBleed.ih);
+  assert.equal(fullBleed.hdr, "none");
+  const metrics = await until(async () => {
+    const m = await manage("metrics");
+    return m.live && m.ingest && m.ingest.rtpPackets > 0 && m.delivery.sessions === 1 && m.delivery.rtpPackets > 0 ? m : false;
+  });
+  assert.ok(metrics.tracks.length > 0, "expected active tracks in metrics");
+  assert.equal(typeof metrics.ingest.rtpPacketsLost, "number");
+  assert.ok(metrics.delivery.outboundBytes > 0);
+  assert.ok(metrics.ingest.transport.endsWith("/udp") || metrics.ingest.transport.endsWith("/tcp"));
+  const panel = await evaluate(`(async () => {
+    const node = document.createElement("div");
+    renderMetrics(node, await post("/metrics"), null);
+    return node.textContent;
+  })()`);
+  assert.match(panel, /RTP ticks/);
+  assert.doesNotMatch(panel, /Delivery loss|Reported lost/);
   // Keep the test publisher alive across revocation, rather than letting
   // the viewer UI reload the page and close both connections itself.
   await evaluate("refresh = async () => {}");
   await manage("end");
   assert.equal((await fetch(url+"/status",{headers,method:"POST",body:"{}"})).status,401);
   await until(()=>evaluate("['disconnected','failed','closed'].includes(sender.connectionState)"));
+  await evaluate("window.location.assign('/stream/')");
+  await until(()=>evaluate("document.querySelector('#login')?.hidden === false"));
+  await evaluate(`{
+    $("token").value = ${JSON.stringify(token)};
+    $("login").requestSubmit();
+  }`);
+  await until(()=>evaluate("document.querySelector('#manage')?.hidden === false"));
+  assert.equal(await evaluate('$("server").textContent'), whip);
+  assert.equal(await evaluate('$("bearer").value'), publisher);
+  assert.equal(await evaluate('$("slug").value'), id);
+  assert.ok(await evaluate('$("open").checkVisibility() && !$("slug").disabled && $("admin-metrics").hidden && $("obs").open'));
+  assert.ok(await evaluate('$("slug-info").focus(); getComputedStyle($("slug-hint")).visibility === "visible"'));
+  assert.ok(await evaluate('$("bearer-info").focus(); getComputedStyle($("bearer-hint")).visibility === "visible"'));
+  await evaluate('window.confirm = () => true; $("rotate").click()');
+  await until(()=>evaluate('$("bearer").value !== ' + JSON.stringify(publisher)));
+  await evaluate('$("slug").value = "movie-night"; $("slug").dispatchEvent(new Event("input")); $("edit-slug").requestSubmit()');
+  await until(async () => (await manage("status")).slug === "movie-night");
+  await until(()=>evaluate('!$("open").disabled'));
+  assert.ok(await evaluate('$("shared").hidden && !$("inviteOnly").hidden'));
+  await evaluate('$("shared-mode").click()');
+  await until(()=>evaluate('!$("shared").hidden'));
+  const password = new URL(await evaluate('$("link").textContent')).hash.slice("#password=".length);
+  assert.match(password, /^[A-Za-z0-9_-]{22}$/);
+  assert.ok(password.length <= publisher.length);
+  const link = await evaluate('$("link").textContent');
+  assert.equal(link, origin + "movie-night#password=" + password);
+  const copyTop = `document.querySelector('[data-copy="link"]').getBoundingClientRect().top`;
+  const beforeToggle = await evaluate(copyTop);
+  await evaluate('$("include-password").click()');
+  assert.equal(await evaluate(copyTop), beforeToggle);
+  assert.equal(await evaluate('$("link").textContent'), link.split("#")[0]);
+  assert.equal(await evaluate('$("separate-password").hidden'), false);
+  assert.equal(await evaluate('$("shared-password").value'), password);
+  await evaluate('$("change-password").click()');
+  assert.ok(await evaluate('$("password-dialog").matches(":modal") && document.activeElement === $("password")'));
+  await evaluate('$("generate").click()');
+  assert.match(await evaluate('$("password").value'), /^[A-Za-z0-9_-]{22}$/);
+  await evaluate('$("cancel-password").click()');
+  await until(()=>evaluate('!$("password-dialog").open && !$("password").value'));
+  assert.equal(await evaluate('$("shared-password").value'), password);
+  await evaluate('$("change-password").click()');
+  assert.deepEqual(await evaluate(`[0, 11, 12, 256, 257].map(n => {
+    const input = $("password");
+    input.value = "😀".repeat(n);
+    return input.checkValidity();
+  })`), [false, false, true, true, false]);
+  const custom = "new password +&#%=?/😀";
+  await evaluate(`$("password").value = ${JSON.stringify(custom)}; $("edit-password").requestSubmit()`);
+  await until(()=>evaluate('!$("password-dialog").open && $("shared-password").value === ' + JSON.stringify(custom)));
+  await evaluate('$("include-password").click()');
+  const fragment = new URL(await evaluate('$("link").textContent')).hash.slice(1);
+  assert.equal(new URLSearchParams(fragment).get("password"), custom);
+  await evaluate('window.confirm = () => false; $("invite-mode").click()');
+  assert.ok(await evaluate('!$("shared").hidden && $("shared-mode").ariaPressed === "true"'));
+  await evaluate('window.confirm = () => true; $("invite-mode").click()');
+  await until(()=>evaluate('$("shared").hidden && !$("inviteOnly").hidden'));
+  assert.equal(await evaluate('$("link").textContent'), "");
+  const openSize = await evaluate('[$("open").offsetWidth, $("open").offsetHeight]');
+  await evaluate('$("open").click()');
+  await until(()=>evaluate('!$("admin-metrics").hidden && $("slug").disabled && !$("open").checkVisibility() && $("end").checkVisibility() && $("rotate").hidden'));
+  assert.ok(await evaluate('$("expiry").focus(); getComputedStyle($("expiry-hint")).visibility === "visible"'));
+  assert.match(await evaluate('$("expiry-hint").textContent'), /10 minutes without a stream/);
+  assert.deepEqual(await evaluate('[$("end").offsetWidth, $("end").offsetHeight]'), openSize);
+  assert.ok(await evaluate('!$("obs").open && $("invite").checkVisibility()'));
+  await evaluate('$("obs").open = true; $("invite").click()');
+  await until(()=>evaluate('$("invites").querySelector("code.display-value")?.textContent.startsWith(' + JSON.stringify(origin+"movie-night#invite=") + ')'));
+  assert.ok(await evaluate('$("obs").open'));
+  await evaluate('$("invites").querySelector(".invite-heading button").click()');
+  await until(()=>evaluate('!$("invites").childElementCount'));
+  assert.deepEqual((await manage("status")).invites, {});
+  await evaluate('$("shared-mode").click()');
+  await until(()=>evaluate('!$("shared").hidden && !$("invite").checkVisibility()'));
+  await evaluate('window.location.assign($("metrics-link").href)');
+  await until(()=>evaluate("document.querySelector('#metrics-full .kpi') !== null"));
   ws.close();
 } finally { chrome.kill(); }

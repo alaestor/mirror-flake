@@ -26,7 +26,7 @@ func loadKeys(data []byte) (hostKeys, error) {
 		v, err := dec.Token()
 		return err == nil && v == want
 	}
-	invalid := errors.New("invalid creation keys")
+	invalid := errors.New("invalid host keys")
 	if !take(json.Delim('{')) || !take("keys") || !take(json.Delim('{')) {
 		return nil, invalid
 	}
@@ -54,10 +54,11 @@ func loadKeys(data []byte) (hostKeys, error) {
 
 func main() {
 	listen := flag.String("listen", "", "HTTP address")
-	file := flag.String("keys", "", "creation keys file")
+	file := flag.String("keys", "", "host keys file")
 	binary := flag.String("mediamtx", "", "MediaMTX executable")
 	config := flag.String("config", "", "MediaMTX JSON config")
 	idle := flag.Duration("idle", 10*time.Minute, "publisher grace period")
+	webDir := flag.String("web-dir", "", "serve local UI files instead of embedded assets")
 	flag.Parse()
 	raw, err := os.ReadFile(*file)
 	if err != nil {
@@ -94,6 +95,7 @@ func main() {
 		time.Sleep(100 * time.Millisecond)
 	}
 	app := newApp(keys, relay, *idle)
+	app.webDir = *webDir
 	go func() {
 		for now := range time.Tick(2 * time.Second) {
 			if err := app.refresh(now); err != nil {

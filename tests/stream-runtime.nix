@@ -1,21 +1,6 @@
 { inputs, pkgs, system }:
 let
-  fixture = (inputs.nixpkgs.lib.nixosSystem {
-    inherit system;
-    modules = [
-      inputs.self.modules.nixos.serve-stream
-      {
-        serve.stream = {
-          enable = true;
-          keysFile = "/run/secrets/fixture";
-          port = 18089;
-          signalingPort = 18889;
-          apiPort = 19997;
-          mediaPort = 18189;
-        };
-      }
-    ];
-  }).config.systemd.services.stream.serviceConfig;
+  command = import ./lib/stream-fixture.nix { inherit inputs system; keys = "keys"; };
 in
 pkgs.runCommand "stream-runtime" {
   nativeBuildInputs = [ pkgs.nodejs ];
@@ -25,9 +10,9 @@ pkgs.runCommand "stream-runtime" {
   export TEST_TOKEN=0123456789abcdef0123456789abcdef
   digest=$(printf '%s' "$TEST_TOKEN" | sha512sum | cut -d ' ' -f1)
   printf '{"keys":{"test":"%s"}}' "$digest" > keys
-  ${builtins.replaceStrings ["%d/keys"] ["keys"] fixture.ExecStart} &
+  ${command} >relay.log 2>&1 &
   server=$!
-  trap 'kill "$server" || true' EXIT
+  trap 'kill "$server" || true; cat relay.log' EXIT
   timeout 70 node ${./lib/stream-runtime.mjs}
   touch "$out"
 ''

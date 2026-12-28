@@ -50,9 +50,32 @@ func (m *media) control(method, path string, out any) error {
 }
 
 type pathState struct {
-	Name    string
-	Online  bool
-	Readers []json.RawMessage
+	Name                 string            `json:"name"`
+	Online               bool              `json:"online"`
+	OnlineTime           *time.Time        `json:"onlineTime"`
+	Tracks               []string          `json:"tracks"`
+	Readers              []json.RawMessage `json:"readers"`
+	InboundBytes         uint64            `json:"inboundBytes"`
+	OutboundBytes        uint64            `json:"outboundBytes"`
+	InboundFramesInError uint64            `json:"inboundFramesInError"`
+}
+
+type webrtcSession struct {
+	Created                   time.Time `json:"created"`
+	PeerConnectionEstablished bool      `json:"peerConnectionEstablished"`
+	LocalCandidate            string    `json:"localCandidate"`
+	RemoteCandidate           string    `json:"remoteCandidate"`
+	State                     string    `json:"state"`
+	Path                      string    `json:"path"`
+	InboundBytes              uint64    `json:"inboundBytes"`
+	InboundRTPPackets         uint64    `json:"inboundRTPPackets"`
+	InboundRTPPacketsLost     uint64    `json:"inboundRTPPacketsLost"`
+	InboundRTPPacketsJitter   float64   `json:"inboundRTPPacketsJitter"`
+	InboundRTCPPackets        uint64    `json:"inboundRTCPPackets"`
+	OutboundBytes             uint64    `json:"outboundBytes"`
+	OutboundRTPPackets        uint64    `json:"outboundRTPPackets"`
+	OutboundRTCPPackets       uint64    `json:"outboundRTCPPackets"`
+	OutboundFramesDiscarded   uint64    `json:"outboundFramesDiscarded"`
 }
 
 func (m *media) paths() ([]pathState, error) {
@@ -67,6 +90,44 @@ func (m *media) paths() ([]pathState, error) {
 	return list.Items, err
 }
 
+func (m *media) path(id string) (*pathState, error) {
+	var p pathState
+	if err := m.control("GET", "paths/get/"+id, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (m *media) sessions() ([]webrtcSession, error) {
+	var list struct {
+		Items     []webrtcSession
+		PageCount int
+	}
+	err := m.control("GET", "webrtcsessions/list?itemsPerPage=1000", &list)
+	if list.PageCount > 1 {
+		return nil, errors.New("incomplete session list")
+	}
+	return list.Items, err
+}
+
+// Extract only candidate type and transport (e.g. "host/udp") without IPs or ports.
+func candidateTransport(candidate string) string {
+	parts := strings.Split(candidate, "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	kind, proto := strings.ToLower(parts[0]), strings.ToLower(parts[1])
+	if proto != "udp" && proto != "tcp" {
+		return ""
+	}
+	switch kind {
+	case "host", "srflx", "prflx", "relay":
+		return kind + "/" + proto
+	default:
+		return proto
+	}
+}
+
 var sessionID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
 
 // The relay sees one service account. Bind its session URL to the room,
@@ -78,8 +139,8 @@ func (m *media) tag(path, participant string) string {
 }
 
 // Relay only SDP and ICE operations. Never forward client credentials.
-func (m *media) proxy(w http.ResponseWriter, r *http.Request, id, kind, sid, participant string) {
-	base := "/" + id + "/" + kind
+func (m *media) proxy(w http.ResponseWriter, r *http.Request, relayPath, kind, sid, participant string) {
+	base := "/" + relayPath + "/" + kind
 	path := base
 	if sid != "" {
 		resource, tag, _ := strings.Cut(sid, ".")
@@ -113,7 +174,7 @@ func (m *media) proxy(w http.ResponseWriter, r *http.Request, id, kind, sid, par
 			w.WriteHeader(502)
 			return
 		}
-		w.Header().Set("Location", "/stream"+loc.Path+"."+m.tag(loc.Path, participant))
+		w.Header().Set("Location", r.URL.Path+strings.TrimPrefix(loc.Path, base)+"."+m.tag(loc.Path, participant))
 	}
 	for _, h := range []string{"Content-Type", "ETag", "Accept-Patch", "Accept-Post", "Link"} {
 		for _, v := range resp.Header.Values(h) {

@@ -2,8 +2,42 @@
   Ephemeral WebRTC rooms. One unit owns the authorization gateway and its
   MediaMTX child so losing the in-memory grants also closes media sessions.
 */
-{ self, ... }:
+{ inputs, self, ... }:
+let
+  mkStream = pkgs: pkgs.callPackage (self.data.path "serve/stream") { };
+in
 {
+  perSystem =
+    { pkgs, system, lib, ... }:
+    let
+      command = import "${self}/tests/lib/stream-fixture.nix" {
+        inherit inputs system;
+        keys = "/dev/stdin";
+      };
+      preview = pkgs.writeShellApplication {
+        name = "stream-preview";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''
+          web=data/serve/stream/web
+          if [[ ! -f "$web/index.html" ]]; then
+            echo "Run stream-preview from the flake root." >&2
+            exit 1
+          fi
+          token=$(cat /proc/sys/kernel/random/uuid)
+          digest=$(printf '%s' "$token" | sha512sum | cut -d ' ' -f1)
+          echo "http://localhost:18089/stream/  Host token: $token"
+          exec ${command} -web-dir "$web" <<< "{\"keys\":{\"preview\":\"$digest\"}}"
+        '';
+      };
+    in
+    {
+      packages.stream = mkStream pkgs;
+      apps.stream-preview = {
+        meta.description = "Preview Stream with local web assets and a disposable host token";
+        program = lib.getExe preview;
+      };
+    };
+
   flake.modules.nixos.serve-stream =
     {
       config,
@@ -55,12 +89,12 @@
         enable = lib.mkEnableOption "ephemeral streaming rooms";
         package = lib.mkOption {
           type = lib.types.package;
-          default = pkgs.callPackage (self.data.path "serve/stream") { };
+          default = mkStream pkgs;
           defaultText = lib.literalExpression "stream";
         };
         keysFile = lib.mkOption {
           type = lib.types.addCheck lib.types.str (lib.hasPrefix "/");
-          description = "Runtime path of the JSON creation keys file.";
+          description = "Runtime path of the JSON host keys file.";
         };
         port = lib.mkOption { type = lib.types.port; };
         apiPort = lib.mkOption { type = lib.types.port; };

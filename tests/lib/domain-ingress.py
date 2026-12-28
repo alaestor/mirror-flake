@@ -137,7 +137,7 @@ with contextlib.ExitStack() as stack:
 
     for name, source in json.loads(os.environ["DOMAIN_CONFIGS"]).items():
         with serving(source) as port:
-            for path in ["/stream/", "/stream/id/whip", "/stream/id/whep/session"]:
+            for path in ["/stream/", "/stream/manage/open", "/stream/whip", "/stream/whip/session", "/stream/id/whep/session"]:
                 headers = {"Authorization": "Bearer fixture", "X-Real-IP": "192.0.2.10"}
                 assert request(port, "shota.zip", path, "POST", headers) == (
                     200, f"backend:stream:POST:{path}"

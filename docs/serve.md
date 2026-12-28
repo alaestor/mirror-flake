@@ -237,26 +237,49 @@ keygen --hex 32 --hash sha512
 {"keys":{"guest":"<128-character SHA-512 digest>"}}
 ```
 
-Each host token creates one room or restores management of its existing room
-without changing its password, invitations or expiry. End the room or let it
-expire to start another. Keep the token private. The host's browser
-gets a management cookie and shows the WHIP endpoint and a separate OBS
-bearer token. Share only the room link and password or a single-use invitation.
-An invitation fragment pre-fills the join form; explicit redemption exchanges
-it for a room-scoped viewer cookie that survives playback reconnects. Without
-a shared password (12–256 Unicode code points), only invitations grant playback.
-Creation and join attempts share a limit of 20 per minute per IPv4 address
-or IPv6 /64. There is no directory and no LAN exception. Room status and
-media require authentication.
+Sign in at `/stream/` with the host token. Login restores the host's in-memory
+profile at `/stream/manage` without opening a room or changing a broadcast.
+The management cookie is scoped to that path. Each profile reserves a random
+eight-character viewer slug. While closed, the host can randomize it or choose
+3–32 lowercase ASCII letters, digits or hyphens (`manage` and `whip` are
+reserved). Changing it releases the previous slug.
 
-Room state lives in memory. With rooms present the gateway samples the private
-relay API every two seconds. A missing or incomplete snapshot preserves the
-last known state. Three consecutive failures or a single failed path deletion
-stop the gateway and trigger a unit restart. By default a room expires after
-ten minutes without a live publisher, including before the first broadcast. Reconnecting
-within the grace period preserves grants. Ending a room removes its relay
-path and disconnects participants. Restarting the unit (including key rotation)
-destroys **all** rooms: the gateway and relay share one systemd control group.
+Configure OBS with the shared `/stream/whip` endpoint and the profile's
+independent bearer token. Neither depends on the viewer slug. Keep both host
+and bearer tokens private. **Open room** creates a fresh private relay path
+and admits viewers and the publisher. The room waits until OBS connects.
+End the room before changing the slug or regenerating the bearer.
+
+Rooms default to invite-only. Prepare a shared password before opening or
+create, change or remove one while open (12–256 Unicode code points). Changes
+affect future joins only. Only open rooms in Invite Only mode can issue
+single-use invitations. Hosts can revoke individual invitations until redemption.
+Switching to Shared Password generates a password
+without revoking invitations already issued. Switching back removes it.
+A link fragment (`#invite=` or `#password=`) pre-fills the join form at
+`/stream/{slug}`. Explicit redemption grants a room-scoped viewer cookie
+that survives playback reconnects. Login and join attempts share a limit of
+20 per minute per IPv4 address or IPv6 /64. There is no directory or LAN
+exception. Authenticated viewers can inspect telemetry at
+`/stream/{slug}/metrics`; hosts use the management panel or
+`/stream/manage/metrics`. Neither exposes client IP addresses.
+
+With rooms open the gateway samples the private relay API every two seconds.
+A missing or incomplete snapshot preserves the last known state. Three
+consecutive failures or a single failed path deletion stop the gateway and
+trigger a unit restart. By default a room expires after ten minutes without
+a live publisher, including before the first broadcast. Ending or expiring
+a room disconnects participants and clears the password, invitations and
+viewer grants. The slug and bearer survive until changed or the service
+restarts. Restarting the unit (including key rotation) destroys **all**
+profiles and broadcasts: sign in again and update the bearer in OBS.
+
+From the flake root, run `nix run .#stream-preview` and sign in at
+`http://localhost:18089/stream/` with the disposable token printed in the
+terminal. The gateway and MediaMTX run on loopback. Edit files in
+`data/serve/stream/web/` and refresh the browser to see changes without
+losing the room. Stop with Ctrl-C and rerun for Go or Nix changes.
+`nix build .#stream` builds the gateway with its UI embedded.
 
 Build `stream-runtime` for browser publication, playback and teardown against
 the real relay, and `domain-ingress` for Caddy routing and header handling.

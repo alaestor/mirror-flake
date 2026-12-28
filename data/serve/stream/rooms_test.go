@@ -67,18 +67,153 @@ func fixture(t *testing.T, handler http.HandlerFunc) *app {
 	return newApp(keys, &media{server.URL, server.URL, "internal"}, 10*time.Minute)
 }
 
-func create(t *testing.T, a *app, password string) (string, *http.Cookie) {
+func login(t *testing.T, a *app, key string) *http.Cookie {
 	t.Helper()
-	res := request(a, "POST", "", `{"token":"`+token+`","password":"`+password+`"}`, nil, "")
-	var out struct{ ID string }
-	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &out) != nil || out.ID == "" {
-		t.Fatal("create failed", res.Code)
+	res := request(a, "POST", "", fmt.Sprintf(`{"token":%q}`, key), nil, "")
+	if res.Code != 200 {
+		t.Fatal("login failed", res.Code)
 	}
 	c := res.Result().Cookies()[0]
-	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/stream/"+out.ID {
+	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/stream/manage" {
 		t.Fatal("unsafe cookie")
 	}
-	return out.ID, c
+	return c
+}
+
+type hostState struct {
+	Slug, Publisher, Password string
+	Open, Live                bool
+	Invites                   map[string]bool
+}
+
+func status(t *testing.T, a *app, c *http.Cookie) hostState {
+	t.Helper()
+	res := request(a, "POST", "manage/status", "{}", c, "")
+	var s hostState
+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &s) != nil || s.Slug == "" || s.Publisher == "" {
+		t.Fatal("bad host status", res.Code)
+	}
+	return s
+}
+
+func openRoom(t *testing.T, a *app) (string, *http.Cookie) {
+	t.Helper()
+	c := login(t, a, token)
+	if res := request(a, "POST", "manage/open", "{}", c, ""); res.Code != 200 {
+		t.Fatal("open failed", res.Code)
+	}
+	return status(t, a, c).Slug, c
+}
+
+func setPassword(t *testing.T, a *app, manager *http.Cookie, password string) {
+	t.Helper()
+	if res := request(a, "POST", "manage/password", fmt.Sprintf(`{"password":%q}`, password), manager, ""); res.Code != 200 {
+		t.Fatal("password update failed", res.Code)
+	}
+}
+
+func TestProfile(t *testing.T) {
+	a := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "DELETE" {
+			t.Errorf("unexpected relay call: %s", r.Method)
+		}
+	})
+	m := login(t, a, token)
+	other := login(t, a, token+"2")
+	initial := status(t, a, m)
+	if initial.Open || initial.Password != "" || len(a.rooms) != 0 || initial.Publisher == status(t, a, other).Publisher {
+		t.Fatal("login must create an independent, closed profile")
+	}
+	action := func(c *http.Cookie, op, body string, want int) {
+		t.Helper()
+		if got := request(a, "POST", "manage/"+op, body, c, "").Code; got != want {
+			t.Fatalf("%s: got %d, want %d", op, got, want)
+		}
+	}
+	for _, op := range []string{"open", "end", "invite", "revoke", "password", "slug", "rotate", "metrics", "status"} {
+		action(nil, op, "{}", 401)
+	}
+	for _, op := range []string{"end", "invite", "revoke", "metrics"} {
+		action(m, op, "{}", 409)
+	}
+	for _, slug := range []string{"ab", "Mixed", "a/b", "app.js", strings.Repeat("a", 33)} {
+		action(m, "slug", fmt.Sprintf(`{"slug":%q}`, slug), 400)
+	}
+	for _, slug := range []string{"manage", "whip"} {
+		action(m, "slug", fmt.Sprintf(`{"slug":%q}`, slug), 409)
+	}
+	const name = `{"slug":"my-room"}`
+	action(m, "slug", name, 200)
+	action(other, "slug", name, 409)
+	if status(t, a, m).Publisher != initial.Publisher {
+		t.Fatal("slug changed bearer")
+	}
+	action(m, "rotate", "{}", 200)
+	setPassword(t, a, m, "long password")
+	ready := status(t, a, m)
+	if ready.Slug != "my-room" || ready.Publisher == initial.Publisher {
+		t.Fatal("bad offline changes")
+	}
+	if request(a, "POST", "whip", "offer", nil, ready.Publisher).Code != 401 {
+		t.Fatal("published before open")
+	}
+	action(m, "open", "{}", 200)
+	for _, op := range []string{"rotate", "slug", "open"} {
+		action(m, op, "{}", 409)
+	}
+	if request(a, "POST", "whip", "offer", nil, initial.Publisher).Code != 401 {
+		t.Fatal("accepted rotated bearer")
+	}
+	old := a.rooms[ready.Slug]
+	join := func() *httptest.ResponseRecorder {
+		return request(a, "POST", "my-room/join", `{"password":"long password"}`, nil, "")
+	}
+	res := join()
+	if res.Code != 200 {
+		t.Fatal("offline password lost")
+	}
+	viewer := res.Result().Cookies()[0]
+	action(m, "invite", "{}", 409)
+	setPassword(t, a, m, "")
+	action(m, "invite", "{}", 200)
+	setPassword(t, a, m, "long password")
+	action(m, "end", "{}", 200)
+	action(other, "slug", name, 409)
+	action(m, "open", "{}", 200)
+	next := status(t, a, m)
+	if next.Slug != ready.Slug || next.Publisher != ready.Publisher || next.Password != "" || len(next.Invites) != 0 ||
+		a.rooms[next.Slug].relayPath == old.relayPath || join().Code != 401 || request(a, "POST", "my-room/status", "{}", viewer, "").Code != 401 {
+		t.Fatal("reopen should retain only slug and bearer")
+	}
+	action(m, "end", "{}", 200)
+	action(m, "slug", `{"slug":""}`, 200)
+	action(other, "slug", name, 200)
+}
+
+func TestPasswordChanges(t *testing.T) {
+	a := fixture(t, nil)
+	id, manager := openRoom(t, a)
+	if len(id) != 8 || !validSlug.MatchString(id) {
+		t.Fatal(id)
+	}
+	invite := request(a, "POST", "manage/invite", "{}", manager, "").Body.String()
+	join := func(password string) *httptest.ResponseRecorder {
+		return request(a, "POST", id+"/join", fmt.Sprintf(`{"password":%q}`, password), nil, "")
+	}
+	setPassword(t, a, manager, "first password")
+	viewer := join("first password").Result().Cookies()[0]
+	setPassword(t, a, manager, "second password")
+	if join("first password").Code != 401 || join("second password").Code != 200 {
+		t.Fatal("rotation failed")
+	}
+	setPassword(t, a, manager, "")
+	if join("second password").Code != 401 || join("").Code != 401 {
+		t.Fatal("removal failed")
+	}
+	if request(a, "POST", id+"/status", "{}", viewer, "").Code != 200 ||
+		request(a, "POST", id+"/join", `{"password":`+invite+"}", nil, "").Code != 200 {
+		t.Fatal("password changes revoked viewer or invitation")
+	}
 }
 
 func TestPrivacyAndRoles(t *testing.T) {
@@ -89,11 +224,18 @@ func TestPrivacyAndRoles(t *testing.T) {
 	if request(a, "POST", "", `{"token":"`+digest(token)+`"}`, nil, "").Code != 401 {
 		t.Fatal("stored digest accepted as host token")
 	}
-	id, manager := create(t, a, "long password")
+	id, manager := openRoom(t, a)
+	setPassword(t, a, manager, "long password")
 	if request(a, "GET", id, "", nil, "").Body.String() != request(a, "GET", "missing", "", nil, "").Body.String() {
 		t.Fatal("room-specific unauthenticated HTML")
 	}
-	for _, path := range []string{"/join", "/status", "/invite", "/end", "/whip", "/whep"} {
+	if request(a, "GET", id+"/metrics", "", nil, "").Body.String() != request(a, "GET", "missing/metrics", "", nil, "").Body.String() {
+		t.Fatal("room-specific unauthenticated metrics HTML")
+	}
+	if request(a, "GET", id+"/other", "", nil, "").Code != 404 {
+		t.Fatal("accepted unknown GET subpath")
+	}
+	for _, path := range []string{"/join", "/status", "/metrics", "/invite", "/end", "/password", "/whip", "/whep"} {
 		for _, room := range []string{id, "missing"} {
 			w := request(a, "POST", room+path, "{}", nil, "")
 			if w.Code != 401 || w.Body.Len() != 0 {
@@ -110,7 +252,7 @@ func TestPrivacyAndRoles(t *testing.T) {
 		if got := request(a, "POST", id+"/status", "{}", viewer, "").Body.String(); strings.TrimSpace(got) != `{"live":false}` {
 			t.Fatalf("viewer saw %s", got)
 		}
-		for _, path := range []string{"/end", "/invite", "/whip"} {
+		for _, path := range []string{"/end", "/invite", "/password", "/whip"} {
 			if request(a, "POST", id+path, "{}", viewer, token).Code != 401 {
 				t.Fatal("viewer elevated", path)
 			}
@@ -128,15 +270,16 @@ func TestPasswordLength(t *testing.T) {
 	for _, char := range []string{"猫", "😀"} {
 		for _, n := range []int{4, 11, 12, 86, 256, 257} {
 			a := fixture(t, nil)
+			id, manager := openRoom(t, a)
 			password := strings.Repeat(char, n)
 			if n < 12 || n > 256 {
-				body := fmt.Sprintf(`{"token":%q,"password":%q}`, token, password)
-				if request(a, "POST", "", body, nil, "").Code != 400 {
+				body := fmt.Sprintf(`{"password":%q}`, password)
+				if request(a, "POST", "manage/password", body, manager, "").Code != 400 {
 					t.Fatalf("accepted %d copies of %s", n, char)
 				}
 				continue
 			}
-			id, _ := create(t, a, password)
+			setPassword(t, a, manager, password)
 			if request(a, "POST", id+"/join", fmt.Sprintf(`{"password":%q}`, password), nil, "").Code != 200 {
 				t.Fatalf("cannot join with %d copies of %s", n, char)
 			}
@@ -160,47 +303,56 @@ func TestClientIP(t *testing.T) {
 }
 
 func TestResume(t *testing.T) {
-	a := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "DELETE" {
-			t.Errorf("unexpected request: %s", r.Method)
-		}
-	})
-	id, manager := create(t, a, "long password")
-	request(a, "POST", id+"/invite", "{}", manager, "")
-	before := request(a, "POST", id+"/status", "{}", manager, "").Body.String()
-	if !strings.Contains(before, `"hasPassword":true`) {
-		t.Fatal("manager cannot identify password-protected room")
-	}
-	resumed, fresh := create(t, a, "replacement password")
-	after := request(a, "POST", id+"/status", "{}", fresh, "")
-	if id != resumed || after.Code != 200 || after.Body.String() != before {
-		t.Fatal("resume changed room, grants or expiry")
+	a := fixture(t, nil)
+	id, manager := openRoom(t, a)
+	request(a, "POST", "manage/invite", "{}", manager, "")
+	setPassword(t, a, manager, "long password")
+	before := request(a, "POST", "manage/status", "{}", manager, "").Body.String()
+	fresh := login(t, a, token)
+	after := request(a, "POST", "manage/status", "{}", fresh, "")
+	if after.Code != 200 || after.Body.String() != before {
+		t.Fatal("login changed room, grants or expiry")
 	}
 	if request(a, "POST", id+"/join", `{"password":"long password"}`, nil, "").Code != 200 {
 		t.Fatal("lost shared password")
 	}
-	other := request(a, "POST", "", `{"token":"`+token+`2"}`, nil, "")
-	if other.Code != 200 || request(a, "POST", id+"/status", "{}", other.Result().Cookies()[0], "").Code != 401 {
-		t.Fatal("tokens must manage separate rooms")
+}
+
+func TestRevokeInvitation(t *testing.T) {
+	a := fixture(t, nil)
+	id, m := openRoom(t, a)
+	issue := func() string {
+		return request(a, "POST", "manage/invite", "{}", m, "").Body.String()
 	}
-	if request(a, "POST", id+"/end", "{}", fresh, "").Code != 200 {
-		t.Fatal("recovered manager cannot end room")
+	revoked, other := issue(), issue()
+	revoke := func(code string) int {
+		return request(a, "POST", "manage/revoke", `{"invite":`+code+"}", m, "").Code
 	}
-	if next, _ := create(t, a, ""); next == id {
-		t.Fatal("reused ended room")
+	join := func(code string) *httptest.ResponseRecorder {
+		return request(a, "POST", id+"/join", `{"password":`+code+"}", nil, "")
+	}
+	if revoke(revoked) != 200 || join(revoked).Code != 401 {
+		t.Fatal("revocation did not invalidate the invitation")
+	}
+	viewer := join(other)
+	if viewer.Code != 200 || revoke(other) != 409 {
+		t.Fatal("another invitation must remain redeemable but cannot be revoked after use")
+	}
+	if request(a, "POST", id+"/status", "{}", viewer.Result().Cookies()[0], "").Code != 200 {
+		t.Fatal("late revocation disconnected the viewer")
 	}
 }
 
 func TestSingleRedemption(t *testing.T) {
 	a := fixture(t, nil)
-	id, m := create(t, a, "")
-	if !strings.Contains(request(a, "POST", id+"/status", "{}", m, "").Body.String(), `"hasPassword":false`) {
+	id, m := openRoom(t, a)
+	if !strings.Contains(request(a, "POST", "manage/status", "{}", m, "").Body.String(), `"password":""`) {
 		t.Fatal("manager cannot identify invite-only room")
 	}
 	if request(a, "POST", id+"/join", "{}", nil, "").Code != 401 {
 		t.Fatal("invite-only room accepted empty password")
 	}
-	w := request(a, "POST", id+"/invite", "{}", m, "")
+	w := request(a, "POST", "manage/invite", "{}", m, "")
 	if w.Code != 200 {
 		t.Fatal(w.Code)
 	}
@@ -235,23 +387,28 @@ func TestPublisherGrace(t *testing.T) {
 			deleted <- r.URL.Path
 		}
 	})
-	id, m := create(t, a, "")
+	id, m := openRoom(t, a)
+	setPassword(t, a, m, "long password")
+	relayPath := a.rooms[id].relayPath
 	now := time.Now()
 	for _, step := range []struct {
 		minute int
 		online bool
 	}{{1, true}, {30, true}, {31, false}, {40, true}, {41, false}, {50, false}, {51, false}} {
-		states <- pathState{Name: id, Online: step.online}
+		states <- pathState{Name: a.rooms[id].relayPath, Online: step.online}
 		if err := a.refresh(now.Add(time.Duration(step.minute) * time.Minute)); err != nil {
 			t.Fatal(err)
 		}
-		if ok := request(a, "POST", id+"/status", "{}", m, "").Code == 200; ok != (step.minute < 51) {
+		if status(t, a, m).Open != (step.minute < 51) {
 			t.Fatal(step)
 		}
 	}
+	if s := status(t, a, m); s.Password != "" || s.Slug != id {
+		t.Fatal("expiry did not reset access")
+	}
 	select {
 	case path := <-deleted:
-		if path != "/v3/config/paths/delete/"+id {
+		if path != "/v3/config/paths/delete/"+relayPath {
 			t.Fatal(path)
 		}
 	default:
@@ -272,15 +429,15 @@ func TestSnapshotRecovery(t *testing.T) {
 			w.WriteHeader(503)
 		}
 	})
-	id, manager := create(t, a, "")
-	live := fmt.Sprintf(`{"items":[{"name":%q,"online":true}]}`, id)
+	id, manager := openRoom(t, a)
+	live := fmt.Sprintf(`{"items":[{"name":%q,"online":true}]}`, a.rooms[id].relayPath)
 	for i, body := range []string{live, "", live, "", `{"items":[]}`, ""} {
 		snapshots <- body
 		err := a.refresh(time.Now())
 		if (err != nil) != (i == 5) {
 			t.Fatalf("poll %d: %v", i, err)
 		}
-		state := request(a, "POST", id+"/status", "{}", manager, "")
+		state := request(a, "POST", "manage/status", "{}", manager, "")
 		if state.Code != 200 || !strings.Contains(state.Body.String(), `"live":true`) {
 			t.Fatal("snapshot failure changed live state or manager access")
 		}
@@ -296,39 +453,147 @@ func TestFailedExpiryIsFatal(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"items": []pathState{<-snapshot}})
 	})
-	id, _ := create(t, a, "")
-	snapshot <- pathState{Name: id}
+	id, _ := openRoom(t, a)
+	snapshot <- pathState{Name: a.rooms[id].relayPath}
 	if err := a.refresh(time.Now().Add(a.idle)); err == nil {
 		t.Fatal("failed revocation treated as a transient snapshot failure")
 	}
 }
 
 func TestSignal(t *testing.T) {
+	paths := make(chan string, 2)
 	a := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v3/config/paths/delete/") {
+			return
+		}
 		if r.Method == "POST" {
+			paths <- r.URL.Path
 			w.Header().Set("Location", r.URL.Path+"/session")
 			w.WriteHeader(201)
 			return
 		}
 		w.WriteHeader(204)
 	})
-	id, m := create(t, a, "")
-	var state struct{ Publisher string }
-	json.Unmarshal(request(a, "POST", id+"/status", "{}", m, "").Body.Bytes(), &state)
-	w := request(a, "POST", id+"/whip", "offer", nil, state.Publisher)
+	_, m := openRoom(t, a)
+	state := status(t, a, m)
+	other := login(t, a, token+"2")
+	if request(a, "POST", "manage/open", "{}", other, "").Code != 200 {
+		t.Fatal("second room failed")
+	}
+	second := status(t, a, other)
+	if request(a, "POST", "whip", "offer", nil, second.Publisher).Code != 201 || <-paths != "/"+a.rooms[second.Slug].relayPath+"/whip" {
+		t.Fatal("misrouted second publisher")
+	}
+	w := request(a, "POST", "whip", "offer", nil, state.Publisher)
 	location := strings.TrimPrefix(w.Header().Get("Location"), "/stream/")
-	if w.Code != 201 || !strings.HasPrefix(location, id+"/whip/session.") {
+	if w.Code != 201 || <-paths != "/"+a.rooms[state.Slug].relayPath+"/whip" || !strings.HasPrefix(location, "whip/session.") {
 		t.Fatal("bad session URL")
 	}
 	if request(a, "DELETE", location+"x", "", nil, state.Publisher).Code != 401 {
 		t.Fatal("accepted modified session URL")
 	}
 	for _, method := range []string{"PATCH", "DELETE"} {
-		for _, auth := range []string{"", state.Publisher} {
+		for _, auth := range []string{"", second.Publisher, state.Publisher} {
 			w = request(a, method, location, "", nil, auth)
-			if auth == "" && w.Code != 401 || auth != "" && w.Code != 204 {
+			if auth != state.Publisher && w.Code != 401 || auth == state.Publisher && w.Code != 204 {
 				t.Fatal(method, w.Code)
 			}
+		}
+	}
+	for _, op := range []string{"end", "open"} {
+		if request(a, "POST", "manage/"+op, "{}", m, "").Code != 200 {
+			t.Fatal(op)
+		}
+	}
+	if request(a, "DELETE", location, "", nil, state.Publisher).Code != 401 {
+		t.Fatal("old session URL accepted after reopening")
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	var roomID string
+	a := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v3/paths/get/" + roomID:
+			json.NewEncoder(w).Encode(map[string]any{
+				"name":                 roomID,
+				"online":               true,
+				"onlineTime":           "2026-01-01T00:00:00Z",
+				"tracks":               []string{"H264", "Opus"},
+				"readers":              []any{map[string]string{"type": "webRTCSession"}},
+				"inboundBytes":         500000,
+				"outboundBytes":        450000,
+				"inboundFramesInError": 2,
+			})
+		case "/v3/webrtcsessions/list":
+			json.NewEncoder(w).Encode(map[string]any{
+				"pageCount": 1,
+				"items": []map[string]any{
+					{
+						"id":                        "pub-1",
+						"created":                   "2026-01-01T00:00:00Z",
+						"remoteAddr":                "203.0.113.10:54321",
+						"peerConnectionEstablished": true,
+						"localCandidate":            "host/udp/192.0.2.1/8189",
+						"remoteCandidate":           "srflx/udp/203.0.113.10/54321",
+						"state":                     "publish",
+						"path":                      roomID,
+						"inboundBytes":              500000,
+						"inboundRTPPackets":         1000,
+						"inboundRTPPacketsLost":     5,
+						"inboundRTPPacketsJitter":   12.5,
+						"inboundRTCPPackets":        40,
+					},
+					{
+						"id":                      "read-1",
+						"state":                   "read",
+						"path":                    roomID,
+						"remoteAddr":              "198.51.100.22:40000",
+						"outboundBytes":           450000,
+						"outboundRTPPackets":      980,
+						"outboundRTCPPackets":     25,
+						"outboundFramesDiscarded": 1,
+					},
+					{
+						"id":            "other-room-read",
+						"state":         "read",
+						"path":          "unrelated",
+						"outboundBytes": 999999,
+					},
+				},
+			})
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	id, manager := openRoom(t, a)
+	setPassword(t, a, manager, "long password")
+	roomID = a.rooms[id].relayPath
+	joinRes := request(a, "POST", id+"/join", `{"password":"long password"}`, nil, "")
+	if joinRes.Code != 200 {
+		t.Fatal("join failed", joinRes.Code)
+	}
+	viewer := joinRes.Result().Cookies()[0]
+	for path, actor := range map[string]*http.Cookie{"manage": manager, id: viewer} {
+		w := request(a, "POST", path+"/metrics", "{}", actor, "")
+		if w.Code != 200 {
+			t.Fatalf("metrics returned %d", w.Code)
+		}
+		body := w.Body.String()
+		for _, ip := range []string{"203.0.113.10", "192.0.2.1", "198.51.100.22"} {
+			if strings.Contains(body, ip) {
+				t.Fatalf("metrics leaked IP %s: %s", ip, body)
+			}
+		}
+		var m roomMetrics
+		if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		if !m.Live || m.Viewers != 1 || len(m.Tracks) != 2 || m.Ingest == nil {
+			t.Fatalf("unexpected metrics: %+v", m)
+		}
+		if m.Ingest.RTPPacketsLost != 5 || m.Ingest.Transport != "srflx/udp" || m.Delivery.Sessions != 1 || m.Delivery.FramesDiscarded != 1 || m.Delivery.OutboundBytes != 450000 || m.FramesInError != 2 || m.Ingest.Jitter != 12.5 {
+			t.Fatalf("unexpected ingest/delivery metrics: %+v %+v", m.Ingest, m.Delivery)
 		}
 	}
 }

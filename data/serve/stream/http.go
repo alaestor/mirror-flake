@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"net/http"
+	"path/filepath"
 	"strings"
 )
 
@@ -30,55 +31,71 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			file = path
 		case "":
 		default:
-			if !sessionID.MatchString(path) {
+			id, rest, hasSlash := strings.Cut(path, "/")
+			if !sessionID.MatchString(id) || (hasSlash && rest != "metrics") {
 				w.WriteHeader(404)
 				return
 			}
 		}
-		http.ServeFileFS(w, r, web, "web/"+file)
+		if a.webDir != "" {
+			http.ServeFile(w, r, filepath.Join(a.webDir, file))
+		} else {
+			http.ServeFileFS(w, r, web, "web/"+file)
+		}
 		return
 	}
 	if path == "" {
-		a.action(w, r, "", "create")
+		a.action(w, r, "", "login")
 		return
 	}
 	parts := strings.Split(path, "/")
-	if len(parts) < 2 || len(parts) > 3 || !sessionID.MatchString(parts[0]) {
+	if !sessionID.MatchString(parts[0]) {
 		w.WriteHeader(404)
 		return
 	}
-	id, op := parts[0], parts[1]
-	if op != "whip" && op != "whep" {
-		if len(parts) != 2 {
+	id, op := parts[0], "whip"
+	rest := parts[1:]
+	if id != "whip" {
+		if len(rest) == 0 {
 			w.WriteHeader(404)
 			return
 		}
-		a.action(w, r, id, op)
-		return
+		op, rest = rest[0], rest[1:]
+		if op != "whep" {
+			if len(rest) != 0 {
+				w.WriteHeader(404)
+				return
+			}
+			a.action(w, r, id, op)
+			return
+		}
 	}
 	sid := ""
-	if len(parts) == 3 {
-		sid = parts[2]
-		if sid == "" || (r.Method != "PATCH" && r.Method != "DELETE") {
+	if len(rest) != 0 {
+		if len(rest) != 1 || rest[0] == "" || (r.Method != "PATCH" && r.Method != "DELETE") {
 			w.WriteHeader(404)
 			return
 		}
+		sid = rest[0]
 	} else if r.Method != "POST" && r.Method != "OPTIONS" {
 		w.WriteHeader(405)
 		return
 	}
 	a.mu.Lock()
-	room := a.rooms[id]
+	active := a.rooms[id]
 	participant := ""
-	if room != nil {
-		if op == "whip" {
-			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+room.publisher)) == 1 {
-				participant = room.publisher
+	if op == "whip" {
+		auth := r.Header.Get("Authorization")
+		for _, candidate := range a.rooms {
+			if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+candidate.host.publisher)) == 1 {
+				active = candidate
+				participant = candidate.host.publisher
+				break
 			}
-		} else {
-			if viewer := credential(r, "viewer"); r.Header.Get("X-Stream") == "1" && room.viewers[viewer] {
-				participant = viewer
-			}
+		}
+	} else if active != nil && r.Header.Get("X-Stream") == "1" {
+		if viewer := credential(r, "viewer"); active.viewers[viewer] {
+			participant = viewer
 		}
 	}
 	a.mu.Unlock()
@@ -86,5 +103,5 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	a.relay.proxy(w, r, id, op, sid, participant)
+	a.relay.proxy(w, r, active.relayPath, op, sid, participant)
 }

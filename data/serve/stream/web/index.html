@@ -8,58 +8,149 @@
 <script defer src="/stream/app.js"></script>
 <main>
   <header>
-    <a href="/stream/">
-      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32">
+    <a class="brand" href="/stream/">
+      <svg aria-hidden="true" width="28" height="28" viewBox="0 0 32 32">
         <path d="M3 14v4m6-10v16m7-21v26m7-19v12m6-8v4" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
       </svg>
       Stream
     </a>
-    <span id="state" role="status"></span>
+    <div class="status">
+      <span id="state" role="status"></span>
+      <button hidden type="button" id="expiry" aria-describedby="expiry-hint"></button>
+      <span role="tooltip" id="expiry-hint"></span>
+    </div>
   </header>
-  <form hidden id="create" method="post">
+
+  <form hidden id="login" method="post">
     <small>Host</small>
-    <h1>Start or resume a room</h1>
-    <label>Host token<input id="token" type="password" required autocomplete="off"></label>
-    <p>If your room is still open, you’ll return to it without changing its password.</p>
-    <label>Shared password <em>Optional</em><input id="password" type="password" pattern="[\s\S]{12,256}" title="Use 12–256 characters." autocomplete="new-password"></label>
-    <p>Use 12–256 characters, or leave blank to admit guests by single-use invitation only.</p>
-    <button>Continue <span aria-hidden="true">→</span></button>
+    <h1><label for="token">Enter your token</label></h1>
+    <input id="token" type="password" required autocomplete="off">
+    <p class="hint">Sign in to configure your room.<br>Your room stays closed until you open it.</p>
+    <button type="submit">Continue <span aria-hidden="true">→</span></button>
   </form>
+
   <form hidden id="join" method="post">
     <small>Guest</small>
     <h1>Join a room</h1>
-    <label>Password or invitation<input id="code" type="password" required autocomplete="off"></label>
-    <button>Join <span aria-hidden="true">→</span></button>
+    <div class="field-head"><label for="code">Password or invitation</label></div>
+    <input id="code" type="password" required autocomplete="off">
+    <button type="submit">Join <span aria-hidden="true">→</span></button>
   </form>
+
   <section hidden id="manage">
-    <small>Host</small>
-    <h1>Broadcast with OBS</h1>
-    <p>Choose WHIP in Settings → Stream. Keep your bearer token private.</p>
-    <label for="server">WHIP server</label>
-    <div class="row"><input readonly id="server"><button data-copy="server">Copy</button></div>
-    <label for="bearer">Bearer token</label>
-    <div class="row"><input readonly id="bearer" type="password"><button data-copy="bearer">Copy</button></div>
+    <div id="room-actions">
+      <button type="button" id="open">Open room</button>
+      <span class="hint">before starting OBS.</span>
+      <button type="button" id="end">Close room</button>
+      <span class="hint">clears passwords and invitations.</span>
+    </div>
+    <form id="edit-slug" method="post">
+      <div class="field-head">
+        <label for="slug">Viewer URL slug</label>
+        <button type="button" id="slug-info" aria-label="About viewer URLs" aria-describedby="slug-hint">i</button>
+        <span role="tooltip" id="slug-hint">3–32 lowercase letters, digits or hyphens.<br>Changing this releases your old URL.<br>Resets when the server restarts.</span>
+      </div>
+      <div class="row">
+        <input id="slug" required pattern="[a-z0-9\-]{3,32}" title="Use 3–32 lowercase letters, digits or hyphens." autocapitalize="none" autocomplete="off">
+        <button type="submit" id="save-slug">Save</button>
+        <button type="button" id="random-slug">Randomize</button>
+      </div>
+    </form>
+    <details id="obs" open>
+      <summary><span>Broadcast with OBS</span></summary>
+      <p class="hint">Set Service to WHIP in Settings → Stream. Keep your bearer token private.</p>
+      <div class="field-head"><span>WHIP server</span></div>
+      <div class="row"><code class="display-value" id="server"></code><button type="button" data-copy="server">Copy</button></div>
+      <div class="field-head">
+        <label for="bearer">Bearer token</label>
+        <button type="button" id="bearer-info" aria-label="About the bearer token" aria-describedby="bearer-hint">i</button>
+        <span role="tooltip" id="bearer-hint">Resets when the server restarts.<br>Update the token in OBS afterward.</span>
+      </div>
+      <div class="row"><input readonly class="display-value" id="bearer" type="password"><button type="button" data-copy="bearer">Copy</button></div>
+      <button type="button" id="rotate">Regenerate bearer</button>
+    </details>
+
+    <div id="access" role="group" aria-label="Viewer access">
+      <button type="button" id="invite-mode" aria-pressed="true" aria-controls="inviteOnly">Invite Only</button>
+      <button type="button" id="shared-mode" aria-pressed="false" aria-controls="shared">Shared Password</button>
+    </div>
     <div id="shared" hidden>
-      <h2>Invite viewers</h2>
-      <label for="link">Room link</label>
-      <div class="row"><input readonly id="link"><button data-copy="link">Copy</button></div>
-      <p>Send the password separately, or give a guest a single-use invitation instead.</p>
+      <div class="field-head">
+        <span>Room link</span>
+        <label class="toggle">
+          <input type="checkbox" id="include-password" checked>
+          <span>Include password in link</span>
+        </label>
+      </div>
+      <div class="row"><code class="display-value" id="link"></code><button type="button" data-copy="link">Copy</button></div>
+      <p id="share-hint" class="hint"></p>
+      <div id="separate-password" hidden>
+        <div class="row">
+          <input readonly type="password" id="shared-password" aria-label="Shared password">
+          <button type="button" data-copy="shared-password">Copy</button>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" id="change-password">Change password</button>
+      </div>
+      <dialog id="password-dialog" aria-labelledby="password-title">
+        <h2 id="password-title">Change password</h2>
+        <form id="edit-password" method="post">
+          <div class="field-head"><label for="password">New password</label><em>12–256 characters</em></div>
+          <div class="row">
+            <input id="password" autofocus type="password" required pattern="[\s\S]{12,256}" title="Use 12–256 characters." autocomplete="new-password">
+            <button type="button" id="generate">Generate</button>
+          </div>
+          <p id="password-error" role="alert"></p>
+          <div class="actions">
+            <button type="submit">Save password</button>
+            <button type="button" id="cancel-password">Cancel</button>
+          </div>
+          <p class="hint">Password changes affect new joins only.<br>Existing invitations stay valid.</p>
+        </form>
+      </dialog>
     </div>
+
     <div id="inviteOnly" hidden>
-      <h2>Invite Only</h2>
-      <p>Send each guest a unique link or code.</p>
+      <p class="hint" id="invite-closed">Open the room to create invitations.</p>
+      <div id="invitation-tools" hidden>
+        <div class="actions">
+          <button type="button" id="invite">+ New invitation</button>
+          <span class="hint">Single-use links disappear once redeemed.</span>
+        </div>
+        <div id="invites"></div>
+      </div>
     </div>
-    <p>Invitations disappear from this list when used.</p>
-    <button id="invite">+ New invitation</button>
-    <div id="invites"></div>
-    <button id="end">End room</button>
+
+    <details id="admin-metrics" hidden>
+      <summary>
+        <span>Stream metrics</span>
+        <a id="metrics-link" href="" target="_blank" rel="noopener">Open page ↗</a>
+      </summary>
+      <div id="metrics-inline" class="metrics-body"></div>
+    </details>
   </section>
+
   <section hidden id="waiting">
     <small>Connected</small>
     <h1>Standing by</h1>
-    <p>Playback will start automatically when the host goes live.</p>
+    <p class="hint">Playback starts automatically when the host goes live.</p>
+    <a id="waiting-metrics" class="subtle-link" href="">Stream metrics →</a>
   </section>
+
+  <section hidden id="metrics-page">
+    <div class="section-head">
+      <div>
+        <small>Telemetry</small>
+        <h1>Stream metrics</h1>
+      </div>
+      <a id="metrics-back" class="subtle-link" href="">← Room</a>
+    </div>
+    <div id="metrics-full" class="metrics-body"></div>
+  </section>
+
   <video hidden id="player" controls autoplay muted playsinline></video>
+  <a hidden id="hud-metrics" href="" target="_blank" rel="noopener">Metrics</a>
   <p id="error" role="alert"></p>
 </main>
 </html>
