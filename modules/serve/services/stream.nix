@@ -162,6 +162,11 @@ in
             PrivateTmp = true;
             PrivateDevices = true;
             ProtectKernelModules = true;
+            ProtectKernelLogs = true;
+            ProtectClock = true;
+            ProtectHostname = true;
+            ProtectProc = "invisible";
+            RestrictNamespaces = true;
             ProtectKernelTunables = true;
             ProtectControlGroups = true;
             RestrictSUIDSGID = true;

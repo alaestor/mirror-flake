@@ -321,7 +321,9 @@ losing the room. Stop with Ctrl-C and rerun for Go or Nix changes.
 `nix build .#stream` builds the gateway with its UI embedded.
 
 Build `stream-runtime` for browser publication, playback and teardown against
-the real relay, and `domain-ingress` for Caddy routing and header handling.
+the real relay, `stream-vm` for the systemd unit behind Caddy (including child
+failure restart, key rotation and cross-origin isolation), and `domain-ingress`
+for Caddy routing and header handling.
 Forward the configured media port unchanged over UDP and TCP to the media
 address. The advertised public hostname must resolve to the router's public
 address from the relay. Test playback from outside the LAN: loading the

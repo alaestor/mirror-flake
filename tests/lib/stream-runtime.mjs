@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
+import {createHash} from "node:crypto";
+import {writeFile} from "node:fs/promises";
+import {spawn, execFileSync} from "node:child_process";
 import {readFile} from "node:fs/promises";
 import {setTimeout as sleep} from "node:timers/promises";
 
-const origin = "http://127.0.0.1:18089/stream/";
+const vm = process.env.TEST_VM === "1";
+const origin = vm ? "https://stream.shota.zip/stream/" : "http://127.0.0.1:18089/stream/";
+const journal = () => execFileSync("journalctl", ["--no-pager", "-u", "stream", "-u", "caddy"], {encoding:"utf8"});
 const headers = {"X-Stream": "1"};
 async function until(check) {
   for (let i = 0; i < 100; i++) {
@@ -13,7 +17,7 @@ async function until(check) {
   }
   throw Error("timed out: " + check);
 }
-await until(() => fetch(origin).catch(() => false));
+await until(() => fetch(origin).then(r=>r.ok).catch(() => false));
 const token = process.env.TEST_TOKEN;
 const login = await fetch(origin, {method: "POST", headers, body: JSON.stringify({token})});
 assert.equal(login.status, 200);
@@ -41,7 +45,7 @@ assert.equal((await fetch(whip,{method:"OPTIONS"})).status,401);
 assert.ok((await fetch(whip,{method:"OPTIONS",headers:publishHeaders})).ok);
 
 // Browser acts as both a WHIP publisher and a viewer; only Node has management access.
-const chrome = spawn(process.env.CHROME, ["--headless","--breakpad-dump-location="+process.cwd()+"/crashes","--no-sandbox","--disable-dev-shm-usage",
+const chrome = spawn(process.env.CHROME, ["--headless", ...(vm ? ["--ignore-certificate-errors"] : []),"--breakpad-dump-location="+process.cwd()+"/crashes","--no-sandbox","--disable-dev-shm-usage",
   "--allow-loopback-in-peer-connection","--disable-features=WebRtcHideLocalIpsWithMdns","--disable-gpu","--user-data-dir="+process.cwd()+"/profile","--remote-debugging-port=0",
   "--disable-background-timer-throttling",url+"#invite="+code], {stdio:"ignore"});
 try {
@@ -101,7 +105,7 @@ try {
   await until(async()=>(await manage("status")).live);
   await until(()=>evaluate("document.querySelector('video').videoWidth > 0"));
   await until(async () => (await manage("status")).viewers === 1);
-  const logs = await readFile("relay.log", "utf8");
+  const logs = vm ? journal() : await readFile("relay.log", "utf8");
   assert.match(logs, /"host":"test","action":"open"/);
   for (const secret of [token, publisher, code, headers.Cookie.split("=")[1], location, "candidate:", "reading from path"]) {
     assert.ok(!logs.includes(secret), "unexpected sensitive relay or gateway output");
@@ -137,10 +141,44 @@ try {
   const viewerStatus = () => evaluate(`fetch(location.pathname+"/status", {headers:{"X-Stream":"1"},method:"POST",body:"{}"}).then(r=>r.status)`);
   assert.equal(await viewerStatus(),200);
   assert.ok(await evaluate("peer.connectionState === 'connected'"));
-  await manage("end");
+  if (vm) {
+    // The real unit must restart after a child failure, with empty state.
+    const mainPID = () => execFileSync("systemctl", ["show","-p","MainPID","--value","stream"], {encoding:"utf8"}).trim();
+    const pid = mainPID();
+    execFileSync("pkill", ["-KILL","-P",pid,"-x","mediamtx"]);
+    await until(async () => mainPID() !== pid && (await fetch(origin)).ok);
+    assert.equal((await fetch(origin+"manage/status",{headers,method:"POST",body:"{}"})).status,401);
+  } else {
+    await manage("end");
+  }
   assert.equal(await viewerStatus(),401);
   await until(()=>evaluate("['disconnected','failed','closed'].includes(peer.connectionState)"));
   await until(()=>evaluate("['disconnected','failed','closed'].includes(sender.connectionState)"));
+  if (vm) {
+    const signIn = key => fetch(origin,{method:"POST",headers:{"X-Stream":"1"},body:JSON.stringify({token:key})});
+    const old = await signIn(token);
+    assert.equal(old.status,200);
+    headers.Cookie = old.headers.get("set-cookie").split(";")[0];
+    assert.equal((await manage("status")).open,false);
+    const replacement = token+"2";
+    const digest = createHash("sha512").update(replacement).digest("hex");
+    await writeFile("/run/test-keys",JSON.stringify({keys:{replacement:digest}}));
+    execFileSync("systemctl", ["restart","stream"]);
+    await until(async () => (await fetch(origin)).ok);
+    assert.equal((await fetch(origin+"manage/status",{headers,method:"POST",body:"{}"})).status,401);
+    assert.equal((await signIn(token)).status,401);
+    assert.equal((await signIn(replacement)).status,200);
+    await evaluate("location.assign('https://shota.zip/')");
+    await until(()=>evaluate("location.hostname === 'shota.zip' && document.body?.innerText === 'other application'"));
+    assert.equal(await evaluate(`fetch('https://stream.shota.zip/stream/manage/status', {
+      credentials:"include",method:"POST",headers:{"X-Stream":"1"},body:"{}"
+    }).then(()=>false,()=>true)`),true);
+    const log = journal();
+    assert.match(log, /"host":"replacement","action":"login"/);
+    for (const value of [digest,token,code,publisher,location,headers.Cookie.split("=")[1]]) {
+      assert.ok(!log.includes(value),"credential in journal");
+    }
+  } else {
   await evaluate("window.location.assign('/stream/')");
   await until(()=>evaluate("document.querySelector('#login')?.hidden === false"));
   await evaluate(`{
@@ -225,5 +263,6 @@ try {
   await until(()=>evaluate('!$("invites").childElementCount'));
   await evaluate('window.location.assign($("metrics-link").href)');
   await until(()=>evaluate("document.querySelector('#metrics-full .kpi') !== null"));
+  }
   ws.close();
 } finally { chrome.kill(); }
