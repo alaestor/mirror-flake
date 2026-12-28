@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 //go:embed web/*
@@ -84,6 +85,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	active := a.rooms[id]
 	participant := ""
+	var playback *grant
 	if op == "whip" {
 		auth := r.Header.Get("Authorization")
 		for _, candidate := range a.rooms {
@@ -94,8 +96,19 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if active != nil && r.Header.Get("X-Stream") == "1" {
-		if viewer := credential(r, "viewer"); active.viewers[viewer] {
+		viewer := credential(r, "viewer")
+		playback = active.viewers[viewer]
+		if playback != nil {
 			participant = viewer
+			playback.lastSeen = time.Now()
+			if r.Method == "POST" {
+				if playback.pending || playback.reader != "" {
+					a.mu.Unlock()
+					w.WriteHeader(429)
+					return
+				}
+				playback.pending = true
+			}
 		}
 	}
 	a.mu.Unlock()
@@ -103,5 +116,25 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	a.relay.proxy(w, r, active.relayPath, op, sid, participant)
+	var readerID string
+	if r.Method == "POST" {
+		if playback != nil {
+			defer func() {
+				a.mu.Lock()
+				playback.pending = false
+				playback.reader = readerID
+				playback.started = time.Now()
+				a.mu.Unlock()
+			}()
+		}
+		// PATCH and DELETE must still work when all offer slots are busy.
+		select {
+		case a.offers <- struct{}{}:
+			defer func() { <-a.offers }()
+		default:
+			w.WriteHeader(429)
+			return
+		}
+	}
+	readerID = a.relay.proxy(w, r, active.relayPath, op, sid, participant)
 }

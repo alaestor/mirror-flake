@@ -22,7 +22,7 @@ var client = &http.Client{Timeout: 18 * time.Second, CheckRedirect: func(*http.R
 func (m *media) control(method, path string, out any) error {
 	var body io.Reader
 	if method == "POST" {
-		body = strings.NewReader(`{"overridePublisher":false}`)
+		body = strings.NewReader(`{"overridePublisher":false,"maxReaders":16}`)
 	}
 	// Control calls serialize room changes. Don't let them block all rooms
 	// for the longer signaling timeout.
@@ -49,15 +49,19 @@ func (m *media) control(method, path string, out any) error {
 	return err
 }
 
+type reader struct {
+	ID string `json:"id"`
+}
+
 type pathState struct {
-	Name                 string            `json:"name"`
-	Online               bool              `json:"online"`
-	OnlineTime           *time.Time        `json:"onlineTime"`
-	Tracks               []string          `json:"tracks"`
-	Readers              []json.RawMessage `json:"readers"`
-	InboundBytes         uint64            `json:"inboundBytes"`
-	OutboundBytes        uint64            `json:"outboundBytes"`
-	InboundFramesInError uint64            `json:"inboundFramesInError"`
+	Name                 string     `json:"name"`
+	Online               bool       `json:"online"`
+	OnlineTime           *time.Time `json:"onlineTime"`
+	Tracks               []string   `json:"tracks"`
+	Readers              []reader   `json:"readers"`
+	InboundBytes         uint64     `json:"inboundBytes"`
+	OutboundBytes        uint64     `json:"outboundBytes"`
+	InboundFramesInError uint64     `json:"inboundFramesInError"`
 }
 
 // Missing or null online is not an explicit offline report.
@@ -70,11 +74,19 @@ func (p *pathState) UnmarshalJSON(data []byte) error {
 	if json.Unmarshal(data, &v) != nil || v.Online == nil || p.Name == "" || p.Readers == nil {
 		return errors.New("incomplete path state")
 	}
+	seen := map[string]bool{}
+	for _, r := range p.Readers {
+		if r.ID == "" || seen[r.ID] {
+			return errors.New("invalid reader in path state")
+		}
+		seen[r.ID] = true
+	}
 	p.Online = *v.Online
 	return nil
 }
 
 type webrtcSession struct {
+	ID                        string    `json:"id"`
 	Created                   time.Time `json:"created"`
 	PeerConnectionEstablished bool      `json:"peerConnectionEstablished"`
 	LocalCandidate            string    `json:"localCandidate"`
@@ -104,24 +116,41 @@ func (m *media) paths() ([]pathState, error) {
 	return list.Items, err
 }
 
-func (m *media) path(id string) (*pathState, error) {
-	var p pathState
-	if err := m.control("GET", "paths/get/"+id, &p); err != nil {
-		return nil, err
+// Up to 100 rooms with 16 readers and one publisher each. Don't accept
+// a partial or visibly shifting page set as a new sample.
+func (m *media) sessions() (map[string][]webrtcSession, error) {
+	byPath := map[string][]webrtcSession{}
+	seen := map[string]bool{}
+	var pages, total int
+	for page := 0; ; page++ {
+		var list struct {
+			Items                []webrtcSession
+			PageCount, ItemCount int
+		}
+		if err := m.control("GET", fmt.Sprintf("webrtcsessions/list?itemsPerPage=1000&page=%d", page), &list); err != nil {
+			return nil, err
+		}
+		if page == 0 {
+			pages, total = list.PageCount, list.ItemCount
+		}
+		if pages > 2 || pages < 0 || pages != list.PageCount || total != list.ItemCount || len(list.Items) > 1000 {
+			return nil, errors.New("inconsistent session pages")
+		}
+		for _, s := range list.Items {
+			if s.ID == "" || seen[s.ID] {
+				return nil, errors.New("invalid session ID")
+			}
+			seen[s.ID] = true
+			byPath[s.Path] = append(byPath[s.Path], s)
+		}
+		if page+1 >= pages {
+			break
+		}
 	}
-	return &p, nil
-}
-
-func (m *media) sessions() ([]webrtcSession, error) {
-	var list struct {
-		Items     []webrtcSession
-		PageCount int
-	}
-	err := m.control("GET", "webrtcsessions/list?itemsPerPage=1000", &list)
-	if list.PageCount > 1 {
+	if total != len(seen) {
 		return nil, errors.New("incomplete session list")
 	}
-	return list.Items, err
+	return byPath, nil
 }
 
 // Extract only candidate type and transport (e.g. "host/udp") without IPs or ports.
@@ -153,7 +182,7 @@ func (m *media) tag(path, participant string) string {
 }
 
 // Relay only SDP and ICE operations. Never forward client credentials.
-func (m *media) proxy(w http.ResponseWriter, r *http.Request, relayPath, kind, sid, participant string) {
+func (m *media) proxy(w http.ResponseWriter, r *http.Request, relayPath, kind, sid, participant string) (readerID string) {
 	base := "/" + relayPath + "/" + kind
 	path := base
 	if sid != "" {
@@ -188,6 +217,13 @@ func (m *media) proxy(w http.ResponseWriter, r *http.Request, relayPath, kind, s
 			w.WriteHeader(502)
 			return
 		}
+		if kind == "whep" {
+			readerID = resp.Header.Get("ID")
+			if readerID == "" {
+				w.WriteHeader(502)
+				return
+			}
+		}
 		w.Header().Set("Location", r.URL.Path+strings.TrimPrefix(loc.Path, base)+"."+m.tag(loc.Path, participant))
 	}
 	for _, h := range []string{"Content-Type", "ETag", "Accept-Patch", "Accept-Post", "Link"} {
@@ -197,4 +233,5 @@ func (m *media) proxy(w http.ResponseWriter, r *http.Request, relayPath, kind, s
 	}
 	w.WriteHeader(resp.StatusCode)
 	io.Copy(w, resp.Body)
+	return readerID
 }

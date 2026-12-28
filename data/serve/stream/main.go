@@ -124,6 +124,18 @@ func (a *app) run(ctx context.Context, listen, binary, config string) error {
 	}
 	server := http.Server{Handler: a, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	defer server.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case paths := <-a.samples:
+				a.sample(paths)
+			}
+		}
+	}()
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(ln) }()
 	tick := time.NewTicker(2 * time.Second)

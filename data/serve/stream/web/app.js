@@ -384,7 +384,7 @@ function renderMetrics(container, data, prev) {
     ]),
   );
 
-  const foot = el("p", "metrics-foot", "Sampled " + new Date(nowMs).toLocaleTimeString() + " · 2s interval");
+  const foot = el("p", "metrics-foot", "Sampled " + new Date(nowMs).toLocaleTimeString() + (data.stale ? " · stale" : " · 2s interval"));
   container.replaceChildren(kpis, tables, foot);
 }
 

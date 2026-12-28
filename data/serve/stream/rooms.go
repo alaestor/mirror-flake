@@ -33,9 +33,39 @@ type room struct {
 	host         *profile
 	relayPath    string            // Fresh even when the same host reopens the same slug.
 	invites      map[string]string // public invitation ID -> private code
-	viewers      map[string]bool
+	viewers      map[string]*grant
+	metrics      roomMetrics
 	offlineSince time.Time
 	readers      int
+}
+
+// A grant survives a short disconnect. MediaMTX's ID header identifies
+// the reader in path snapshots, not the secret resource in Location.
+type grant struct {
+	lastSeen, started time.Time
+	pending           bool
+	reader            string
+}
+
+func (r *room) reconcileReaders(now time.Time, readers []reader) {
+	r.readers = len(readers)
+	active := map[string]bool{}
+	for _, v := range readers {
+		active[v.ID] = true
+	}
+	for key, g := range r.viewers {
+		switch {
+		case g.pending:
+			g.lastSeen = now
+		case active[g.reader]:
+			g.started = time.Time{} // Once observed, disappearance means disconnected.
+			g.lastSeen = now
+		case now.Sub(g.lastSeen) >= 2*time.Minute:
+			delete(r.viewers, key)
+		case now.Sub(g.started) >= 20*time.Second:
+			g.reader = ""
+		}
+	}
 }
 
 type ingestMetrics struct {
@@ -58,6 +88,7 @@ type deliveryMetrics struct {
 }
 
 type roomMetrics struct {
+	Stale         bool            `json:"stale"`
 	SampledAt     time.Time       `json:"sampledAt"`
 	Live          bool            `json:"live"`
 	OnlineSince   *time.Time      `json:"onlineSince,omitempty"`
@@ -71,6 +102,8 @@ type roomMetrics struct {
 }
 
 type app struct {
+	offers      chan struct{}
+	samples     chan map[string]pathState
 	pathsMu     sync.Mutex // serialize lifecycle snapshots and path mutations, never normal traffic
 	fatal       chan error
 	webDir      string
@@ -87,7 +120,10 @@ type app struct {
 
 func newApp(keys hostKeys, m *media, idle time.Duration) *app {
 	return &app{
-		fatal: make(chan error, 1), keys: keys, profiles: map[string]*profile{}, rooms: map[string]*room{},
+		offers:  make(chan struct{}, 8),
+		samples: make(chan map[string]pathState, 1),
+		fatal:   make(chan error, 1),
+		keys:    keys, profiles: map[string]*profile{}, rooms: map[string]*room{},
 		relay: m, idle: idle, attempts: map[string]int{},
 	}
 }
@@ -146,7 +182,7 @@ func (a *app) refresh(now time.Time) error {
 	a.failedPolls = 0
 	for id, room := range a.rooms {
 		p := snapshot[room.relayPath]
-		room.readers = len(p.Readers)
+		room.reconcileReaders(now, p.Readers)
 		switch {
 		case p.Online:
 			room.offlineSince = time.Time{}
@@ -156,6 +192,13 @@ func (a *app) refresh(now time.Time) error {
 			if err := a.remove(id); err != nil {
 				return err
 			}
+		}
+	}
+	// Telemetry is optional. Never delay lifecycle work for a busy sampler.
+	if len(a.rooms) > 0 {
+		select {
+		case a.samples <- snapshot:
+		default:
 		}
 	}
 	return nil
@@ -300,14 +343,8 @@ func (a *app) action(w http.ResponseWriter, r *http.Request, id, op string) {
 		return
 	}
 	res := a.perform(r, id, op, input)
-	if path, ok := res.body.(metricsPath); ok {
-		a.serveMetrics(w, string(path))
-		return
-	}
 	res.write(w)
 }
-
-type metricsPath string
 
 func (a *app) perform(r *http.Request, id, op string, input actionInput) result {
 	if id == "manage" && (op == "open" || op == "end") {
@@ -351,9 +388,11 @@ func (a *app) perform(r *http.Request, id, op string, input actionInput) result 
 		if op == "join" {
 			return room.join(input.Password)
 		}
-		if !room.viewers[credential(r, "viewer")] {
+		g := room.viewers[credential(r, "viewer")]
+		if g == nil {
 			return failure(401)
 		}
+		g.lastSeen = time.Now()
 		if op == "status" {
 			return success(map[string]bool{"live": room.offlineSince.IsZero()})
 		}
@@ -361,8 +400,12 @@ func (a *app) perform(r *http.Request, id, op string, input actionInput) result 
 			return failure(401)
 		}
 	}
-	// The immutable relay path remains scoped to this broadcast after unlock.
-	return success(metricsPath(room.relayPath))
+	sample := room.metrics
+	if sample.SampledAt.IsZero() {
+		return failure(503)
+	}
+	sample.Stale = time.Since(sample.SampledAt) > 5*time.Second
+	return success(sample)
 }
 
 func (room *room) join(password *string) result {
@@ -386,7 +429,7 @@ func (room *room) join(password *string) result {
 	}
 	delete(room.invites, invite)
 	session := rand.Text()
-	room.viewers[session] = true
+	room.viewers[session] = &grant{lastSeen: time.Now()}
 	return result{body: true, cookie: cookie(room.host.slug, "viewer", session)}
 }
 
@@ -472,7 +515,7 @@ func (a *app) manage(p *profile, active *room, op string, input actionInput) res
 		}
 		a.rooms[p.slug] = &room{
 			host: p, relayPath: path, offlineSince: time.Now(),
-			invites: map[string]string{}, viewers: map[string]bool{},
+			invites: map[string]string{}, viewers: map[string]*grant{},
 		}
 	case "end":
 		if err := a.remove(p.slug); err != nil {
@@ -513,23 +556,28 @@ func (a *app) stop(err error) {
 	}
 }
 
-func (a *app) serveMetrics(w http.ResponseWriter, id string) {
-	p, err := a.relay.path(id)
-	if err != nil {
-		w.WriteHeader(503)
-		return
-	}
+func (a *app) sample(paths map[string]pathState) {
+	now := time.Now().UTC()
 	sessions, err := a.relay.sessions()
 	if err != nil {
-		w.WriteHeader(503)
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, r := range a.rooms {
+		if p, ok := paths[r.relayPath]; ok {
+			r.metrics = aggregate(now, p, sessions[r.relayPath])
+		}
+	}
+}
+
+func aggregate(now time.Time, p pathState, sessions []webrtcSession) roomMetrics {
 	tracks := p.Tracks
 	if tracks == nil {
 		tracks = []string{}
 	}
 	out := roomMetrics{
-		SampledAt:     time.Now().UTC(),
+		SampledAt:     now,
 		Live:          p.Online,
 		OnlineSince:   p.OnlineTime,
 		Tracks:        tracks,
@@ -539,9 +587,6 @@ func (a *app) serveMetrics(w http.ResponseWriter, id string) {
 		FramesInError: p.InboundFramesInError,
 	}
 	for _, s := range sessions {
-		if s.Path != id {
-			continue
-		}
 		switch s.State {
 		case "publish":
 			transport := candidateTransport(s.RemoteCandidate)
@@ -571,5 +616,5 @@ func (a *app) serveMetrics(w http.ResponseWriter, id string) {
 			out.Delivery.FramesDiscarded += s.OutboundFramesDiscarded
 		}
 	}
-	reply(w, out)
+	return out
 }

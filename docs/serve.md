@@ -274,14 +274,21 @@ Switching to Shared Password generates a password
 without revoking invitations already issued. Switching back removes it.
 A link fragment (`#invite=` or `#password=`) pre-fills the join form at
 `/stream/{slug}`. Explicit redemption grants a room-scoped viewer cookie
-that survives playback reconnects. Login and join attempts share a limit of
+that survives playback reconnects. Each grant permits one playback at a
+time; after disconnect, allow up to 20 seconds for reader reconciliation.
+The gateway retires grants after two minutes without requests or active
+playback. MediaMTX limits each broadcast to 16 readers. Eight SDP offers
+can negotiate concurrently across rooms; cleanup does not use these slots. Login and join attempts share a limit of
 20 per minute per IPv4 address or IPv6 /64. There is no directory or LAN
 exception. Authenticated viewers can inspect telemetry at
 `/stream/{slug}/metrics`; hosts use the management panel or
 `/stream/manage/metrics`. Neither exposes client IP addresses.
 
 With rooms open the gateway samples the private relay API every two seconds.
-A missing or incomplete snapshot preserves the last known state. Three
+A missing or incomplete snapshot preserves the last known state. All metrics
+panels share one bounded session sample per interval. Failed telemetry
+does not count as a lifecycle failure; samples older than five seconds
+are marked stale. Three
 consecutive failures or a single failed path deletion stop the gateway and
 trigger a unit restart. Path changes serialize with lifecycle snapshots,
 but a slow control request does not block unrelated status or admission.

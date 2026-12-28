@@ -422,7 +422,7 @@ func TestPublisherGrace(t *testing.T) {
 		minute int
 		online bool
 	}{{1, true}, {30, true}, {31, false}, {40, true}, {41, false}, {50, false}, {51, false}} {
-		states <- pathState{Readers: []json.RawMessage{}, Name: a.rooms[id].relayPath, Online: step.online}
+		states <- pathState{Readers: []reader{}, Name: a.rooms[id].relayPath, Online: step.online}
 		if err := a.refresh(now.Add(time.Duration(step.minute) * time.Minute)); err != nil {
 			t.Fatal(err)
 		}
@@ -484,7 +484,7 @@ func TestFailedExpiryIsFatal(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"items": []pathState{<-snapshot}})
 	})
 	id, _ := openRoom(t, a)
-	snapshot <- pathState{Readers: []json.RawMessage{}, Name: a.rooms[id].relayPath}
+	snapshot <- pathState{Readers: []reader{}, Name: a.rooms[id].relayPath}
 	if err := a.refresh(time.Now().Add(a.idle)); err == nil {
 		t.Fatal("failed revocation treated as a transient snapshot failure")
 	}
@@ -544,20 +544,20 @@ func TestMetrics(t *testing.T) {
 	var roomID string
 	a := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v3/paths/get/" + roomID:
-			json.NewEncoder(w).Encode(map[string]any{
+		case "/v3/paths/list":
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{
 				"name":                 roomID,
 				"online":               true,
 				"onlineTime":           "2026-01-01T00:00:00Z",
 				"tracks":               []string{"H264", "Opus"},
-				"readers":              []any{map[string]string{"type": "webRTCSession"}},
+				"readers":              []any{map[string]string{"type": "webRTCSession", "id": "read-1"}},
 				"inboundBytes":         500000,
 				"outboundBytes":        450000,
 				"inboundFramesInError": 2,
-			})
+			}}})
 		case "/v3/webrtcsessions/list":
 			json.NewEncoder(w).Encode(map[string]any{
-				"pageCount": 1,
+				"pageCount": 1, "itemCount": 3,
 				"items": []map[string]any{
 					{
 						"id":                        "pub-1",
@@ -599,6 +599,10 @@ func TestMetrics(t *testing.T) {
 	id, manager := openRoom(t, a)
 	setPassword(t, a, manager, "long password")
 	roomID = a.rooms[id].relayPath
+	if err := a.refresh(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	a.sample(<-a.samples)
 	joinRes := request(a, "POST", id+"/join", `{"password":"long password"}`, nil, "")
 	if joinRes.Code != 200 {
 		t.Fatal("join failed", joinRes.Code)
@@ -736,5 +740,103 @@ func TestOpenLostAcknowledgement(t *testing.T) {
 		if (len(a.fatal) > 0) == deleted {
 			t.Fatal("wrong restart decision")
 		}
+	}
+}
+
+func TestPlaybackBudgetAndReconnect(t *testing.T) {
+	a := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "DELETE" {
+			w.WriteHeader(204)
+			return
+		}
+		w.Header().Set("ID", "one")
+		w.Header().Set("Location", r.URL.Path+"/resource")
+		w.WriteHeader(201)
+	})
+	id, m := openRoom(t, a)
+	_, code := issueInvite(t, a, m)
+	viewer := request(a, "POST", id+"/join", fmt.Sprintf(`{"password":%q}`, code), nil, "").Result().Cookies()[0]
+	play := func() *httptest.ResponseRecorder { return request(a, "POST", id+"/whep", "offer", viewer, "") }
+	first := play()
+	if first.Code != 201 || play().Code != 429 {
+		t.Fatal("duplicate playback")
+	}
+	for range cap(a.offers) {
+		a.offers <- struct{}{}
+	}
+	location := strings.TrimPrefix(first.Header().Get("Location"), "/stream/")
+	if request(a, "DELETE", location, "", viewer, "").Code != 204 {
+		t.Fatal("cleanup starved")
+	}
+	r := a.rooms[id]
+	now := time.Now()
+	r.reconcileReaders(now.Add(3*time.Minute), []reader{{ID: "one"}})
+	if len(r.viewers) != 1 || r.viewers[viewer.Value].reader != "one" {
+		t.Fatal("lost active grant")
+	}
+	r.reconcileReaders(now.Add(4*time.Minute), nil)
+	if play().Code != 429 {
+		t.Fatal("global negotiation cap")
+	}
+	<-a.offers
+	if play().Code != 201 {
+		t.Fatal("cannot reconnect with spent invitation")
+	}
+	r.reconcileReaders(now.Add(8*time.Minute), nil)
+	if play().Code != 401 || len(r.viewers) != 0 {
+		t.Fatal("abandoned grant retained")
+	}
+}
+
+func TestSampleAcrossRooms(t *testing.T) {
+	calls := 0
+	a := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "DELETE" {
+			return
+		}
+		calls++
+		if calls > 2 {
+			w.WriteHeader(503)
+			return
+		}
+		page := r.URL.Query().Get("page")
+		fmt.Fprintf(w, `{"pageCount":2,"itemCount":2,"items":[{"id":%q,"path":%q,"state":"read","outboundBytes":%s}]}`, page, page, page)
+	})
+	id, m := openRoom(t, a)
+	second := login(t, a, token+"2")
+	request(a, "POST", "manage/open", "{}", second, "")
+	other := status(t, a, second).Slug
+	a.rooms[id].relayPath = "0"
+	a.rooms[other].relayPath = "1"
+	paths := map[string]pathState{"0": {Name: "0"}, "1": {Name: "1"}}
+	a.sample(paths)
+	done := make(chan bool, 8)
+	for i := range 8 {
+		go func() {
+			var metrics roomMetrics
+			c := []*http.Cookie{m, second}[i%2]
+			res := request(a, "POST", "manage/metrics", "{}", c, "")
+			done <- json.Unmarshal(res.Body.Bytes(), &metrics) == nil && metrics.Delivery.OutboundBytes == uint64(i%2)
+		}()
+	}
+	for range 8 {
+		if !<-done {
+			t.Fatal("wrong sample")
+		}
+	}
+	if calls != 2 {
+		t.Fatal("panel fetched another sample")
+	}
+	a.rooms[id].metrics.SampledAt = time.Now().Add(-time.Minute)
+	a.sample(paths)
+	if !strings.Contains(request(a, "POST", "manage/metrics", "{}", m, "").Body.String(), `"stale":true`) || a.failedPolls != 0 {
+		t.Fatal("optional telemetry affected lifecycle")
+	}
+	request(a, "POST", "manage/end", "{}", m, "")
+	request(a, "POST", "manage/open", "{}", m, "")
+	calls = 0
+	a.sample(paths)
+	if request(a, "POST", "manage/metrics", "{}", m, "").Code != 503 {
+		t.Fatal("old sample crossed broadcast")
 	}
 }
