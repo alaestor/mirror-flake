@@ -336,7 +336,8 @@ in
   services = {
     i2pd = {
       enable = true;
-      gracefulShutdown = true;
+      # Use SIGTERM so switches don't wait up to ten minutes for transit tunnels.
+      gracefulShutdown = false;
       settings = {
         port = ports.i2pd;
         bandwidth = 8192; # KiB/s, 8 MiB/s in each direction.
