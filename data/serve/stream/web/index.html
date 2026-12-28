@@ -40,9 +40,13 @@
     <label for="bearer">Bearer token</label>
     <div class="row"><input readonly id="bearer" type="password"><button data-copy="bearer">Copy</button></div>
     <h2>Invite viewers</h2>
-    <label for="link">Room link</label>
-    <div class="row"><input readonly id="link"><button data-copy="link">Copy</button></div>
-    <p>Send the password separately, or share a single-use link below. Redeemed links disappear from this list.</p>
+    <div id="shared" hidden>
+      <label for="link">Room link</label>
+      <div class="row"><input readonly id="link"><button data-copy="link">Copy</button></div>
+      <p>Send the password separately, or give a guest a single-use invitation instead.</p>
+    </div>
+    <p id="inviteOnly" hidden>Invite only. Create a separate invitation for each guest and send them the link or code.</p>
+    <p>Invitations disappear from this list when used.</p>
     <button id="invite">+ New invitation</button>
     <div id="invites"></div>
     <button id="end">End room</button>

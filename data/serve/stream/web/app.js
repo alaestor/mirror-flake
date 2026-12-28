@@ -70,7 +70,9 @@ document.addEventListener("click", async e => {
 let previous = "";
 function manage(state) {
   $("manage").hidden = false;
-  $("link").value = base;
+  $("shared").hidden = !state.hasPassword;
+  $("inviteOnly").hidden = state.hasPassword;
+  $("link").value = state.hasPassword ? base : "";
   $("server").value = base + "/whip";
   $("bearer").value = state.publisher;
   $("state").textContent = state.live ? "Live · " + state.viewers + " watching" :

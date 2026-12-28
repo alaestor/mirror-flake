@@ -228,6 +228,7 @@ func (a *app) action(w http.ResponseWriter, r *http.Request, id, op string) {
 		state := map[string]any{"live": room.offlineSince.IsZero()}
 		if manager {
 			state["publisher"] = room.publisher
+			state["hasPassword"] = room.password != nil
 			state["viewers"] = room.readers
 			state["invites"] = room.invites
 			if !room.offlineSince.IsZero() {

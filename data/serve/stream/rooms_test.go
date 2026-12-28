@@ -168,6 +168,9 @@ func TestResume(t *testing.T) {
 	id, manager := create(t, a, "long password")
 	request(a, "POST", id+"/invite", "{}", manager, "")
 	before := request(a, "POST", id+"/status", "{}", manager, "").Body.String()
+	if !strings.Contains(before, `"hasPassword":true`) {
+		t.Fatal("manager cannot identify password-protected room")
+	}
 	resumed, fresh := create(t, a, "replacement password")
 	after := request(a, "POST", id+"/status", "{}", fresh, "")
 	if id != resumed || after.Code != 200 || after.Body.String() != before {
@@ -191,6 +194,9 @@ func TestResume(t *testing.T) {
 func TestSingleRedemption(t *testing.T) {
 	a := fixture(t, nil)
 	id, m := create(t, a, "")
+	if !strings.Contains(request(a, "POST", id+"/status", "{}", m, "").Body.String(), `"hasPassword":false`) {
+		t.Fatal("manager cannot identify invite-only room")
+	}
 	if request(a, "POST", id+"/join", "{}", nil, "").Code != 401 {
 		t.Fatal("invite-only room accepted empty password")
 	}
