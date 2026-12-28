@@ -74,13 +74,9 @@
               handle_errors {
                 respond 502
               }
-              redir /stream /stream/ 308
-              handle /stream/* {
-                reverse_proxy 127.0.0.1:${toString stream.port} {
-                  header_up X-Real-IP {remote_host}
-                }
+              reverse_proxy 127.0.0.1:${toString stream.port} {
+                header_up X-Real-IP {remote_host}
               }
-              respond 404
             '';
           };
         };

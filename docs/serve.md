@@ -214,8 +214,8 @@ the consuming host or service owns deployment to a runtime path.
 
 ### WebRTC streaming
 
-`serve-stream` owns both the room application and MediaMTX. Route the whole
-`/stream/` namespace to the application over HTTPS, including WHIP and WHEP
+`serve-stream` owns both the room application and MediaMTX. Route the dedicated
+origin's root (`/`) to the application over HTTPS, including WHIP and WHEP
 session requests. Overwrite `X-Real-IP` at the proxy for rate limiting. Keep
 MediaMTX signaling and control on loopback; only the application knows the
 per-start relay credential. Do not expose the relay's built-in player or API.
@@ -224,8 +224,8 @@ cookies are host-only but ports do not isolate them. Keep the old Jellyfin
 origin separate; never redirect credentials or invitation fragments.
 
 For the cutover, confirm DNS and Caddy certificate issuance for
-`stream.shota.zip`. Distribute fresh links under `https://stream.shota.zip/stream/`,
-sign back in and replace both the OBS endpoint (append `whip`) and bearer.
+`stream.shota.zip`. Distribute fresh links under `https://stream.shota.zip/`,
+sign back in and replace both the OBS endpoint (`/whip`) and bearer.
 `mediaAddress` binds ICE; `additionalHosts` advertises candidates. Keep the
 LAN candidate alongside the public name until actual OBS publication and
 LAN/WAN playback have been checked over UDP and TCP.
@@ -246,8 +246,8 @@ keygen --hex 32 --hash sha512
 {"keys":{"guest":"<128-character SHA-512 digest>"}}
 ```
 
-Sign in at `/stream/` with the host token. Login restores the host's in-memory
-profile at `/stream/manage` without opening a room or changing a broadcast.
+Sign in at `/` with the host token. Login restores the host's in-memory
+profile at `/manage` without opening a room or changing a broadcast.
 The management cookie is scoped to that path. Each login replaces the
 previous session for that host. Signing out or reaching the absolute 24-hour
 expiry leaves the broadcast and viewer access intact. Management changes
@@ -268,7 +268,7 @@ eight-character viewer slug. While closed, the host can randomize it or choose
 3–32 lowercase ASCII letters, digits or hyphens (`manage` and `whip` are
 reserved). Changing it releases the previous slug.
 
-Configure OBS with the shared `/stream/whip` endpoint and the profile's
+Configure OBS with the shared `/whip` endpoint and the profile's
 independent bearer token. Neither depends on the viewer slug. Keep both host
 and bearer tokens private. **Open room** creates a fresh private relay path
 and admits viewers and the publisher. The room waits until OBS connects.
@@ -281,7 +281,7 @@ single-use invitations. Hosts can revoke individual invitations until redemption
 Switching to Shared Password generates a password
 without revoking invitations already issued. Switching back removes it.
 A link fragment (`#invite=` or `#password=`) pre-fills the join form at
-`/stream/{slug}`. Explicit redemption grants a room-scoped viewer cookie
+`/{slug}`. Explicit redemption grants a room-scoped viewer cookie
 that survives playback reconnects. Each grant permits one playback at a
 time; after disconnect, allow up to 20 seconds for reader reconciliation.
 The gateway retires grants after two minutes without requests or active
@@ -293,8 +293,8 @@ Only enable `behindCaddy` when trusting the local loopback peer to overwrite
 Send one JSON object with only the operation's lowercase field. Passwords
 cannot consist entirely of whitespace; an empty string removes one. There is no directory or LAN
 exception. Authenticated viewers can inspect telemetry at
-`/stream/{slug}/metrics`; hosts use the management panel or
-`/stream/manage/metrics`. Neither exposes client IP addresses.
+`/{slug}/metrics`; hosts use the management panel or
+`/manage/metrics`. Neither exposes client IP addresses.
 
 With rooms open the gateway samples the private relay API every two seconds.
 A missing or incomplete snapshot preserves the last known state. All metrics
@@ -314,7 +314,7 @@ restarts. Restarting the unit (including key rotation) destroys **all**
 profiles and broadcasts: sign in again and update the bearer in OBS.
 
 From the flake root, run `nix run .#stream-preview` and sign in at
-`http://localhost:18089/stream/` with the disposable token printed in the
+`http://localhost:18089/` with the disposable token printed in the
 terminal. The gateway and MediaMTX run on loopback. Edit files in
 `data/serve/stream/web/` and refresh the browser to see changes without
 losing the room. Stop with Ctrl-C and rerun for Go or Nix changes.

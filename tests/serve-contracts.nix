@@ -820,8 +820,7 @@ let
       assertion = let
           hosts = streamWithJellyfin.services.caddy.virtualHosts;
           route = hosts."stream.shota.zip".extraConfig;
-        in lib.hasInfix "handle /stream/*" route
-          && lib.hasInfix "reverse_proxy 127.0.0.1:18889" route
+        in lib.hasInfix "reverse_proxy 127.0.0.1:18889" route
           && !lib.hasInfix "localhost:8096" route
           && lib.hasInfix "reverse_proxy localhost:8096" hosts."shota.zip".extraConfig
           && !lib.hasInfix ":18889" hosts."shota.zip".extraConfig

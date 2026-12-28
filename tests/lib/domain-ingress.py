@@ -137,7 +137,7 @@ with contextlib.ExitStack() as stack:
 
     for name, source in json.loads(os.environ["DOMAIN_CONFIGS"]).items():
         with serving(source) as port:
-            for path in ["/stream/", "/stream/manage/open", "/stream/whip", "/stream/whip/session", "/stream/id/whep/session"]:
+            for path in ["/", "/manage/open", "/whip", "/whip/session", "/id/whep/session"]:
                 headers = {"Authorization": "Bearer fixture", "X-Real-IP": "192.0.2.10"}
                 methods = ["PATCH", "DELETE"] if path.endswith("/session") else ["POST"]
                 for method in methods:
@@ -145,7 +145,6 @@ with contextlib.ExitStack() as stack:
                         200, f"backend:stream:{method}:{path}"
                     )
                     assert "backend:stream" not in request(port, "shota.zip", path, method, headers)[1]
-            assert request(port, "stream.shota.zip", "/")[0] == 404
             for path in ["/admin", "/admin/", "/admin/settings"]:
                 status, body = request(port, "headscale.0x04.cc", path)
                 assert status == (200 if name == "allowed" else 403), (name, path, status, body)

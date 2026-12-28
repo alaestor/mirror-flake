@@ -6,7 +6,7 @@ import {readFile} from "node:fs/promises";
 import {setTimeout as sleep} from "node:timers/promises";
 
 const vm = process.env.TEST_VM === "1";
-const origin = vm ? "https://stream.shota.zip/stream/" : "http://127.0.0.1:18089/stream/";
+const origin = vm ? "https://stream.shota.zip/" : "http://127.0.0.1:18089/";
 const journal = () => execFileSync("journalctl", ["--no-pager", "-u", "stream", "-u", "caddy"], {encoding:"utf8"});
 const headers = {"X-Stream": "1"};
 async function until(check) {
@@ -95,13 +95,13 @@ try {
     pc.addTrack(canvas.captureStream(12).getVideoTracks()[0]);
     await pc.setLocalDescription(await pc.createOffer());
     await new Promise(resolve=>{pc.onicecandidate=e=>{if(!e.candidate)resolve()};setTimeout(resolve,1500)});
-    const res=await fetch("/stream/whip",{method:"POST",headers:{"Content-Type":"application/sdp",Authorization:"Bearer "+token},body:pc.localDescription.sdp});
+    const res=await fetch("/whip",{method:"POST",headers:{"Content-Type":"application/sdp",Authorization:"Bearer "+token},body:pc.localDescription.sdp});
     if(res.status!==201)throw Error(res.status+" "+await res.text());
     await pc.setRemoteDescription({type:"answer",sdp:await res.text()});
     return res.headers.get("location");
   }
   const location=await evaluate("("+publish+")("+JSON.stringify(publisher)+")");
-  assert.ok(location.startsWith("/stream/whip/"),location);
+  assert.ok(location.startsWith("/whip/"),location);
   await until(async()=>(await manage("status")).live);
   await until(()=>evaluate("document.querySelector('video').videoWidth > 0"));
   await until(async () => (await manage("status")).viewers === 1);
@@ -170,7 +170,7 @@ try {
     assert.equal((await signIn(replacement)).status,200);
     await evaluate("location.assign('https://shota.zip/')");
     await until(()=>evaluate("location.hostname === 'shota.zip' && document.body?.innerText === 'other application'"));
-    assert.equal(await evaluate(`fetch('https://stream.shota.zip/stream/manage/status', {
+    assert.equal(await evaluate(`fetch('https://stream.shota.zip/manage/status', {
       credentials:"include",method:"POST",headers:{"X-Stream":"1"},body:"{}"
     }).then(()=>false,()=>true)`),true);
     const log = journal();
@@ -179,7 +179,7 @@ try {
       assert.ok(!log.includes(value),"credential in journal");
     }
   } else {
-  await evaluate("window.location.assign('/stream/')");
+  await evaluate("window.location.assign('/')");
   await until(()=>evaluate("document.querySelector('#login')?.hidden === false"));
   await evaluate(`{
     $("token").value = ${JSON.stringify(token)};

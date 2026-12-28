@@ -20,7 +20,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
 	w.Header().Set("X-Frame-Options", "DENY")
 	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
-	path, ok := strings.CutPrefix(r.URL.Path, "/stream/")
+	path, ok := strings.CutPrefix(r.URL.Path, "/")
 	if !ok || r.URL.RawPath != "" || r.URL.RawQuery != "" {
 		w.WriteHeader(404)
 		return

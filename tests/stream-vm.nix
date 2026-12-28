@@ -44,7 +44,7 @@ pkgs.testers.runNixOSTest {
     machine.start()
     machine.wait_for_unit("stream.service")
     machine.wait_for_unit("caddy.service")
-    machine.wait_until_succeeds("curl -kfsS https://stream.shota.zip/stream/ >/dev/null")
+    machine.wait_until_succeeds("curl -kfsS https://stream.shota.zip/ >/dev/null")
     machine.succeed("test $(sysctl -n net.core.wmem_default) = 212992")
     machine.succeed("mkdir /tmp/stream-test")
     print(machine.succeed(

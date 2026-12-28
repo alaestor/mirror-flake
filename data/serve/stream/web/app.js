@@ -1,9 +1,9 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const match = location.pathname.match(/^\/stream\/([^/]+)(?:\/(metrics))?$/);
+const match = location.pathname.match(/^\/([^/]+)(?:\/(metrics))?$/);
 const roomId = match ? match[1] : "";
 const isMetrics = Boolean(match && match[2] === "metrics");
-const room = roomId ? "/stream/" + roomId : "/stream/";
+const room = roomId ? "/" + roomId : "/";
 const isManager = roomId === "manage";
 let base, revision, shared;
 const hashParams = new URLSearchParams(location.hash.slice(1));
@@ -65,7 +65,7 @@ $("generate").addEventListener("click", () => {
 bind("login", "submit", async () => {
   await post("", {token: $("token").value});
   $("login").reset();
-  location.replace("/stream/manage");
+  location.replace("/manage");
 });
 
 for (const button of document.querySelectorAll("button[aria-describedby]")) {
@@ -137,7 +137,7 @@ bind("invite", "click", async () => {
 
 bind("logout", "click", async () => {
   await post("/logout");
-  location.replace("/stream/");
+  location.replace("/");
 });
 
 const mask = "••••••••";
@@ -183,7 +183,7 @@ document.addEventListener("click", async e => {
 });
 
 $("metrics-link").addEventListener("click", e => e.stopPropagation());
-$("server").textContent = location.origin + "/stream/whip";
+$("server").textContent = location.origin + "/whip";
 function updateShareLink() {
   const include = $("include-password").checked;
   $("separate-password").hidden = include;
@@ -200,7 +200,7 @@ $("include-password").addEventListener("change", updateShareLink);
 let previous = "", wasOpen = false;
 function manage(state) {
   $("manage").hidden = false;
-  base = location.origin + "/stream/" + state.slug;
+  base = location.origin + "/" + state.slug;
   if (savedSlug !== state.slug || state.open) $("slug").value = state.slug;
   savedSlug = state.slug;
   checkSlug();
@@ -475,7 +475,7 @@ async function refresh() {
       pollDelay = Math.min(pollDelay * 2, 30000);
       return;
     }
-    if (isManager) return location.replace("/stream/");
+    if (isManager) return location.replace("/");
     if (peer) return location.reload();
     $("state").textContent = "";
     $("waiting").hidden = true;

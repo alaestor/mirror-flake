@@ -213,7 +213,7 @@ func (a *app) refresh(now time.Time) error {
 }
 
 func cookie(id, name, value string) *http.Cookie {
-	c := &http.Cookie{Name: "__Secure-stream-" + name, Value: value, Path: "/stream/" + id, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	c := &http.Cookie{Name: "__Secure-stream-" + name, Value: value, Path: "/" + id, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
 	if name == "manager" {
 		c.MaxAge = 86400
 		if value == "" {

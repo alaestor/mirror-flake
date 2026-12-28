@@ -34,7 +34,7 @@ func TestKeys(t *testing.T) {
 }
 
 func request(a *app, method, path, body string, c *http.Cookie, auth string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "/stream/"+path, strings.NewReader(body))
+	req := httptest.NewRequest(method, "/"+path, strings.NewReader(body))
 	req.Header.Set("X-Stream", "1")
 	if c != nil {
 		req.AddCookie(c)
@@ -84,7 +84,7 @@ func login(t *testing.T, a *app, key string) *http.Cookie {
 		t.Fatal("login failed", res.Code)
 	}
 	c := res.Result().Cookies()[0]
-	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/stream/manage" {
+	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/manage" {
 		t.Fatal("unsafe cookie")
 	}
 	return c
@@ -518,7 +518,7 @@ func TestSignal(t *testing.T) {
 		t.Fatal("misrouted second publisher")
 	}
 	w := request(a, "POST", "whip", "offer", nil, state.Publisher)
-	location := strings.TrimPrefix(w.Header().Get("Location"), "/stream/")
+	location := strings.TrimPrefix(w.Header().Get("Location"), "/")
 	if w.Code != 201 || <-paths != "/"+a.rooms[state.Slug].relayPath+"/whip" || !strings.HasPrefix(location, "whip/session.") {
 		t.Fatal("bad session URL")
 	}
@@ -683,7 +683,7 @@ func TestStaleMutation(t *testing.T) {
 	request(a, "POST", "manage/end", "{}", m, "")
 	stale := func(c *http.Cookie, op, revision, body string) {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/stream/manage/"+op, strings.NewReader(body))
+		r := httptest.NewRequest("POST", "/manage/"+op, strings.NewReader(body))
 		r.AddCookie(c)
 		r.Header.Set("X-Stream", "1")
 		r.Header.Set("If-Match", revision)
@@ -767,7 +767,7 @@ func TestPlaybackBudgetAndReconnect(t *testing.T) {
 	for range cap(a.offers) {
 		a.offers <- struct{}{}
 	}
-	location := strings.TrimPrefix(first.Header().Get("Location"), "/stream/")
+	location := strings.TrimPrefix(first.Header().Get("Location"), "/")
 	if request(a, "DELETE", location, "", viewer, "").Code != 204 {
 		t.Fatal("cleanup starved")
 	}

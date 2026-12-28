@@ -25,7 +25,7 @@ in
           fi
           token=$(cat /proc/sys/kernel/random/uuid)
           digest=$(printf '%s' "$token" | sha512sum | cut -d ' ' -f1)
-          echo "http://localhost:18089/stream/  Host token: $token"
+          echo "http://localhost:18089/  Host token: $token"
           exec ${command} -web-dir "$web" <<< "{\"keys\":{\"preview\":\"$digest\"}}"
         '';
       };
