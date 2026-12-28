@@ -19,6 +19,7 @@ const login = await fetch(origin, {method: "POST", headers, body: JSON.stringify
 assert.equal(login.status, 200);
 headers.Cookie = login.headers.get("set-cookie").split(";")[0];
 async function manage(op, data = {}) {
+  if (op !== "status") headers["If-Match"] = (await manage("status")).revision;
   const response = await fetch(origin+"manage/"+op, {headers,method:"POST",body:JSON.stringify(data)});
   assert.equal(response.status,200,op);
   return response.json();
@@ -26,13 +27,15 @@ async function manage(op, data = {}) {
 const id = "test-room";
 const url = origin + id;
 const whip = origin + "whip";
-const {publisher, open} = await manage("status");
+const {open} = await manage("status");
+const publisher = await manage("bearer");
 assert.equal(open, false);
 const publishHeaders = {Authorization: "Bearer " + publisher};
 assert.equal((await fetch(whip,{method:"OPTIONS",headers:publishHeaders})).status,401);
 await manage("slug", {slug:id});
 await manage("open");
-const code = await manage("invite");
+const invite = await manage("invite");
+const code = await manage("invitation", {invite});
 assert.equal((await fetch("http://127.0.0.1:19997/v3/paths/list")).status,401);
 assert.equal((await fetch(whip,{method:"OPTIONS"})).status,401);
 assert.ok((await fetch(whip,{method:"OPTIONS",headers:publishHeaders})).ok);
@@ -62,9 +65,9 @@ try {
   await until(()=>evaluate("document.querySelector('#join')?.hidden === false"));
   assert.equal(await evaluate("location.hash"),"");
   assert.equal(await evaluate("document.querySelector('#code').value"),code);
-  assert.ok((await manage("status")).invites[code]);
+  assert.ok((await manage("status")).invites[invite]);
   await evaluate("document.querySelector('#join button').click()");
-  await until(async()=>!(await manage("status")).invites[code]);
+  await until(async()=>!(await manage("status")).invites[invite]);
   await until(()=>evaluate("document.querySelector('#state')?.textContent === 'Waiting for broadcast'"));
   // A spent invitation cannot be replayed. A transient error must leave
   // the viewer waiting and retry with the original session cookie.
@@ -130,8 +133,12 @@ try {
   // Keep the test publisher alive across revocation, rather than letting
   // the viewer UI reload the page and close both connections itself.
   await evaluate("refresh = async () => {}");
+  const viewerStatus = () => evaluate(`fetch(location.pathname+"/status", {headers:{"X-Stream":"1"},method:"POST",body:"{}"}).then(r=>r.status)`);
+  assert.equal(await viewerStatus(),200);
+  assert.ok(await evaluate("peer.connectionState === 'connected'"));
   await manage("end");
-  assert.equal((await fetch(url+"/status",{headers,method:"POST",body:"{}"})).status,401);
+  assert.equal(await viewerStatus(),401);
+  await until(()=>evaluate("['disconnected','failed','closed'].includes(peer.connectionState)"));
   await until(()=>evaluate("['disconnected','failed','closed'].includes(sender.connectionState)"));
   await evaluate("window.location.assign('/stream/')");
   await until(()=>evaluate("document.querySelector('#login')?.hidden === false"));
@@ -141,19 +148,25 @@ try {
   }`);
   await until(()=>evaluate("document.querySelector('#manage')?.hidden === false"));
   assert.equal(await evaluate('$("server").textContent'), whip);
-  assert.equal(await evaluate('$("bearer").value'), publisher);
+  const show = id => evaluate(`document.querySelector('[data-reveal="${id}"]').click()`);
+  assert.equal(await evaluate('$("bearer").textContent'), "••••••••");
+  await show("bearer");
+  await until(()=>evaluate('$("bearer").textContent === ' + JSON.stringify(publisher)));
   assert.equal(await evaluate('$("slug").value'), id);
   assert.ok(await evaluate('$("open").checkVisibility() && !$("slug").disabled && $("admin-metrics").hidden && $("obs").open'));
   assert.ok(await evaluate('$("slug-info").focus(); getComputedStyle($("slug-hint")).visibility === "visible"'));
   assert.ok(await evaluate('$("bearer-info").focus(); getComputedStyle($("bearer-hint")).visibility === "visible"'));
   await evaluate('window.confirm = () => true; $("rotate").click()');
-  await until(()=>evaluate('$("bearer").value !== ' + JSON.stringify(publisher)));
+  await until(()=>evaluate('$("bearer").textContent === "••••••••"'));
   await evaluate('$("slug").value = "movie-night"; $("slug").dispatchEvent(new Event("input")); $("edit-slug").requestSubmit()');
-  await until(async () => (await manage("status")).slug === "movie-night");
+  await until(()=>evaluate('savedSlug === "movie-night"'));
   await until(()=>evaluate('!$("open").disabled'));
   assert.ok(await evaluate('$("shared").hidden && !$("inviteOnly").hidden'));
   await evaluate('$("shared-mode").click()');
   await until(()=>evaluate('!$("shared").hidden'));
+  assert.match(await evaluate('$("link").textContent'), /••••/);
+  await show("link");
+  await until(()=>evaluate('!$("link").textContent.includes("•")'));
   const password = new URL(await evaluate('$("link").textContent')).hash.slice("#password=".length);
   assert.match(password, /^[A-Za-z0-9_-]{22}$/);
   assert.ok(password.length <= publisher.length);
@@ -165,14 +178,16 @@ try {
   assert.equal(await evaluate(copyTop), beforeToggle);
   assert.equal(await evaluate('$("link").textContent'), link.split("#")[0]);
   assert.equal(await evaluate('$("separate-password").hidden'), false);
-  assert.equal(await evaluate('$("shared-password").value'), password);
+  await show("shared-password");
+  await until(()=>evaluate('!$("shared-password").textContent.includes("•")'));
+  assert.equal(await evaluate('$("shared-password").textContent'), password);
   await evaluate('$("change-password").click()');
   assert.ok(await evaluate('$("password-dialog").matches(":modal") && document.activeElement === $("password")'));
   await evaluate('$("generate").click()');
   assert.match(await evaluate('$("password").value'), /^[A-Za-z0-9_-]{22}$/);
   await evaluate('$("cancel-password").click()');
   await until(()=>evaluate('!$("password-dialog").open && !$("password").value'));
-  assert.equal(await evaluate('$("shared-password").value'), password);
+  assert.equal(await evaluate('$("shared-password").textContent'), password);
   await evaluate('$("change-password").click()');
   assert.deepEqual(await evaluate(`[0, 11, 12, 256, 257].map(n => {
     const input = $("password");
@@ -181,8 +196,10 @@ try {
   })`), [false, false, true, true, false]);
   const custom = "new password +&#%=?/😀";
   await evaluate(`$("password").value = ${JSON.stringify(custom)}; $("edit-password").requestSubmit()`);
-  await until(()=>evaluate('!$("password-dialog").open && $("shared-password").value === ' + JSON.stringify(custom)));
+  await until(()=>evaluate('!$("password-dialog").open && $("shared-password").textContent === "••••••••"'));
   await evaluate('$("include-password").click()');
+  await show("link");
+  await until(()=>evaluate('!$("link").textContent.includes("•")'));
   const fragment = new URL(await evaluate('$("link").textContent')).hash.slice(1);
   assert.equal(new URLSearchParams(fragment).get("password"), custom);
   await evaluate('window.confirm = () => false; $("invite-mode").click()');
@@ -200,11 +217,11 @@ try {
   await evaluate('$("obs").open = true; $("invite").click()');
   await until(()=>evaluate('$("invites").querySelector("code.display-value")?.textContent.startsWith(' + JSON.stringify(origin+"movie-night#invite=") + ')'));
   assert.ok(await evaluate('$("obs").open'));
-  await evaluate('$("invites").querySelector(".invite-heading button").click()');
-  await until(()=>evaluate('!$("invites").childElementCount'));
-  assert.deepEqual((await manage("status")).invites, {});
   await evaluate('$("shared-mode").click()');
   await until(()=>evaluate('!$("shared").hidden && !$("invite").checkVisibility()'));
+  assert.ok(await evaluate('$("invites").querySelector(".invite-heading button").checkVisibility()'));
+  await evaluate('$("invites").querySelector(".invite-heading button").click()');
+  await until(()=>evaluate('!$("invites").childElementCount'));
   await evaluate('window.location.assign($("metrics-link").href)');
   await until(()=>evaluate("document.querySelector('#metrics-full .kpi') !== null"));
   ws.close();

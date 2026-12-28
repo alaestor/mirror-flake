@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-type media struct{ api, signal, secret string }
+type media struct{ api, signal, secret, signingKey string }
 
 var client = &http.Client{Timeout: 18 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
@@ -133,7 +133,7 @@ var sessionID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
 // The relay sees one service account. Bind its session URL to the room,
 // operation and original participant without keeping a second session table.
 func (m *media) tag(path, participant string) string {
-	mac := hmac.New(sha256.New, []byte(m.secret))
+	mac := hmac.New(sha256.New, []byte(m.signingKey))
 	io.WriteString(mac, path+"\x00"+participant)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

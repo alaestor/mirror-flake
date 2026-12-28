@@ -23,14 +23,15 @@ import (
 // for convenience, discard incompatible data instead of migrating it. Never
 // restore management sessions, passwords or open broadcasts from that cache.
 type profile struct {
-	slug, manager, publisher string
-	password                 string // Can be prepared before opening; cleared on every teardown.
+	slug, manager, publisher, revision string
+	expires                            time.Time
+	password                           string // Can be prepared before opening; cleared on every teardown.
 }
 
 type room struct {
 	host         *profile
-	relayPath    string // Fresh even when the same host reopens the same slug.
-	invites      map[string]bool
+	relayPath    string            // Fresh even when the same host reopens the same slug.
+	invites      map[string]string // public invitation ID -> private code
 	viewers      map[string]bool
 	offlineSince time.Time
 	readers      int
@@ -93,6 +94,7 @@ func newApp(keys hostKeys, m *media, idle time.Duration) *app {
 func (a *app) remove(id string) error {
 	path := a.rooms[id].relayPath
 	a.rooms[id].host.password = ""
+	a.rooms[id].host.revision = rand.Text()
 	delete(a.rooms, id)
 	return a.relay.control("DELETE", "config/paths/delete/"+path, nil)
 }
@@ -142,7 +144,14 @@ func (a *app) refresh(now time.Time) error {
 }
 
 func cookie(w http.ResponseWriter, id, name, value string) {
-	http.SetCookie(w, &http.Cookie{Name: "__Secure-stream-" + name, Value: value, Path: "/stream/" + id, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	c := &http.Cookie{Name: "__Secure-stream-" + name, Value: value, Path: "/stream/" + id, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	if name == "manager" {
+		c.MaxAge = 86400
+		if value == "" {
+			c.MaxAge = -1
+		}
+	}
+	http.SetCookie(w, c)
 }
 
 func credential(r *http.Request, name string) string {
@@ -220,9 +229,11 @@ func (a *app) login(w http.ResponseWriter, token string) {
 	}
 	p := a.profiles[owner]
 	if p == nil {
-		p = &profile{slug: a.randomSlug(), manager: rand.Text(), publisher: rand.Text()}
+		p = &profile{slug: a.randomSlug(), revision: rand.Text(), publisher: rand.Text()}
 		a.profiles[owner] = p
 	}
+	p.manager = rand.Text()
+	p.expires = time.Now().Add(24 * time.Hour)
 	cookie(w, "manage", "manager", p.manager)
 	reply(w, true)
 }
@@ -230,7 +241,7 @@ func (a *app) login(w http.ResponseWriter, token string) {
 func (a *app) manager(r *http.Request) *profile {
 	key := credential(r, "manager")
 	for _, p := range a.profiles {
-		if subtle.ConstantTimeCompare([]byte(key), []byte(p.manager)) == 1 {
+		if key != "" && time.Now().Before(p.expires) && subtle.ConstantTimeCompare([]byte(key), []byte(p.manager)) == 1 {
 			return p
 		}
 	}
@@ -275,6 +286,10 @@ func (a *app) action(w http.ResponseWriter, r *http.Request, id, op string) {
 		}
 		room = a.rooms[p.slug]
 		if op != "metrics" {
+			if op != "status" && r.Header.Get("If-Match") != p.revision {
+				w.WriteHeader(412)
+				return
+			}
 			a.manage(w, p, room, op, input)
 			return
 		}
@@ -317,7 +332,14 @@ func (room *room) join(w http.ResponseWriter, password *string) {
 	}
 	got := sha256.Sum256([]byte(*password))
 	want := sha256.Sum256([]byte(room.host.password))
-	if !room.invites[*password] && (room.host.password == "" || subtle.ConstantTimeCompare(want[:], got[:]) != 1) {
+	var invite string
+	for id, code := range room.invites {
+		if code == *password {
+			invite = id
+			break
+		}
+	}
+	if invite == "" && (room.host.password == "" || subtle.ConstantTimeCompare(want[:], got[:]) != 1) {
 		w.WriteHeader(401)
 		return
 	}
@@ -325,7 +347,7 @@ func (room *room) join(w http.ResponseWriter, password *string) {
 		w.WriteHeader(429)
 		return
 	}
-	delete(room.invites, *password)
+	delete(room.invites, invite)
 	session := rand.Text()
 	room.viewers[session] = true
 	cookie(w, room.host.slug, "viewer", session)
@@ -334,7 +356,7 @@ func (room *room) join(w http.ResponseWriter, password *string) {
 
 func (a *app) manage(w http.ResponseWriter, p *profile, active *room, op string, input actionInput) {
 	needsClosed := op == "slug" || op == "rotate" || op == "open"
-	needsOpen := op == "invite" || op == "revoke" || op == "end"
+	needsOpen := op == "invite" || op == "revoke" || op == "invitation" || op == "end"
 	if (needsClosed && active != nil) || (needsOpen && active == nil) {
 		w.WriteHeader(409)
 		return
@@ -343,19 +365,40 @@ func (a *app) manage(w http.ResponseWriter, p *profile, active *room, op string,
 	switch op {
 	case "status":
 		state := map[string]any{
-			"slug": p.slug, "publisher": p.publisher, "open": active != nil,
-			"password": p.password,
+			"slug": p.slug, "revision": p.revision, "open": active != nil,
+			"shared": p.password != "",
 		}
 		if active != nil {
 			state["live"] = active.offlineSince.IsZero()
 			state["viewers"] = active.readers
-			state["invites"] = active.invites
+			pending := make(map[string]bool, len(active.invites))
+			for id := range active.invites {
+				pending[id] = true
+			}
+			state["invites"] = pending
 			if !active.offlineSince.IsZero() {
 				state["expires"] = active.offlineSince.Add(a.idle)
 				state["idleSeconds"] = a.idle.Seconds()
 			}
 		}
 		reply(w, state)
+		return
+	case "logout":
+		p.manager = ""
+		cookie(w, "manage", "manager", "")
+	case "bearer":
+		reply(w, p.publisher)
+		return
+	case "shared":
+		reply(w, p.password)
+		return
+	case "invitation":
+		code, ok := active.invites[input.Invite]
+		if !ok {
+			w.WriteHeader(409)
+			return
+		}
+		reply(w, code)
 		return
 	case "password":
 		if input.Password == nil {
@@ -395,14 +438,14 @@ func (a *app) manage(w http.ResponseWriter, p *profile, active *room, op string,
 		}
 		a.rooms[p.slug] = &room{
 			host: p, relayPath: path, offlineSince: time.Now(),
-			invites: map[string]bool{}, viewers: map[string]bool{},
+			invites: map[string]string{}, viewers: map[string]bool{},
 		}
 	case "end":
 		if err := a.remove(p.slug); err != nil {
 			log.Fatalf("could not terminate room: %v", err)
 		}
 	case "revoke":
-		if !active.invites[input.Invite] {
+		if active.invites[input.Invite] == "" {
 			w.WriteHeader(409)
 			return
 		}
@@ -419,13 +462,16 @@ func (a *app) manage(w http.ResponseWriter, p *profile, active *room, op string,
 		var b [10]byte
 		rand.Read(b[:])
 		code := base32.StdEncoding.EncodeToString(b[:])
-		active.invites[code] = true
-		reply(w, code)
+		id := rand.Text()
+		active.invites[id] = code
+		p.revision = rand.Text()
+		reply(w, id)
 		return
 	default:
 		w.WriteHeader(404)
 		return
 	}
+	p.revision = rand.Text()
 	reply(w, true)
 }
 

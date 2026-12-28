@@ -5,19 +5,22 @@ const roomId = match ? match[1] : "";
 const isMetrics = Boolean(match && match[2] === "metrics");
 const room = roomId ? "/stream/" + roomId : "/stream/";
 const isManager = roomId === "manage";
-let base;
+let base, revision, shared;
 const hashParams = new URLSearchParams(location.hash.slice(1));
 const prefill = hashParams.get("invite") || hashParams.get("password");
 if (location.hash) history.replaceState(null, "", location.pathname);
 const headers = {"X-Stream": "1"};
 
 async function post(action, data = {}) {
+  const guard = isManager && revision ? {"If-Match": revision} : {};
   const response = await fetch(room + action, {
-    method: "POST", headers: {...headers, "Content-Type": "application/json"},
+    method: "POST", headers: {...headers, ...guard, "Content-Type": "application/json"},
     body: JSON.stringify(data),
   });
   if (!response.ok) {
+    if (response.status === 412) await refresh();
     const messages = {
+      412: "Room changed. Check the current settings and try again.",
       400: action === "/password" ? "Use 12–256 characters for the shared password." : "Invalid request.",
       409: action === "/slug" ? "Slug reserved or room already open." :
         action === "/revoke" ? "Invitation no longer pending." : "Check whether your room is open.",
@@ -106,10 +109,10 @@ async function setPassword(password) {
   await refresh();
 }
 bind("shared-mode", "click", async () => {
-  if (!roomPassword) await setPassword(generatePassword());
+  if (!shared) await setPassword(generatePassword());
 });
 bind("invite-mode", "click", async () => {
-  if (roomPassword && confirm("Remove the shared password? Current viewers and invitations stay valid.")) {
+  if (shared && confirm("Remove the shared password? Current viewers and invitations stay valid.")) {
     await setPassword("");
   }
 });
@@ -132,33 +135,62 @@ bind("invite", "click", async () => {
   await refresh();
 });
 
-document.addEventListener("click", async e => {
-  if (e.target.readOnly) e.target.select();
-  const button = e.target;
-  if (!button.dataset.copy) return;
-  const input = $(button.dataset.copy);
-  try {
-    await navigator.clipboard.writeText(input.value ?? input.textContent);
-    button.textContent = "Copied";
-    setTimeout(() => button.textContent = "Copy", 1600);
-  } catch {
-    if (input.select) input.select();
-    else window.getSelection().selectAllChildren(input);
-    $("error").textContent = "Clipboard unavailable. Copy the selected text manually.";
-  }
+bind("logout", "click", async () => {
+  await post("/logout");
+  location.replace("/stream/");
 });
 
-// Prevent "Open page" link inside <summary> from toggling <details>.
-$("metrics-link").addEventListener("click", e => e.stopPropagation());
+const mask = "••••••••";
+function masked(id) {
+  if (id === "link") return base + ($("include-password").checked ? "#password=" + mask : "");
+  if (id.startsWith("invite-")) return base + "#invite=" + mask;
+  return mask;
+}
+async function valueFor(id) {
+  if (id === "server") return $("server").textContent;
+  if (id === "bearer") return post("/bearer");
+  if (id === "shared-password") return post("/shared");
+  if (id === "link") return $("include-password").checked
+    ? base + "#password=" + encodeURIComponent(await post("/shared")) : base;
+  return base + "#invite=" + await post("/invitation", {invite: id.slice(7)});
+}
 
+document.addEventListener("click", async e => {
+  const button = e.target;
+  const id = button.dataset.copy || button.dataset.reveal;
+  if (!id) return;
+  const field = $(id), current = revision;
+  if (button.dataset.reveal && button.textContent === "Hide") {
+    field.textContent = masked(id);
+    button.textContent = "Show";
+    return;
+  }
+  button.disabled = true;
+  try {
+    const value = await valueFor(id);
+    if (revision !== current || !field.isConnected) return;
+    if (button.dataset.reveal) {
+      field.textContent = value;
+      button.textContent = "Hide";
+    } else {
+      await navigator.clipboard.writeText(value);
+      button.textContent = "Copied";
+      setTimeout(() => button.textContent = "Copy", 1600);
+    }
+  } catch (err) {
+    $("error").textContent = err.status ? err.message : "Copy unavailable. Show and copy manually.";
+  } finally { button.disabled = false; }
+});
+
+$("metrics-link").addEventListener("click", e => e.stopPropagation());
 $("server").textContent = location.origin + "/stream/whip";
-let roomPassword = "";
 function updateShareLink() {
-  const include = $("include-password").checked && roomPassword !== "";
+  const include = $("include-password").checked;
   $("separate-password").hidden = include;
-  $("shared-password").value = include ? "" : roomPassword;
-  const link = include ? base + "#password=" + encodeURIComponent(roomPassword) : base;
-  if ($("link").textContent !== link) $("link").textContent = link;
+  $("shared-password").textContent = shared && !include ? mask : "";
+  $("link").textContent = shared ? masked("link") : "";
+  document.querySelector('[data-reveal="link"]').hidden = !include;
+  for (const button of $("shared").querySelectorAll("[data-reveal]")) button.textContent = "Show";
   $("share-hint").textContent = include
     ? "Anyone with this link can join while the room is open."
     : "Send the password separately.";
@@ -180,18 +212,19 @@ function manage(state) {
   $("invite-closed").hidden = state.open;
   $("invitation-tools").hidden = !state.open;
   if (!state.open) $("admin-metrics").open = false;
-  $("shared").hidden = !state.password;
-  $("inviteOnly").hidden = Boolean(state.password);
-  $("invite-mode").setAttribute("aria-pressed", String(!state.password));
-  $("shared-mode").setAttribute("aria-pressed", String(Boolean(state.password)));
-  roomPassword = state.password;
-  if (state.password) updateShareLink();
-  else {
-    $("link").textContent = "";
-    $("shared-password").value = "";
+  if (revision !== state.revision) {
+    revision = state.revision;
+    shared = state.shared;
+    $("shared").hidden = !shared;
+    $("inviteOnly").hidden = shared;
+    $("invite-mode").setAttribute("aria-pressed", String(!shared));
+    $("shared-mode").setAttribute("aria-pressed", String(shared));
+    updateShareLink();
     passwordDialog.close();
+    $("bearer").textContent = mask;
+    document.querySelector('[data-reveal="bearer"]').textContent = "Show";
+    previous = null;
   }
-  $("bearer").value = state.publisher;
   $("metrics-link").href = room + "/metrics";
   $("state").textContent = !state.open ? "Closed" : state.live ? "Live · " + state.viewers + " watching" : "Waiting ·";
   $("expiry").hidden = !state.expires;
@@ -218,14 +251,18 @@ function manage(state) {
     const link = document.createElement("code");
     link.className = "display-value";
     link.id = "invite-" + code;
-    link.textContent = base + "#invite=" + code;
+    link.textContent = masked(link.id);
+    const show = document.createElement("button");
+    show.type = "button";
+    show.dataset.reveal = link.id;
+    show.textContent = "Show";
     const copy = document.createElement("button");
     copy.type = "button";
     copy.dataset.copy = link.id;
     copy.textContent = "Copy";
     const row = document.createElement("div");
     row.className = "row";
-    row.append(link, copy);
+    row.append(link, show, copy);
     $("invites").append(heading, row);
     bind(revoke.id, "click", async () => {
       await post("/revoke", {invite: code});

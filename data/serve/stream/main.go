@@ -75,7 +75,7 @@ func main() {
 	}
 
 	// One systemd cgroup: neither process can outlive the other's room state.
-	relay := &media{api: "http://" + cfg.APIAddress, signal: "http://" + cfg.WebRTCAddress, secret: rand.Text()}
+	relay := &media{api: "http://" + cfg.APIAddress, signal: "http://" + cfg.WebRTCAddress, secret: rand.Text(), signingKey: rand.Text()}
 	child := exec.Command(*binary, *config)
 	child.Env = append(os.Environ(), "MTX_AUTHINTERNALUSERS_0_PASS="+relay.secret)
 	child.Stdout = os.Stdout

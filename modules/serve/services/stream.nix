@@ -73,6 +73,7 @@ in
           webrtcLocalUDPAddress = media;
           webrtcLocalTCPAddress = media;
           webrtcIPsFromInterfaces = false;
+          webrtcAllowOrigins = [ ];
           webrtcAdditionalHosts = cfg.additionalHosts;
           # The gateway injects a fresh password into the child's environment.
           authInternalUsers = [

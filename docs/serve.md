@@ -248,7 +248,14 @@ keygen --hex 32 --hash sha512
 
 Sign in at `/stream/` with the host token. Login restores the host's in-memory
 profile at `/stream/manage` without opening a room or changing a broadcast.
-The management cookie is scoped to that path. Each profile reserves a random
+The management cookie is scoped to that path. Each login replaces the
+previous session for that host. Signing out or reaching the absolute 24-hour
+expiry leaves the broadcast and viewer access intact. Management changes
+require the revision from the current profile; refresh after a conflict.
+Routine polls carry invitation IDs, not codes, passwords or OBS bearers.
+Use Show or Copy on demand. Pending invitations remain revocable in either mode.
+Relay authentication and session URL signing use independent per-start keys;
+only the gateway receives the signing key. Each profile reserves a random
 eight-character viewer slug. While closed, the host can randomize it or choose
 3–32 lowercase ASCII letters, digits or hyphens (`manage` and `whip` are
 reserved). Changing it releases the previous slug.

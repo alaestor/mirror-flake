@@ -62,11 +62,11 @@
       <div class="field-head"><span>WHIP server</span></div>
       <div class="row"><code class="display-value" id="server"></code><button type="button" data-copy="server">Copy</button></div>
       <div class="field-head">
-        <label for="bearer">Bearer token</label>
+        <span>Bearer token</span>
         <button type="button" id="bearer-info" aria-label="About the bearer token" aria-describedby="bearer-hint">i</button>
         <span role="tooltip" id="bearer-hint">Resets when the server restarts.<br>Update the token in OBS afterward.</span>
       </div>
-      <div class="row"><input readonly class="display-value" id="bearer" type="password"><button type="button" data-copy="bearer">Copy</button></div>
+      <div class="row"><code class="display-value" id="bearer">••••••••</code><button type="button" data-reveal="bearer">Show</button><button type="button" data-copy="bearer">Copy</button></div>
       <button type="button" id="rotate">Regenerate bearer</button>
     </details>
 
@@ -82,11 +82,12 @@
           <span>Include password in link</span>
         </label>
       </div>
-      <div class="row"><code class="display-value" id="link"></code><button type="button" data-copy="link">Copy</button></div>
+      <div class="row"><code class="display-value" id="link"></code><button type="button" data-reveal="link">Show</button><button type="button" data-copy="link">Copy</button></div>
       <p id="share-hint" class="hint"></p>
       <div id="separate-password" hidden>
         <div class="row">
-          <input readonly type="password" id="shared-password" aria-label="Shared password">
+          <code class="display-value" id="shared-password"></code>
+          <button type="button" data-reveal="shared-password">Show</button>
           <button type="button" data-copy="shared-password">Copy</button>
         </div>
       </div>
@@ -118,9 +119,10 @@
           <button type="button" id="invite">+ New invitation</button>
           <span class="hint">Single-use links disappear once redeemed.</span>
         </div>
-        <div id="invites"></div>
       </div>
     </div>
+    <div id="invites"></div>
+    <button type="button" id="logout">Sign out</button>
 
     <details id="admin-metrics" hidden>
       <summary>
