@@ -15,6 +15,7 @@ in
     userEnvironment.${primaryUser} = {
       mode = "standalone";
       modules = [
+        inputs.self.modules.homeManager.tun
         inputs.self.modules.homeManager.jellium-desktop
         inputs.self.modules.homeManager.coding
         inputs.self.modules.homeManager.alaestor

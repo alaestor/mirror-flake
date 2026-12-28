@@ -20,6 +20,17 @@
   ];
 
   homeManager = [
+    (let
+      lanser = {
+        target = "user@lanser.${fleet.tailnets."0x04cc".dnsSuffix}";
+        sshPort = fleet.ports.lanser.ssh;
+      };
+    in {
+      programs.tun.profiles = {
+        i2p = lanser // { port = fleet.ports.lanser.i2pd-sam; };
+        i2p-console = lanser // { port = fleet.ports.lanser.i2pd-console; };
+      };
+    })
     ./home/plasma.nix
     (import ./home/user.nix {
       inherit inputs;
