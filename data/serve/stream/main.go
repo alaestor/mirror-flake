@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -63,6 +64,7 @@ func main() {
 	config := flag.String("config", "", "MediaMTX JSON config")
 	idle := flag.Duration("idle", 10*time.Minute, "publisher grace period")
 	webDir := flag.String("web-dir", "", "serve local UI files instead of embedded assets")
+	proxy := flag.String("proxy", "", "trusted X-Real-IP peer")
 	flag.Parse()
 	raw, err := os.ReadFile(*file)
 	if err != nil {
@@ -81,6 +83,12 @@ func main() {
 	relay := &media{api: "http://" + cfg.APIAddress, signal: "http://" + cfg.WebRTCAddress, secret: rand.Text(), signingKey: rand.Text()}
 	app := newApp(keys, relay, *idle)
 	app.webDir = *webDir
+	if *proxy != "" {
+		app.proxy, err = netip.ParseAddr(*proxy)
+		if err != nil {
+			log.Fatal("invalid proxy address")
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := app.run(ctx, *listen, *binary, *config); err != nil {

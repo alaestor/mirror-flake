@@ -278,8 +278,12 @@ that survives playback reconnects. Each grant permits one playback at a
 time; after disconnect, allow up to 20 seconds for reader reconciliation.
 The gateway retires grants after two minutes without requests or active
 playback. MediaMTX limits each broadcast to 16 readers. Eight SDP offers
-can negotiate concurrently across rooms; cleanup does not use these slots. Login and join attempts share a limit of
-20 per minute per IPv4 address or IPv6 /64. There is no directory or LAN
+can negotiate concurrently across rooms; cleanup does not use these slots. Login and join now have separate fixed one-minute windows of 20
+attempts per IPv4 address or IPv6 /64, each tracking at most 10,000 sources.
+Only enable `behindCaddy` when trusting the local loopback peer to overwrite
+`X-Real-IP`. Standalone and preview instances use the socket peer.
+Send one JSON object with only the operation's lowercase field. Passwords
+cannot consist entirely of whitespace; an empty string removes one. There is no directory or LAN
 exception. Authenticated viewers can inspect telemetry at
 `/stream/{slug}/metrics`; hosts use the management panel or
 `/stream/manage/metrics`. Neither exposes client IP addresses.

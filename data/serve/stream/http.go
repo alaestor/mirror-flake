@@ -25,7 +25,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
 		return
 	}
-	if r.Method == "GET" {
+	if r.Method == "GET" || r.Method == "HEAD" {
 		file := "index.html"
 		switch path {
 		case "app.js", "style.css":

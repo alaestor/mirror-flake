@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -102,20 +103,20 @@ type roomMetrics struct {
 }
 
 type app struct {
-	offers      chan struct{}
-	samples     chan map[string]pathState
-	pathsMu     sync.Mutex // serialize lifecycle snapshots and path mutations, never normal traffic
-	fatal       chan error
-	webDir      string
-	mu          sync.Mutex
-	keys        hostKeys
-	profiles    map[string]*profile // by host label
-	rooms       map[string]*room
-	relay       *media
-	idle        time.Duration
-	failedPolls int
-	attempts    map[string]int
-	reset       time.Time
+	offers                      chan struct{}
+	samples                     chan map[string]pathState
+	pathsMu                     sync.Mutex // serialize lifecycle snapshots and path mutations, never normal traffic
+	fatal                       chan error
+	webDir                      string
+	mu                          sync.Mutex
+	keys                        hostKeys
+	profiles                    map[string]*profile // by host label
+	rooms                       map[string]*room
+	relay                       *media
+	idle                        time.Duration
+	failedPolls                 int
+	loginAttempts, joinAttempts window
+	proxy                       netip.Addr
 }
 
 func newApp(keys hostKeys, m *media, idle time.Duration) *app {
@@ -124,7 +125,7 @@ func newApp(keys hostKeys, m *media, idle time.Duration) *app {
 		samples: make(chan map[string]pathState, 1),
 		fatal:   make(chan error, 1),
 		keys:    keys, profiles: map[string]*profile{}, rooms: map[string]*room{},
-		relay: m, idle: idle, attempts: map[string]int{},
+		relay: m, idle: idle,
 	}
 }
 
@@ -249,11 +250,13 @@ func reply(w http.ResponseWriter, v any) {
 }
 
 // Caddy overwrites X-Real-IP. Group temporary IPv6 addresses by network.
-func clientIP(r *http.Request) string {
-	ip, err := netip.ParseAddr(r.Header.Get("X-Real-IP"))
-	if err != nil {
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		ip, _ = netip.ParseAddr(host)
+func clientIP(r *http.Request, proxy netip.Addr) string {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip, _ := netip.ParseAddr(host)
+	if proxy.IsValid() && ip.Unmap() == proxy {
+		if forwarded, err := netip.ParseAddr(r.Header.Get("X-Real-IP")); err == nil {
+			ip = forwarded
+		}
 	}
 	ip = ip.Unmap()
 	if ip.Is6() {
@@ -262,17 +265,22 @@ func clientIP(r *http.Request) string {
 	return ip.String()
 }
 
-// Count attempts before room lookup, including nonexistent IDs, so
-// throttling doesn't reveal room existence.
-func (a *app) limited(ip string) bool {
-	if now := time.Now(); now.After(a.reset) {
-		clear(a.attempts)
-		a.reset = now.Add(time.Minute)
+type window struct {
+	attempts map[string]int
+	reset    time.Time
+}
+
+// Count attempts before room lookup, including nonexistent IDs. Keep login
+// capacity independent of join traffic, even when a table fills.
+func (w *window) limited(ip string, now time.Time) bool {
+	if !now.Before(w.reset) {
+		w.attempts = make(map[string]int)
+		w.reset = now.Add(time.Minute)
 	}
-	if a.attempts[ip] >= 20 || (a.attempts[ip] == 0 && len(a.attempts) >= 10000) {
+	if w.attempts[ip] >= 20 || (w.attempts[ip] == 0 && len(w.attempts) >= 10000) {
 		return true
 	}
-	a.attempts[ip]++
+	w.attempts[ip]++
 	return false
 }
 
@@ -327,9 +335,26 @@ func (a *app) manager(r *http.Request) *profile {
 	return nil
 }
 
-type actionInput struct {
-	Token, Invite  string
-	Slug, Password *string
+// Each action takes at most one string field. Reading the tokens directly
+// rejects duplicate members, case aliases, nulls and trailing input.
+func decodeAction(r io.Reader, op string) (*string, bool) {
+	dec := json.NewDecoder(r)
+	take := func(want any) bool { t, err := dec.Token(); return err == nil && t == want }
+	if !take(json.Delim('{')) {
+		return nil, false
+	}
+	var value *string
+	if dec.More() {
+		key := map[string]string{"login": "token", "join": "password", "password": "password", "slug": "slug", "revoke": "invite", "invitation": "invite"}[op]
+		if key == "" || !take(key) || dec.Decode(&value) != nil || value == nil {
+			return nil, false
+		}
+	}
+	if !take(json.Delim('}')) {
+		return nil, false
+	}
+	_, err := dec.Token()
+	return value, err == io.EOF
 }
 
 func (a *app) action(w http.ResponseWriter, r *http.Request, id, op string) {
@@ -337,8 +362,8 @@ func (a *app) action(w http.ResponseWriter, r *http.Request, id, op string) {
 		w.WriteHeader(403)
 		return
 	}
-	var input actionInput
-	if json.NewDecoder(r.Body).Decode(&input) != nil {
+	input, ok := decodeAction(r.Body, op)
+	if !ok {
 		w.WriteHeader(400)
 		return
 	}
@@ -346,21 +371,24 @@ func (a *app) action(w http.ResponseWriter, r *http.Request, id, op string) {
 	res.write(w)
 }
 
-func (a *app) perform(r *http.Request, id, op string, input actionInput) result {
+func (a *app) perform(r *http.Request, id, op string, input *string) result {
 	if id == "manage" && (op == "open" || op == "end") {
 		a.pathsMu.Lock()
 		defer a.pathsMu.Unlock()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if (id == "" || op == "join") && a.limited(clientIP(r)) {
-		return failure(429)
-	}
 	if id == "" {
-		if input.Password != nil || input.Slug != nil {
+		if a.loginAttempts.limited(clientIP(r, a.proxy), time.Now()) {
+			return failure(429)
+		}
+		if input == nil {
 			return failure(400)
 		}
-		return a.login(input.Token)
+		return a.login(*input)
+	}
+	if op == "join" && a.joinAttempts.limited(clientIP(r, a.proxy), time.Now()) {
+		return failure(429)
 	}
 	room := a.rooms[id]
 	if id == "manage" {
@@ -386,7 +414,7 @@ func (a *app) perform(r *http.Request, id, op string, input actionInput) result 
 			return failure(401)
 		}
 		if op == "join" {
-			return room.join(input.Password)
+			return room.join(input)
 		}
 		g := room.viewers[credential(r, "viewer")]
 		if g == nil {
@@ -433,13 +461,16 @@ func (room *room) join(password *string) result {
 	return result{body: true, cookie: cookie(room.host.slug, "viewer", session)}
 }
 
-func (a *app) manage(p *profile, active *room, op string, input actionInput) result {
+func (a *app) manage(p *profile, active *room, op string, input *string) result {
 	needsClosed := op == "slug" || op == "rotate" || op == "open"
 	needsOpen := op == "invite" || op == "revoke" || op == "invitation" || op == "end"
 	if (needsClosed && active != nil) || (needsOpen && active == nil) {
 		return failure(409)
 	}
 
+	if (op == "invitation" || op == "revoke") && input == nil {
+		return failure(400)
+	}
 	switch op {
 	case "status":
 		state := map[string]any{
@@ -468,24 +499,24 @@ func (a *app) manage(p *profile, active *room, op string, input actionInput) res
 	case "shared":
 		return success(p.password)
 	case "invitation":
-		code, ok := active.invites[input.Invite]
+		code, ok := active.invites[*input]
 		if !ok {
 			return failure(409)
 		}
 		return success(code)
 	case "password":
-		if input.Password == nil {
+		if input == nil {
 			return failure(400)
 		}
-		if n := utf8.RuneCountInString(*input.Password); n != 0 && (n < 12 || n > 256) {
+		if n := utf8.RuneCountInString(*input); n != 0 && (n < 12 || n > 256 || strings.TrimSpace(*input) == "") {
 			return failure(400)
 		}
-		p.password = *input.Password
+		p.password = *input
 	case "slug":
-		if input.Slug == nil || (*input.Slug != "" && !validSlug.MatchString(*input.Slug)) {
+		if input == nil || (*input != "" && !validSlug.MatchString(*input)) {
 			return failure(400)
 		}
-		slug := *input.Slug
+		slug := *input
 		if slug == "" {
 			slug = a.randomSlug()
 		}
@@ -524,10 +555,10 @@ func (a *app) manage(p *profile, active *room, op string, input actionInput) res
 		}
 		return success(true)
 	case "revoke":
-		if active.invites[input.Invite] == "" {
+		if active.invites[*input] == "" {
 			return failure(409)
 		}
-		delete(active.invites, input.Invite)
+		delete(active.invites, *input)
 	case "invite":
 		if p.password != "" {
 			return failure(409)

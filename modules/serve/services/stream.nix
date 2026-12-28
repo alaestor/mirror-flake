@@ -103,6 +103,7 @@ in
           default = mkStream pkgs;
           defaultText = lib.literalExpression "stream";
         };
+        behindCaddy = lib.mkEnableOption "trusting X-Real-IP from local Caddy";
         keysFile = lib.mkOption {
           type = lib.types.addCheck lib.types.str (lib.hasPrefix "/");
           description = "Runtime path of the JSON host keys file.";
@@ -142,14 +143,14 @@ in
           after = [ "network-online.target" ];
           serviceConfig = {
             LoadCredential = "keys:${cfg.keysFile}";
-            ExecStart = lib.concatStringsSep " " [
+            ExecStart = lib.concatStringsSep " " ([
               (lib.getExe cfg.package)
               "-listen 127.0.0.1:${toString cfg.port}"
               "-keys %d/keys"
               "-idle ${toString cfg.idleSeconds}s"
               "-mediamtx ${lib.getExe pkgs.mediamtx}"
               "-config ${relay}"
-            ];
+            ] ++ lib.optional cfg.behindCaddy "-proxy 127.0.0.1");
             Restart = "on-failure";
             RestartSec = 3;
             KillMode = "control-group";

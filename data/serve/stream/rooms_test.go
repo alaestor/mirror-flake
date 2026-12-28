@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -324,7 +325,7 @@ func TestClientIP(t *testing.T) {
 		"2001:db8:0:1::1": "2001:db8:0:1::/64",
 	} {
 		r.Header.Set("X-Real-IP", header)
-		if got := clientIP(r); got != want {
+		if got := clientIP(r, netip.MustParseAddr("192.0.2.1")); got != want {
 			t.Errorf("%q: got %s, want %s", header, got, want)
 		}
 	}
@@ -838,5 +839,59 @@ func TestSampleAcrossRooms(t *testing.T) {
 	a.sample(paths)
 	if request(a, "POST", "manage/metrics", "{}", m, "").Code != 503 {
 		t.Fatal("old sample crossed broadcast")
+	}
+}
+
+func TestAdmissionWindows(t *testing.T) {
+	a := fixture(t, nil)
+	now := time.Now()
+	for i := range 10000 {
+		if a.joinAttempts.limited(fmt.Sprint(i), now) {
+			t.Fatal("early limit", i)
+		}
+	}
+	if request(a, "POST", "missing/join", "{}", nil, "").Code != 429 {
+		t.Fatal("join table not bounded")
+	}
+	login(t, a, token)
+	for range 19 {
+		if a.joinAttempts.limited("0", now) {
+			t.Fatal("existing source blocked")
+		}
+	}
+	if !a.joinAttempts.limited("0", now) || a.joinAttempts.limited("0", now.Add(time.Minute)) || len(a.joinAttempts.attempts) != 1 {
+		t.Fatal("window reset")
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.RemoteAddr = "192.0.2.1:1001"
+	r.Header.Set("X-Real-IP", "203.0.113.1")
+	for _, peer := range []netip.Addr{{}, netip.MustParseAddr("127.0.0.1")} {
+		if clientIP(r, peer) != "192.0.2.1" {
+			t.Fatal("untrusted header")
+		}
+	}
+}
+
+func TestActionBodiesAndHead(t *testing.T) {
+	a := fixture(t, nil)
+	id, m := openRoom(t, a)
+	for _, body := range []string{`null`, `[]`, `{}{}`, `{} junk`, `{"password":null}`, `{"Password":"long password"}`, `{"password":"long password","password":"long password"}`, `{"password":"long password","token":"x"}`, `{"password":"             "}`, `{"password":"long password"}` + strings.Repeat(" ", 128<<10)} {
+		if request(a, "POST", "manage/password", body, m, "").Code != 400 {
+			t.Error("accepted malformed password request", len(body))
+		}
+	}
+	if request(a, "POST", "manage/status", `{"password":"test"}`, m, "").Code != 400 {
+		t.Fatal("unused field")
+	}
+	setPassword(t, a, m, "  long password ")
+	if request(a, "POST", id+"/join", `{"password":"long password"}`, nil, "").Code != 401 {
+		t.Fatal("trimmed password")
+	}
+	for _, path := range []string{"", "app.js", "style.css", "manage", id, id + "/metrics", id + "/missing"} {
+		head := request(a, "HEAD", path, "", nil, "")
+		get := request(a, "GET", path, "", nil, "")
+		if head.Code != get.Code || head.Body.Len() != 0 || head.Header().Get("Content-Type") != get.Header().Get("Content-Type") {
+			t.Error("HEAD mismatch", path)
+		}
 	}
 }

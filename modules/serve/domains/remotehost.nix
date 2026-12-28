@@ -30,7 +30,10 @@
       ];
 
       config = {
-        serve.stream.additionalHosts = lib.mkIf stream.enable [ streamHost ];
+        serve.stream = lib.mkIf stream.enable {
+          behindCaddy = true;
+          additionalHosts = [ streamHost ];
+        };
         networking.firewall.allowedTCPPorts =
           lib.optionals publicHttpEnabled [
             ports.caddy-http
