@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha512"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -892,6 +894,39 @@ func TestActionBodiesAndHead(t *testing.T) {
 		get := request(a, "GET", path, "", nil, "")
 		if head.Code != get.Code || head.Body.Len() != 0 || head.Header().Get("Content-Type") != get.Header().Get("Content-Type") {
 			t.Error("HEAD mismatch", path)
+		}
+	}
+}
+
+func TestManagementLog(t *testing.T) {
+	var out bytes.Buffer
+	old := slog.Default()
+	defer slog.SetDefault(old)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+	a := fixture(t, func(w http.ResponseWriter, r *http.Request) {})
+	request(a, "POST", "", `{"token":"bad-token"}`, nil, "")
+	if !strings.Contains(out.String(), "login denied") || strings.Contains(out.String(), "host") {
+		t.Fatal("misattributed failure")
+	}
+	id, m := openRoom(t, a)
+	_, code := issueInvite(t, a, m)
+	setPassword(t, a, m, "test password")
+	n := out.Len()
+	s := status(t, a, m)
+	if n != out.Len() {
+		t.Fatal("polling logged")
+	}
+	path := a.rooms[id].relayPath
+	request(a, "POST", "manage/end", "{}", m, "")
+	request(a, "POST", "manage/logout", "{}", m, "")
+	for _, op := range []string{"login", "open", "invite", "password", "end", "logout"} {
+		if !strings.Contains(out.String(), `"host":"fixture","action":"`+op+`"`) {
+			t.Fatal("missing event", op)
+		}
+	}
+	for _, secret := range []string{token, digest(token), m.Value, s.Publisher, s.Password, path, code, "bad-token"} {
+		if strings.Contains(out.String(), secret) {
+			t.Fatal("sensitive log data")
 		}
 	}
 }

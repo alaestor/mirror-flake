@@ -255,7 +255,15 @@ require the revision from the current profile; refresh after a conflict.
 Routine polls carry invitation IDs, not codes, passwords or OBS bearers.
 Use Show or Copy on demand. Pending invitations remain revocable in either mode.
 Relay authentication and session URL signing use independent per-start keys;
-only the gateway receives the signing key. Each profile reserves a random
+only the gateway receives the signing key.
+
+Use non-sensitive labels. The gateway logs management actions and publisher
+transitions with the authenticated host label to the service journal. Failed
+logins have no label. Do not forward raw relay output or enable Stream access
+logs: candidate addresses and session URLs are private. Check both journal
+access and central telemetry readers before granting log access. Fleet
+retention applies independently of a room's lifetime; restarting or
+rotating a key does not remove historical events. Each profile reserves a random
 eight-character viewer slug. While closed, the host can randomize it or choose
 3–32 lowercase ASCII letters, digits or hyphens (`manage` and `whip` are
 reserved). Changing it releases the previous slug.

@@ -101,10 +101,11 @@ try {
   await until(async()=>(await manage("status")).live);
   await until(()=>evaluate("document.querySelector('video').videoWidth > 0"));
   await until(async () => (await manage("status")).viewers === 1);
-  // Probe the actual private path, not the public slug (unknown paths return 500).
-  const relayPath = (await readFile("relay.log", "utf8")).match(/is reading from path '([^']+)'/)[1];
-  assert.notEqual(relayPath, id);
-  assert.equal((await fetch("http://127.0.0.1:18889/"+relayPath+"/whip",{method:"OPTIONS"})).status,401);
+  const logs = await readFile("relay.log", "utf8");
+  assert.match(logs, /"host":"test","action":"open"/);
+  for (const secret of [token, publisher, code, headers.Cookie.split("=")[1], location, "candidate:", "reading from path"]) {
+    assert.ok(!logs.includes(secret), "unexpected sensitive relay or gateway output");
+  }
   const fullBleed = await evaluate(`(() => {
     const r = document.querySelector("#player").getBoundingClientRect();
     const hdr = getComputedStyle(document.querySelector("header")).display;

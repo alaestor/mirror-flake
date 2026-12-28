@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -24,6 +24,7 @@ import (
 // for convenience, discard incompatible data instead of migrating it. Never
 // restore management sessions, passwords or open broadcasts from that cache.
 type profile struct {
+	label                              string
 	changing                           bool
 	slug, manager, publisher, revision string
 	expires                            time.Time
@@ -175,7 +176,7 @@ func (a *app) refresh(now time.Time) error {
 	if err != nil {
 		a.failedPolls++
 		if a.failedPolls < 3 {
-			log.Printf("MediaMTX snapshot unavailable, retrying: %v", err)
+			slog.Warn("relay snapshot unavailable", "attempt", a.failedPolls)
 			return nil
 		}
 		return err
@@ -186,13 +187,19 @@ func (a *app) refresh(now time.Time) error {
 		room.reconcileReaders(now, p.Readers)
 		switch {
 		case p.Online:
+			if !room.offlineSince.IsZero() {
+				slog.Info("publisher connected", "host", room.host.label)
+			}
 			room.offlineSince = time.Time{}
 		case room.offlineSince.IsZero():
+			slog.Info("publisher disconnected", "host", room.host.label)
 			room.offlineSince = now
 		case now.Sub(room.offlineSince) >= a.idle:
 			if err := a.remove(id); err != nil {
+				slog.Error("expiry cleanup failed", "host", room.host.label)
 				return err
 			}
+			slog.Info("room expired", "host", room.host.label)
 		}
 	}
 	// Telemetry is optional. Never delay lifecycle work for a busy sampler.
@@ -225,6 +232,7 @@ func credential(r *http.Request, name string) string {
 }
 
 type result struct {
+	host   string
 	status int
 	body   any
 	cookie *http.Cookie
@@ -317,12 +325,12 @@ func (a *app) login(token string) result {
 	}
 	p := a.profiles[owner]
 	if p == nil {
-		p = &profile{slug: a.randomSlug(), revision: rand.Text(), publisher: rand.Text()}
+		p = &profile{label: owner, slug: a.randomSlug(), revision: rand.Text(), publisher: rand.Text()}
 		a.profiles[owner] = p
 	}
 	p.manager = rand.Text()
 	p.expires = time.Now().Add(24 * time.Hour)
-	return result{body: true, cookie: cookie("manage", "manager", p.manager)}
+	return result{host: owner, body: true, cookie: cookie("manage", "manager", p.manager)}
 }
 
 func (a *app) manager(r *http.Request) *profile {
@@ -368,6 +376,19 @@ func (a *app) action(w http.ResponseWriter, r *http.Request, id, op string) {
 		return
 	}
 	res := a.perform(r, id, op, input)
+	// Only constant operation names and configured labels belong in logs.
+	if id == "" && res.status == 401 {
+		slog.Warn("login denied")
+	} else if res.host != "" {
+		switch op {
+		case "login", "logout", "open", "end", "password", "slug", "rotate", "invite", "revoke":
+			if res.status == 0 {
+				slog.Info("management", "host", res.host, "action", op)
+			} else {
+				slog.Warn("management denied", "host", res.host, "action", op, "status", res.status)
+			}
+		}
+	}
 	res.write(w)
 }
 
@@ -404,7 +425,9 @@ func (a *app) perform(r *http.Request, id, op string, input *string) result {
 			if p.changing && op != "status" {
 				return failure(409)
 			}
-			return a.manage(p, room, op, input)
+			res := a.manage(p, room, op, input)
+			res.host = p.label
+			return res
 		}
 		if room == nil {
 			return failure(409)

@@ -11,6 +11,7 @@ import (
 	"flag"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -58,6 +59,7 @@ func loadKeys(data []byte) (hostKeys, error) {
 }
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	listen := flag.String("listen", "", "HTTP address")
 	file := flag.String("keys", "", "host keys file")
 	binary := flag.String("mediamtx", "", "MediaMTX executable")
@@ -105,7 +107,8 @@ func (a *app) run(ctx context.Context, listen, binary, config string) error {
 	defer ln.Close()
 	child := exec.Command(binary, config)
 	child.Env = []string{"MTX_AUTHINTERNALUSERS_0_PASS=" + a.relay.secret}
-	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	// Relay output includes private paths and candidate addresses. Report
+	// its lifecycle here instead of forwarding unfiltered child logs.
 	if err := child.Start(); err != nil {
 		return err
 	}
@@ -156,11 +159,11 @@ func (a *app) run(ctx context.Context, listen, binary, config string) error {
 			return errors.New("MediaMTX exited")
 		case err := <-served:
 			return err
-		case err := <-a.fatal:
-			return err
+		case <-a.fatal:
+			return errors.New("relay path cleanup failed")
 		case now := <-tick.C:
 			if err := a.refresh(now); err != nil {
-				return err
+				return errors.New("relay reconciliation failed")
 			}
 		}
 	}
