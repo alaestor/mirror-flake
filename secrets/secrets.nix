@@ -99,6 +99,7 @@ in
     | File | Runtime consumer |
     |---|---|
     | `vpn_P2PUSCA560.conf.age` | Lanser torrent VPN namespace |
+    | `vpn_P2PCH1196.conf.age` | Lanser i2pd VPN namespace |
     | `headplane_cookie-secret.age` | Headplane session cookies |
     | `stream-keys.json.age` | Stream room creation keys (JSON) |
     | `dufs-auth.env.age` | Dufs media-download account hashes |
@@ -147,6 +148,8 @@ in
   */
   # Expires: 2027-12-02
   "vpn_P2PUSCA560.conf.age".publicKeys =
+    administrators ++ [ (sshHost "lanser") ];
+  "vpn_P2PCH1196.conf.age".publicKeys =
     administrators ++ [ (sshHost "lanser") ];
   "headplane_cookie-secret.age".publicKeys =
     administrators ++ [ (sshHost "lanser") ];

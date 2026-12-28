@@ -9,6 +9,10 @@
 let
   username = config.hostIdentity.primaryUser;
   secretPath = inputs.self.secrets.path;
+  i2pdForwards = {
+    i2pd-console = ports.i2pd-console;
+    i2pd-sam = ports.i2pd-sam;
+  };
   streamKeys = secretPath "stream-keys.json.age";
   vaultUnit = "${utils.escapeSystemdPath config.nas.vault.mountpoint}.mount";
   staticSites = lib.filterAttrs (_: site: site.enable) {
@@ -20,6 +24,10 @@ in
   age = {
     identityPaths = [ config.ssh-host.hostKeyPath ];
     secrets = {
+      lanser-i2pd-wireguard-config = {
+        file = secretPath "vpn_P2PCH1196.conf.age";
+        mode = "0400";
+      };
       lanser-torrenting-wireguard-config = {
         file = secretPath "vpn_P2PUSCA560.conf.age";
         mode = "0400";
@@ -48,11 +56,6 @@ in
   auto-login.user = username;
 
   services.bootvine.enable = true;
-
-  networking.firewall.interfaces.${config.networking.defaultGateway.interface} = {
-    allowedTCPPorts = [ ports.i2pd ];
-    allowedUDPPorts = [ ports.i2pd ];
-  };
 
   nixpkgs.overlays = [ inputs.self.overlays.unar-gnustep ];
 
@@ -211,6 +214,18 @@ in
     allowedIngress = [ lan.cidr ];
   };
 
+  vpnNamespaces.wgi2p = lib.mkIf config.services.i2pd.enable {
+    enable = true;
+    wireguardConfigFile = config.age.secrets.lanser-i2pd-wireguard-config.path;
+    # Separate bridge subnets from wgp2p's default /24 and /64.
+    bridgeAddress = "192.168.16.5";
+    namespaceAddress = "192.168.16.1";
+    bridgeAddressIPv6 = "fd93:9701:1d00:1::1";
+    namespaceAddressIPv6 = "fd93:9701:1d00:1::2";
+    vpn.allowedTCPPorts = [ ports.i2pd ];
+    vpn.allowedUDPPorts = [ ports.i2pd ];
+  };
+
   # Vault brings the sites online, not Caddy. Late mounts propagate into
   # the proxy's namespace at /srv/www while /mnt stays hidden.
   systemd.mounts = lib.mapAttrsToList (name: site: {
@@ -223,66 +238,100 @@ in
     after = [ vaultUnit "nas-detach.service" ];
   }) staticSites;
 
-  systemd.services = {
-    # Keep the console password out of the store and the forwarded journal.
-    i2pd-console-password = {
-      requiredBy = [ "i2pd.service" ];
-      before = [ "i2pd.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        RuntimeDirectory = "i2pd-console";
-        RuntimeDirectoryMode = "0700";
-        UMask = "0077";
+  # SSH targets host loopback. Pass each listening socket to a proxy
+  # inside wgi2p so neither API needs to listen on the bridge.
+  systemd.sockets = lib.mkIf config.services.i2pd.enable (lib.mapAttrs (_: port: {
+    wantedBy = [ "sockets.target" ];
+    listenStreams = [ "127.0.0.1:${toString port}" ];
+  }) i2pdForwards);
+
+  systemd.services = lib.mkMerge [
+    (lib.mkIf config.services.i2pd.enable (lib.mapAttrs (_: port: {
+      requires = [ "i2pd.service" ];
+      after = [ "i2pd.service" ];
+      vpnConfinement = {
+        enable = true;
+        vpnNamespace = "wgi2p";
       };
-      script = ''
-        ${pkgs.openssl}/bin/openssl rand -hex 24 > /run/i2pd-console/password
-      '';
-    };
-    i2pd.serviceConfig.LimitNOFILE = 4096;
-    stream = lib.mkIf config.serve.stream.enable {
-      after = [ "agenix.service" ];
-      restartTriggers = [ (builtins.hashFile "sha256" streamKeys) ];
-      serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
-    };
-    caddy = lib.mkIf config.serve.caddy.enable {
-      serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
-    };
-    headplane = lib.mkIf config.serve.headscale.enable {
-      after = [ "agenix.service" ];
-      restartTriggers = [ (builtins.hashFile "sha256" (secretPath "headplane_cookie-secret.age")) ];
-      # The administrative UI has no reason to inspect the host's NAS shares.
-      serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
-    };
-    dufs = lib.mkIf config.serve.dufs.enable {
-      after = [ "agenix.service" "nas-detach.service" ];
-      # EnvironmentFile is loaded on start, not on credential rotation.
-      restartTriggers = [ (builtins.hashFile "sha256" (secretPath "dufs-auth.env.age")) ];
-    };
-    llm-gateway = lib.mkIf config.serve.llm-gateway.enable {
-      after = [ "agenix.service" "tailscaled.service" ];
-      # LoadCredential is read at service start, not on credential rotation.
-      restartTriggers = [ (builtins.hashFile "sha256" (secretPath "llm-gateway-keys.json.age")) ];
-      # The gateway has no reason to inspect the host's NAS shares.
-      serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
-    };
-    # Hide the NAS mount tree, then expose only each workload's data. Bind at
-    # the original paths so Jellyfin's local alias symlinks continue to work.
-    jellyfin = lib.mkIf config.serve.jellyfin.enable {
-      after = lib.optional config.serve.jellyfin.libraryBuilder.enable "nas-detach.service";
       serviceConfig = {
-        TemporaryFileSystem = [ "/mnt:ro" ];
-        BindReadOnlyPaths = [ config.serve.jellyfin.libraryBuilder.source ];
+        DynamicUser = true;
+        RestrictAddressFamilies = [ "AF_INET" "AF_UNIX" ];
+        ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString port}";
       };
-    };
-    qbittorrent = lib.mkIf config.serve.torrenting.enable {
-      after = [ "nas-detach.service" ];
-      serviceConfig = {
-        TemporaryFileSystem = [ "/mnt:ro" ];
-        BindPaths = config.serve.torrenting.workspacePaths;
+    }) i2pdForwards))
+    {
+      # Keep the console password out of the store and the forwarded journal.
+      i2pd-console-password = {
+        requiredBy = [ "i2pd.service" ];
+        before = [ "i2pd.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          RuntimeDirectory = "i2pd-console";
+          RuntimeDirectoryMode = "0700";
+          UMask = "0077";
+        };
+        script = ''
+          ${pkgs.openssl}/bin/openssl rand -hex 24 > /run/i2pd-console/password
+        '';
       };
-    };
-  };
+      i2pd = lib.mkIf config.services.i2pd.enable {
+        after = [ "wgi2p-tunnel.service" ];
+        vpnConfinement = {
+          enable = true;
+          vpnNamespace = "wgi2p";
+        };
+        serviceConfig = {
+          LimitNOFILE = 4096;
+          CapabilityBoundingSet = "";
+          RestrictNamespaces = true;
+          TemporaryFileSystem = [ "/mnt:ro" ];
+        };
+      };
+      stream = lib.mkIf config.serve.stream.enable {
+        after = [ "agenix.service" ];
+        restartTriggers = [ (builtins.hashFile "sha256" streamKeys) ];
+        serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
+      };
+      caddy = lib.mkIf config.serve.caddy.enable {
+        serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
+      };
+      headplane = lib.mkIf config.serve.headscale.enable {
+        after = [ "agenix.service" ];
+        restartTriggers = [ (builtins.hashFile "sha256" (secretPath "headplane_cookie-secret.age")) ];
+        # The administrative UI has no reason to inspect the host's NAS shares.
+        serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
+      };
+      dufs = lib.mkIf config.serve.dufs.enable {
+        after = [ "agenix.service" "nas-detach.service" ];
+        # EnvironmentFile is loaded on start, not on credential rotation.
+        restartTriggers = [ (builtins.hashFile "sha256" (secretPath "dufs-auth.env.age")) ];
+      };
+      llm-gateway = lib.mkIf config.serve.llm-gateway.enable {
+        after = [ "agenix.service" "tailscaled.service" ];
+        # LoadCredential is read at service start, not on credential rotation.
+        restartTriggers = [ (builtins.hashFile "sha256" (secretPath "llm-gateway-keys.json.age")) ];
+        # The gateway has no reason to inspect the host's NAS shares.
+        serviceConfig.TemporaryFileSystem = [ "/mnt:ro" ];
+      };
+      # Hide the NAS mount tree, then expose only each workload's data. Bind at
+      # the original paths so Jellyfin's local alias symlinks continue to work.
+      jellyfin = lib.mkIf config.serve.jellyfin.enable {
+        after = lib.optional config.serve.jellyfin.libraryBuilder.enable "nas-detach.service";
+        serviceConfig = {
+          TemporaryFileSystem = [ "/mnt:ro" ];
+          BindReadOnlyPaths = [ config.serve.jellyfin.libraryBuilder.source ];
+        };
+      };
+      qbittorrent = lib.mkIf config.serve.torrenting.enable {
+        after = [ "nas-detach.service" ];
+        serviceConfig = {
+          TemporaryFileSystem = [ "/mnt:ro" ];
+          BindPaths = config.serve.torrenting.workspacePaths;
+        };
+      };
+    }
+  ];
 
   services = {
     i2pd = {
@@ -290,7 +339,7 @@ in
       gracefulShutdown = true;
       settings = {
         port = ports.i2pd;
-        bandwidth = 6000; # KiB/s, roughly 49 Mbit/s in each direction.
+        bandwidth = 8192; # KiB/s, 8 MiB/s in each direction.
         share = 80;
         floodfill = false;
         upnp.enabled = false;
