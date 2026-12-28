@@ -49,6 +49,11 @@ in
 
   services.bootvine.enable = true;
 
+  networking.firewall.interfaces.${config.networking.defaultGateway.interface} = {
+    allowedTCPPorts = [ ports.i2pd ];
+    allowedUDPPorts = [ ports.i2pd ];
+  };
+
   nixpkgs.overlays = [ inputs.self.overlays.unar-gnustep ];
 
   environment.systemPackages = with pkgs; [
@@ -219,6 +224,22 @@ in
   }) staticSites;
 
   systemd.services = {
+    # Keep the console password out of the store and the forwarded journal.
+    i2pd-console-password = {
+      requiredBy = [ "i2pd.service" ];
+      before = [ "i2pd.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        RuntimeDirectory = "i2pd-console";
+        RuntimeDirectoryMode = "0700";
+        UMask = "0077";
+      };
+      script = ''
+        ${pkgs.openssl}/bin/openssl rand -hex 24 > /run/i2pd-console/password
+      '';
+    };
+    i2pd.serviceConfig.LimitNOFILE = 4096;
     stream = lib.mkIf config.serve.stream.enable {
       after = [ "agenix.service" ];
       restartTriggers = [ (builtins.hashFile "sha256" streamKeys) ];
@@ -264,6 +285,37 @@ in
   };
 
   services = {
+    i2pd = {
+      enable = true;
+      gracefulShutdown = true;
+      settings = {
+        port = ports.i2pd;
+        bandwidth = 6000; # KiB/s, roughly 49 Mbit/s in each direction.
+        share = 80;
+        floodfill = false;
+        upnp.enabled = false;
+        certsdir = "${config.services.i2pd.package.src}/contrib/certificates";
+        reseed.verify = true;
+
+        # Forward these over SSH. SAM has no client authentication.
+        sam = {
+          enabled = true;
+          address = "127.0.0.1";
+          port = ports.i2pd-sam;
+          portudp = ports.i2pd-sam-udp;
+        };
+        http = {
+          enabled = true;
+          address = "127.0.0.1";
+          port = ports.i2pd-console;
+          auth = true;
+          pass._secret = "/run/i2pd-console/password";
+        };
+        httpproxy.enabled = false;
+        socksproxy.enabled = false;
+      };
+    };
+
     tailscale.port = ports.tailscale;
     prometheus.port = ports.prometheus;
     headscale.port = ports.headscale;

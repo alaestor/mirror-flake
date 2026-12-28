@@ -53,6 +53,7 @@
       forgejo-ssh-public = 38502;
       grafana = 3030;
       stream-media = 8189; # WebRTC ICE over UDP and TCP
+      i2pd = 27483; # NTCP2 over TCP and SSU2 over UDP
 
       # Local backends.
       alloy-http = 12345;
@@ -61,6 +62,9 @@
       grafana-backend = 3031;
       headplane = 3000;
       headscale = 8092;
+      i2pd-console = 7070;
+      i2pd-sam = 7656;
+      i2pd-sam-udp = 7655;
       jellyfin = 8096;
       llm-gateway = 8088;
       loki = 3101;
