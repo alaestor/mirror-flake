@@ -48,6 +48,16 @@ in
     let
       cfg = config.serve.stream;
       media = "${cfg.mediaAddress}:${toString cfg.mediaPort}";
+      ipv4 = value:
+        let octets = lib.splitString "." value;
+        in lib.length octets == 4 && lib.all (s:
+          builtins.match "0|[1-9][0-9]{0,2}" s != null && lib.toInt s <= 255
+        ) octets;
+      validHost = value: ipv4 value || (
+        builtins.stringLength value <= 253 && builtins.match "[0-9.]+" value == null
+        && lib.all (s: builtins.match "[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?" s != null)
+          (lib.splitString "." value)
+      );
       relay = pkgs.writeText "stream-mediamtx.yml" (
         builtins.toJSON {
           rtsp = false;
@@ -63,7 +73,7 @@ in
           webrtcLocalUDPAddress = media;
           webrtcLocalTCPAddress = media;
           webrtcIPsFromInterfaces = false;
-          webrtcAdditionalHosts = [ cfg.mediaAddress ] ++ cfg.additionalHosts;
+          webrtcAdditionalHosts = cfg.additionalHosts;
           # The gateway injects a fresh password into the child's environment.
           authInternalUsers = [
             {
@@ -101,12 +111,13 @@ in
         signalingPort = lib.mkOption { type = lib.types.port; };
         mediaPort = lib.mkOption { type = lib.types.port; };
         mediaAddress = lib.mkOption {
-          type = lib.types.nonEmptyStr;
+          type = lib.types.addCheck lib.types.str (s: ipv4 s && s != "0.0.0.0");
           default = "127.0.0.1";
         };
         additionalHosts = lib.mkOption {
-          type = lib.types.listOf lib.types.nonEmptyStr;
-          default = [ ];
+          type = lib.types.nonEmptyListOf (lib.types.addCheck lib.types.str validHost);
+          default = [ cfg.mediaAddress ];
+          description = "ICE candidates to advertise, independent of the IPv4 bind address.";
         };
         idleSeconds = lib.mkOption {
           type = lib.types.ints.positive;
@@ -116,6 +127,12 @@ in
       };
 
       config = lib.mkIf cfg.enable {
+        assertions = [
+          {
+            assertion = lib.length (lib.unique [ cfg.port cfg.apiPort cfg.signalingPort cfg.mediaPort ]) == 4;
+            message = "Stream requires distinct gateway, API, signaling and ICE ports.";
+          }
+        ];
         webrtcSender.enable = lib.mkDefault true;
         serviceHardening.units.stream = { };
         systemd.services.stream = {

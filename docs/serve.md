@@ -219,7 +219,16 @@ the consuming host or service owns deployment to a runtime path.
 session requests. Overwrite `X-Real-IP` at the proxy for rate limiting. Keep
 MediaMTX signaling and control on loopback; only the application knows the
 per-start relay credential. Do not expose the relay's built-in player or API.
-Treat other scripts served on the same origin as trusted.
+Use a dedicated HTTPS hostname with no other applications on any port:
+cookies are host-only but ports do not isolate them. Keep the old Jellyfin
+origin separate; never redirect credentials or invitation fragments.
+
+For the cutover, confirm DNS and Caddy certificate issuance for
+`stream.shota.zip`. Distribute fresh links under `https://stream.shota.zip/stream/`,
+sign back in and replace both the OBS endpoint (append `whip`) and bearer.
+`mediaAddress` binds ICE; `additionalHosts` advertises candidates. Keep the
+LAN candidate alongside the public name until actual OBS publication and
+LAN/WAN playback have been checked over UDP and TCP.
 
 The only persistent state is a runtime JSON file supplied through
 `serve.stream.keysFile` and systemd credentials. Encrypt it with agenix and

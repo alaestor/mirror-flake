@@ -44,7 +44,7 @@ class Backend(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_POST = do_GET
+    do_POST = do_PATCH = do_DELETE = do_GET
 
     def log_message(self, *args):
         pass
@@ -139,9 +139,13 @@ with contextlib.ExitStack() as stack:
         with serving(source) as port:
             for path in ["/stream/", "/stream/manage/open", "/stream/whip", "/stream/whip/session", "/stream/id/whep/session"]:
                 headers = {"Authorization": "Bearer fixture", "X-Real-IP": "192.0.2.10"}
-                assert request(port, "shota.zip", path, "POST", headers) == (
-                    200, f"backend:stream:POST:{path}"
-                )
+                methods = ["PATCH", "DELETE"] if path.endswith("/session") else ["POST"]
+                for method in methods:
+                    assert request(port, "stream.shota.zip", path, method, headers) == (
+                        200, f"backend:stream:{method}:{path}"
+                    )
+                    assert "backend:stream" not in request(port, "shota.zip", path, method, headers)[1]
+            assert request(port, "stream.shota.zip", "/")[0] == 404
             for path in ["/admin", "/admin/", "/admin/settings"]:
                 status, body = request(port, "headscale.0x04.cc", path)
                 assert status == (200 if name == "allowed" else 403), (name, path, status, body)

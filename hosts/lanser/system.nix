@@ -130,6 +130,7 @@ in
       signalingPort = ports.stream-signaling;
       mediaPort = ports.stream-media;
       mediaAddress = lan.reservations.lanser;
+      additionalHosts = [ lan.reservations.lanser ];
     };
     caddy = {
       enable = true;

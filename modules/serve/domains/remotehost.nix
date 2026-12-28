@@ -9,6 +9,7 @@
       dufsEnabled = config.serve.dufs.enable;
       jellyfinEnabled = config.serve.jellyfin.enable;
       stream = config.serve.stream;
+      streamHost = "stream.${domain.secondary}";
       publicHttpEnabled = dufsEnabled || jellyfinEnabled || stream.enable;
       jellyfinProxy = "reverse_proxy localhost:${toString jellyfin.port}";
       dufs = config.serve.dufs;
@@ -29,7 +30,7 @@
       ];
 
       config = {
-        serve.stream.additionalHosts = lib.mkIf stream.enable [ domain.secondary ];
+        serve.stream.additionalHosts = lib.mkIf stream.enable [ streamHost ];
         networking.firewall.allowedTCPPorts =
           lib.optionals publicHttpEnabled [
             ports.caddy-http
@@ -58,16 +59,27 @@
         }
         // lib.optionalAttrs jellyfinEnabled {
           "jellyfin.${domain.primary}, jellyfin.${domain.primary}:${jellyfinAltPort}, ${domain.secondary}:${jellyfinAltPort}".extraConfig = jellyfinProxy;
+          "${domain.secondary}".extraConfig = ''
+            respond /stream/* 410
+            ${jellyfinProxy}
+          '';
         }
-        // lib.optionalAttrs (stream.enable || jellyfinEnabled) {
-          "${domain.secondary}".extraConfig = lib.optionalString stream.enable ''
-            redir /stream /stream/ 308
-            handle /stream/* {
-              reverse_proxy 127.0.0.1:${toString stream.port} {
-                header_up X-Real-IP {remote_host}
+        // lib.optionalAttrs stream.enable {
+          "${streamHost}" = {
+            logFormat = "output discard";
+            extraConfig = ''
+              handle_errors {
+                respond 502
               }
-            }
-          '' + (if jellyfinEnabled then jellyfinProxy else "respond 404");
+              redir /stream /stream/ 308
+              handle /stream/* {
+                reverse_proxy 127.0.0.1:${toString stream.port} {
+                  header_up X-Real-IP {remote_host}
+                }
+              }
+              respond 404
+            '';
+          };
         };
       };
     };

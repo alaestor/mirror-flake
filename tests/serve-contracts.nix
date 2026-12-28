@@ -813,15 +813,19 @@ let
     {
       assertion = streamOnly.networking.firewall.allowedTCPPorts == [ 80 443 18189 ]
         && streamOnly.networking.firewall.allowedUDPPorts == [ 18189 ]
-        && lib.hasInfix "reverse_proxy 127.0.0.1:18889" streamOnly.services.caddy.virtualHosts."shota.zip".extraConfig;
+        && lib.hasInfix "reverse_proxy 127.0.0.1:18889" streamOnly.services.caddy.virtualHosts."stream.shota.zip".extraConfig;
       message = "stream-only ingress must route to the gateway and open only HTTPS, HTTP and ICE";
     }
     {
-      assertion = let route = streamWithJellyfin.services.caddy.virtualHosts."shota.zip".extraConfig;
+      assertion = let
+          hosts = streamWithJellyfin.services.caddy.virtualHosts;
+          route = hosts."stream.shota.zip".extraConfig;
         in lib.hasInfix "handle /stream/*" route
           && lib.hasInfix "reverse_proxy 127.0.0.1:18889" route
-          && lib.hasInfix "reverse_proxy localhost:8096" route
-          && streamWithJellyfin.serve.stream.additionalHosts == [ "shota.zip" ];
+          && !lib.hasInfix "localhost:8096" route
+          && lib.hasInfix "reverse_proxy localhost:8096" hosts."shota.zip".extraConfig
+          && !lib.hasInfix ":18889" hosts."shota.zip".extraConfig
+          && streamWithJellyfin.serve.stream.additionalHosts == [ "stream.shota.zip" ];
       message = "stream ingress must delegate authentication to the gateway while preserving Jellyfin";
     }
     {
