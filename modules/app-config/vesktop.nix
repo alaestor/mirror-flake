@@ -91,7 +91,13 @@
         "UserVoiceShow"
         "VoiceChatDoubleClick"
         "VoiceDownload"
-      ] (_: { enabled = lib.mkDefault true; });
+      ] (_: { enabled = lib.mkDefault true; })
+      // {
+        MessageLogger = {
+          enabled = lib.mkDefault true;
+          inlineEdits = lib.mkDefault false;
+        };
+      };
 
       config.package = pkgs.vesktop.override {
         withSystemVencord = true;
