@@ -23,6 +23,7 @@ import (
 // for convenience, discard incompatible data instead of migrating it. Never
 // restore management sessions, passwords or open broadcasts from that cache.
 type profile struct {
+	changing                           bool
 	slug, manager, publisher, revision string
 	expires                            time.Time
 	password                           string // Can be prepared before opening; cleared on every teardown.
@@ -70,6 +71,8 @@ type roomMetrics struct {
 }
 
 type app struct {
+	pathsMu     sync.Mutex // serialize lifecycle snapshots and path mutations, never normal traffic
+	fatal       chan error
 	webDir      string
 	mu          sync.Mutex
 	keys        hostKeys
@@ -84,7 +87,7 @@ type app struct {
 
 func newApp(keys hostKeys, m *media, idle time.Duration) *app {
 	return &app{
-		keys: keys, profiles: map[string]*profile{}, rooms: map[string]*room{},
+		fatal: make(chan error, 1), keys: keys, profiles: map[string]*profile{}, rooms: map[string]*room{},
 		relay: m, idle: idle, attempts: map[string]int{},
 	}
 }
@@ -96,20 +99,35 @@ func (a *app) remove(id string) error {
 	a.rooms[id].host.password = ""
 	a.rooms[id].host.revision = rand.Text()
 	delete(a.rooms, id)
+	return a.deletePath(path)
+}
+
+// Called with pathsMu and mu held, in that order. The room is already
+// inaccessible. Do not block other profiles while the relay disconnects it.
+func (a *app) deletePath(path string) error {
+	a.mu.Unlock()
+	defer a.mu.Lock()
 	return a.relay.control("DELETE", "config/paths/delete/"+path, nil)
 }
 
 func (a *app) refresh(now time.Time) error {
+	a.pathsMu.Lock()
+	defer a.pathsMu.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.rooms) == 0 {
 		a.failedPolls = 0
 		return nil
 	}
+	a.mu.Unlock()
 	paths, err := a.relay.paths()
+	a.mu.Lock()
 	// Never apply a partial snapshot or infer a disconnect from an API outage.
 	snapshot := make(map[string]pathState, len(paths))
 	for _, p := range paths {
+		if _, dup := snapshot[p.Name]; dup {
+			err = errors.New("duplicate path in MediaMTX snapshot")
+		}
 		snapshot[p.Name] = p
 	}
 	for _, room := range a.rooms {
@@ -143,7 +161,7 @@ func (a *app) refresh(now time.Time) error {
 	return nil
 }
 
-func cookie(w http.ResponseWriter, id, name, value string) {
+func cookie(id, name, value string) *http.Cookie {
 	c := &http.Cookie{Name: "__Secure-stream-" + name, Value: value, Path: "/stream/" + id, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
 	if name == "manager" {
 		c.MaxAge = 86400
@@ -151,7 +169,7 @@ func cookie(w http.ResponseWriter, id, name, value string) {
 			c.MaxAge = -1
 		}
 	}
-	http.SetCookie(w, c)
+	return c
 }
 
 func credential(r *http.Request, name string) string {
@@ -160,6 +178,26 @@ func credential(r *http.Request, name string) string {
 		return ""
 	}
 	return c.Value
+}
+
+type result struct {
+	status int
+	body   any
+	cookie *http.Cookie
+}
+
+func failure(status int) result { return result{status: status} }
+func success(body any) result   { return result{body: body} }
+
+func (res result) write(w http.ResponseWriter) {
+	if res.status != 0 {
+		w.WriteHeader(res.status)
+		return
+	}
+	if res.cookie != nil {
+		http.SetCookie(w, res.cookie)
+	}
+	reply(w, res.body)
 }
 
 func reply(w http.ResponseWriter, v any) {
@@ -221,11 +259,10 @@ func (a *app) randomSlug() string {
 	}
 }
 
-func (a *app) login(w http.ResponseWriter, token string) {
+func (a *app) login(token string) result {
 	owner, ok := a.keys[sha512.Sum512([]byte(token))]
 	if !ok || !validHostToken.MatchString(token) {
-		w.WriteHeader(401)
-		return
+		return failure(401)
 	}
 	p := a.profiles[owner]
 	if p == nil {
@@ -234,8 +271,7 @@ func (a *app) login(w http.ResponseWriter, token string) {
 	}
 	p.manager = rand.Text()
 	p.expires = time.Now().Add(24 * time.Hour)
-	cookie(w, "manage", "manager", p.manager)
-	reply(w, true)
+	return result{body: true, cookie: cookie("manage", "manager", p.manager)}
 }
 
 func (a *app) manager(r *http.Request) *profile {
@@ -263,72 +299,75 @@ func (a *app) action(w http.ResponseWriter, r *http.Request, id, op string) {
 		w.WriteHeader(400)
 		return
 	}
+	res := a.perform(r, id, op, input)
+	if path, ok := res.body.(metricsPath); ok {
+		a.serveMetrics(w, string(path))
+		return
+	}
+	res.write(w)
+}
+
+type metricsPath string
+
+func (a *app) perform(r *http.Request, id, op string, input actionInput) result {
+	if id == "manage" && (op == "open" || op == "end") {
+		a.pathsMu.Lock()
+		defer a.pathsMu.Unlock()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if (id == "" || op == "join") && a.limited(clientIP(r)) {
-		w.WriteHeader(429)
-		return
+		return failure(429)
 	}
 	if id == "" {
 		if input.Password != nil || input.Slug != nil {
-			w.WriteHeader(400)
-			return
+			return failure(400)
 		}
-		a.login(w, input.Token)
-		return
+		return a.login(input.Token)
 	}
 	room := a.rooms[id]
 	if id == "manage" {
 		p := a.manager(r)
 		if p == nil {
-			w.WriteHeader(401)
-			return
+			return failure(401)
 		}
 		room = a.rooms[p.slug]
 		if op != "metrics" {
 			if op != "status" && r.Header.Get("If-Match") != p.revision {
-				w.WriteHeader(412)
-				return
+				return failure(412)
 			}
-			a.manage(w, p, room, op, input)
-			return
+			if p.changing && op != "status" {
+				return failure(409)
+			}
+			return a.manage(p, room, op, input)
 		}
 		if room == nil {
-			w.WriteHeader(409)
-			return
+			return failure(409)
 		}
 	} else {
 		if room == nil {
-			w.WriteHeader(401)
-			return
+			return failure(401)
 		}
 		if op == "join" {
-			room.join(w, input.Password)
-			return
+			return room.join(input.Password)
 		}
 		if !room.viewers[credential(r, "viewer")] {
-			w.WriteHeader(401)
-			return
+			return failure(401)
 		}
 		if op == "status" {
-			reply(w, map[string]bool{"live": room.offlineSince.IsZero()})
-			return
+			return success(map[string]bool{"live": room.offlineSince.IsZero()})
 		}
 		if op != "metrics" {
-			w.WriteHeader(401)
-			return
+			return failure(401)
 		}
 	}
 	// The immutable relay path remains scoped to this broadcast after unlock.
-	a.mu.Unlock()
-	defer a.mu.Lock()
-	a.serveMetrics(w, room.relayPath)
+	return success(metricsPath(room.relayPath))
 }
 
-func (room *room) join(w http.ResponseWriter, password *string) {
+func (room *room) join(password *string) result {
 	if password == nil {
-		w.WriteHeader(401)
-		return
+		return failure(401)
 	}
 	got := sha256.Sum256([]byte(*password))
 	want := sha256.Sum256([]byte(room.host.password))
@@ -340,26 +379,22 @@ func (room *room) join(w http.ResponseWriter, password *string) {
 		}
 	}
 	if invite == "" && (room.host.password == "" || subtle.ConstantTimeCompare(want[:], got[:]) != 1) {
-		w.WriteHeader(401)
-		return
+		return failure(401)
 	}
 	if len(room.viewers) >= 1000 {
-		w.WriteHeader(429)
-		return
+		return failure(429)
 	}
 	delete(room.invites, invite)
 	session := rand.Text()
 	room.viewers[session] = true
-	cookie(w, room.host.slug, "viewer", session)
-	reply(w, true)
+	return result{body: true, cookie: cookie(room.host.slug, "viewer", session)}
 }
 
-func (a *app) manage(w http.ResponseWriter, p *profile, active *room, op string, input actionInput) {
+func (a *app) manage(p *profile, active *room, op string, input actionInput) result {
 	needsClosed := op == "slug" || op == "rotate" || op == "open"
 	needsOpen := op == "invite" || op == "revoke" || op == "invitation" || op == "end"
 	if (needsClosed && active != nil) || (needsOpen && active == nil) {
-		w.WriteHeader(409)
-		return
+		return failure(409)
 	}
 
 	switch op {
@@ -381,60 +416,59 @@ func (a *app) manage(w http.ResponseWriter, p *profile, active *room, op string,
 				state["idleSeconds"] = a.idle.Seconds()
 			}
 		}
-		reply(w, state)
-		return
+		return success(state)
 	case "logout":
 		p.manager = ""
-		cookie(w, "manage", "manager", "")
+		return result{body: true, cookie: cookie("manage", "manager", "")}
 	case "bearer":
-		reply(w, p.publisher)
-		return
+		return success(p.publisher)
 	case "shared":
-		reply(w, p.password)
-		return
+		return success(p.password)
 	case "invitation":
 		code, ok := active.invites[input.Invite]
 		if !ok {
-			w.WriteHeader(409)
-			return
+			return failure(409)
 		}
-		reply(w, code)
-		return
+		return success(code)
 	case "password":
 		if input.Password == nil {
-			w.WriteHeader(400)
-			return
+			return failure(400)
 		}
 		if n := utf8.RuneCountInString(*input.Password); n != 0 && (n < 12 || n > 256) {
-			w.WriteHeader(400)
-			return
+			return failure(400)
 		}
 		p.password = *input.Password
 	case "slug":
 		if input.Slug == nil || (*input.Slug != "" && !validSlug.MatchString(*input.Slug)) {
-			w.WriteHeader(400)
-			return
+			return failure(400)
 		}
 		slug := *input.Slug
 		if slug == "" {
 			slug = a.randomSlug()
 		}
 		if slug != p.slug && a.reserved(slug) {
-			w.WriteHeader(409)
-			return
+			return failure(409)
 		}
 		p.slug = slug
 	case "rotate":
 		p.publisher = rand.Text()
 	case "open":
 		if len(a.rooms) >= 100 {
-			w.WriteHeader(429)
-			return
+			return failure(429)
 		}
 		path := rand.Text()
-		if err := a.relay.control("POST", "config/paths/add/"+path, nil); err != nil {
-			w.WriteHeader(503)
-			return
+		p.changing = true
+		a.mu.Unlock()
+		err := a.relay.control("POST", "config/paths/add/"+path, nil)
+		a.mu.Lock()
+		p.changing = false
+		if err != nil {
+			// An unacknowledged POST might have committed. Never leave an
+			// untracked broadcast alive if cleanup cannot be confirmed.
+			if err := a.deletePath(path); err != nil {
+				a.stop(err)
+			}
+			return failure(503)
 		}
 		a.rooms[p.slug] = &room{
 			host: p, relayPath: path, offlineSince: time.Now(),
@@ -442,22 +476,21 @@ func (a *app) manage(w http.ResponseWriter, p *profile, active *room, op string,
 		}
 	case "end":
 		if err := a.remove(p.slug); err != nil {
-			log.Fatalf("could not terminate room: %v", err)
+			a.stop(err)
+			return failure(503)
 		}
+		return success(true)
 	case "revoke":
 		if active.invites[input.Invite] == "" {
-			w.WriteHeader(409)
-			return
+			return failure(409)
 		}
 		delete(active.invites, input.Invite)
 	case "invite":
 		if p.password != "" {
-			w.WriteHeader(409)
-			return
+			return failure(409)
 		}
 		if len(active.invites) >= 100 {
-			w.WriteHeader(429)
-			return
+			return failure(429)
 		}
 		var b [10]byte
 		rand.Read(b[:])
@@ -465,14 +498,19 @@ func (a *app) manage(w http.ResponseWriter, p *profile, active *room, op string,
 		id := rand.Text()
 		active.invites[id] = code
 		p.revision = rand.Text()
-		reply(w, id)
-		return
+		return success(id)
 	default:
-		w.WriteHeader(404)
-		return
+		return failure(404)
 	}
 	p.revision = rand.Text()
-	reply(w, true)
+	return success(true)
+}
+
+func (a *app) stop(err error) {
+	select {
+	case a.fatal <- err:
+	default:
+	}
 }
 
 func (a *app) serveMetrics(w http.ResponseWriter, id string) {

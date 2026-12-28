@@ -283,7 +283,11 @@ exception. Authenticated viewers can inspect telemetry at
 With rooms open the gateway samples the private relay API every two seconds.
 A missing or incomplete snapshot preserves the last known state. Three
 consecutive failures or a single failed path deletion stop the gateway and
-trigger a unit restart. By default a room expires after ten minutes without
+trigger a unit restart. Path changes serialize with lifecycle snapshots,
+but a slow control request does not block unrelated status or admission.
+An unacknowledged open requires confirmed deletion or the same restart.
+The gateway binds before spawning MediaMTX and reaps it on shutdown,
+including in the standalone preview. By default a room expires after ten minutes without
 a live publisher, including before the first broadcast. Ending or expiring
 a room disconnects participants and clears the password, invitations and
 viewer grants. The slug and bearer survive until changed or the service

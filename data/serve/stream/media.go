@@ -60,6 +60,20 @@ type pathState struct {
 	InboundFramesInError uint64            `json:"inboundFramesInError"`
 }
 
+// Missing or null online is not an explicit offline report.
+func (p *pathState) UnmarshalJSON(data []byte) error {
+	type fields pathState
+	v := struct {
+		*fields
+		Online *bool `json:"online"`
+	}{fields: (*fields)(p)}
+	if json.Unmarshal(data, &v) != nil || v.Online == nil || p.Name == "" || p.Readers == nil {
+		return errors.New("incomplete path state")
+	}
+	p.Online = *v.Online
+	return nil
+}
+
 type webrtcSession struct {
 	Created                   time.Time `json:"created"`
 	PeerConnectionEstablished bool      `json:"peerConnectionEstablished"`

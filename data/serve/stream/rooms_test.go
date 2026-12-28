@@ -422,7 +422,7 @@ func TestPublisherGrace(t *testing.T) {
 		minute int
 		online bool
 	}{{1, true}, {30, true}, {31, false}, {40, true}, {41, false}, {50, false}, {51, false}} {
-		states <- pathState{Name: a.rooms[id].relayPath, Online: step.online}
+		states <- pathState{Readers: []json.RawMessage{}, Name: a.rooms[id].relayPath, Online: step.online}
 		if err := a.refresh(now.Add(time.Duration(step.minute) * time.Minute)); err != nil {
 			t.Fatal(err)
 		}
@@ -457,8 +457,11 @@ func TestSnapshotRecovery(t *testing.T) {
 		}
 	})
 	id, manager := openRoom(t, a)
-	live := fmt.Sprintf(`{"items":[{"name":%q,"online":true}]}`, a.rooms[id].relayPath)
-	for i, body := range []string{live, "", live, "", `{"items":[]}`, ""} {
+	path := a.rooms[id].relayPath
+	live := fmt.Sprintf(`{"items":[{"name":%q,"readers":[],"online":true}]}`, path)
+	missing := fmt.Sprintf(`{"items":[{"name":%q,"readers":[]}]}`, path)
+	dup := fmt.Sprintf(`{"items":[{"name":%q,"readers":[],"online":false},{"name":%q,"readers":[],"online":true}]}`, path, path)
+	for i, body := range []string{live, "", live, missing, dup, `{"items":[]}`} {
 		snapshots <- body
 		err := a.refresh(time.Now())
 		if (err != nil) != (i == 5) {
@@ -481,7 +484,7 @@ func TestFailedExpiryIsFatal(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"items": []pathState{<-snapshot}})
 	})
 	id, _ := openRoom(t, a)
-	snapshot <- pathState{Name: a.rooms[id].relayPath}
+	snapshot <- pathState{Readers: []json.RawMessage{}, Name: a.rooms[id].relayPath}
 	if err := a.refresh(time.Now().Add(a.idle)); err == nil {
 		t.Fatal("failed revocation treated as a transient snapshot failure")
 	}
@@ -690,5 +693,48 @@ func TestStaleMutation(t *testing.T) {
 	stale(m, "password", opened.Revision, `{"password":"old password"}`)
 	if s := status(t, a, m); !s.Open || s.Shared {
 		t.Fatal("changed new room")
+	}
+}
+
+func TestOpenLostAcknowledgement(t *testing.T) {
+	for _, deleted := range []bool{true, false} {
+		a := fixture(t, nil)
+		m, other := login(t, a, token), login(t, a, token+"2")
+		started, release := make(chan struct{}), make(chan struct{})
+		cleaned := make(chan string, 1)
+		relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" {
+				close(started)
+				<-release
+				w.WriteHeader(503)
+				return
+			}
+			cleaned <- r.URL.Path
+			if !deleted {
+				w.WriteHeader(503)
+			}
+		}))
+		defer relay.Close()
+		a.relay.api = relay.URL
+		done := make(chan int, 1)
+		go func() { done <- request(a, "POST", "manage/open", "{}", m, "").Code }()
+		<-started
+		poll := make(chan int, 1)
+		go func() { poll <- request(a, "POST", "manage/status", "{}", other, "").Code }()
+		select {
+		case code := <-poll:
+			if code != 200 {
+				t.Error(code)
+			}
+		case <-time.After(time.Second):
+			t.Error("control request blocked another profile")
+		}
+		close(release)
+		if <-done != 503 || len(a.rooms) != 0 || len(cleaned) != 1 || !strings.HasPrefix(<-cleaned, "/v3/config/paths/delete/") {
+			t.Fatal("did not reconcile uncertain path")
+		}
+		if (len(a.fatal) > 0) == deleted {
+			t.Fatal("wrong restart decision")
+		}
 	}
 }

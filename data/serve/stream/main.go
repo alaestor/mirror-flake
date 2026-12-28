@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha512"
 	"encoding/hex"
@@ -10,9 +11,12 @@ import (
 	"flag"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 	"time"
 )
 
@@ -74,35 +78,70 @@ func main() {
 		log.Fatal("invalid stream configuration")
 	}
 
-	// One systemd cgroup: neither process can outlive the other's room state.
 	relay := &media{api: "http://" + cfg.APIAddress, signal: "http://" + cfg.WebRTCAddress, secret: rand.Text(), signingKey: rand.Text()}
-	child := exec.Command(*binary, *config)
-	child.Env = append(os.Environ(), "MTX_AUTHINTERNALUSERS_0_PASS="+relay.secret)
-	child.Stdout = os.Stdout
-	child.Stderr = os.Stderr
-	if err := child.Start(); err != nil {
+	app := newApp(keys, relay, *idle)
+	app.webDir = *webDir
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := app.run(ctx, *listen, *binary, *config); err != nil {
 		log.Fatal(err)
 	}
-	go func() { log.Fatalf("MediaMTX exited: %v", child.Wait()) }()
+}
+
+// The preview has no systemd cgroup. Reap the relay on every return path.
+func (a *app) run(ctx context.Context, listen, binary, config string) error {
+	ln, err := net.Listen("tcp", listen)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	child := exec.Command(binary, config)
+	child.Env = []string{"MTX_AUTHINTERNALUSERS_0_PASS=" + a.relay.secret}
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	if err := child.Start(); err != nil {
+		return err
+	}
+	exited := make(chan struct{})
+	go func() { child.Wait(); close(exited) }()
+	defer func() {
+		child.Process.Kill()
+		<-exited
+	}()
 	for i := 0; ; i++ {
-		_, err := relay.paths()
-		if err == nil {
+		if _, err := a.relay.paths(); err == nil {
 			break
 		}
 		if i >= 50 {
-			log.Fatalf("MediaMTX API unavailable: %v", err)
+			return errors.New("MediaMTX API unavailable")
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-exited:
+			return errors.New("MediaMTX exited during startup")
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	app := newApp(keys, relay, *idle)
-	app.webDir = *webDir
-	go func() {
-		for now := range time.Tick(2 * time.Second) {
-			if err := app.refresh(now); err != nil {
-				log.Fatalf("MediaMTX reconciliation failed: %v", err)
+	server := http.Server{Handler: a, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	defer server.Close()
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(ln) }()
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-exited:
+			return errors.New("MediaMTX exited")
+		case err := <-served:
+			return err
+		case err := <-a.fatal:
+			return err
+		case now := <-tick.C:
+			if err := a.refresh(now); err != nil {
+				return err
 			}
 		}
-	}()
-	server := http.Server{Addr: *listen, Handler: app, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Fatal(server.ListenAndServe())
+	}
 }
