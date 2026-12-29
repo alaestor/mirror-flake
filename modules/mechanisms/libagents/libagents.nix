@@ -283,6 +283,14 @@ let
     # require rollback journaling or a guest-local contribution.
     deepseek.stateDirs = [ ".dsh" ];
 
+    # Freehand's session locks do not exclude a writer on the other side of a share.
+    freehand.localStateDirs = [
+      {
+        directory = ".freehand";
+        size = 4096;
+      }
+    ];
+
     # Settings and conversation cache live here; account authentication may
     # also depend on the vendor's external keyring.
     antigravity.stateDirs = [ ".gemini/antigravity-cli" ];

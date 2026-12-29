@@ -2,7 +2,7 @@
 
 A coding-agent harness is a wrapper around a vendor CLI that decides which
 prompt, tools, and state the agent gets, and where the session runs. The
-`ai-coding` bundle installs all four harnesses regardless of subscriptions.
+`ai-coding` bundle installs harnesses regardless of subscriptions.
 Hosts opt into one shared guest for the bundle. It reduces the damage a bad
 instruction can do to the host; it does **not** isolate sessions from one
 another. Every guest session can use the same writable trees and open sockets.
@@ -447,6 +447,13 @@ report the error. The adapter uses the payload's agent `cwd`, not the hook
 process's directory, when resolving project files. Do not treat the failure
 message as an enforcement boundary.
 
+Freehand keeps credentials, sessions, snapshots and SQLite indexes together
+under `~/.freehand`. Its session lock on a shared tree does not stop a writer
+on the other side, so the guest keeps that directory on a persistent local volume.
+Run `fh login` from a shared project and sign in separately for `fh-native` if
+needed. Both commands pass arguments through to Freehand. The native client
+runs shell commands on the host without asking for approval.
+
 Codex's `~/.codex` is a local-state volume. The sandbox wrapper recreates its
 declarative Home Manager links on entry, while sessions, credentials, and
 SQLite databases remain together on that volume. Host-native Codex keeps using
@@ -569,7 +576,7 @@ general case: an agent forwarded into the guest can use whatever the forwarded
 sockets can do.
 
 It also does not cover every agent-adjacent tool on a host, by design. It
-exists for agentic CLI harnesses run through wrappers (`cc`/`cx`/`ag`/`ds`),
+exists for agentic CLI harnesses run through wrappers (`cc`/`cx`/`ag`/`ds`/`fh`),
 where the whole point is reducing blast radius for a process that runs
 unattended. Zed's built-in agent (`modules/programs/zed.nix`'s
 worktree trust, `modules/aspects/ai-coding-local.nix`'s

@@ -35,6 +35,7 @@ let
         };
         programs.claude-code.package = mockClient "claude";
         programs.codex.package = mockClient "codex";
+        freehand.package = mockClient "freehand";
         agents.projectMounts = [ "/mnt/absent volume" ];
         deepseek-harness = {
           package = mockClient "dsh";
@@ -56,7 +57,7 @@ let
     roles = (import (inputs.self.data.path "programs/codex/agents.nix") { inherit profiles; }).roles;
     shell = agents.fragments.shell pkgs;
   });
-  isolatedNames = [ "cc" "cx" "ag" "ds" ];
+  isolatedNames = [ "cc" "cx" "ag" "ds" "fh" ];
   wrapper = name: pkgs.lib.findFirst (package: package.name == name)
     (throw "Missing installed wrapper: ${name}") cfg.home.packages;
 in
@@ -99,7 +100,7 @@ assert builtins.sort builtins.lessThan guest.stateDirs == map (dir: "${home}/${d
   ".gemini/antigravity-cli"
   ".local/state/agent-directives"
 ];
-assert map (entry: entry.path) guest.localStateDirs == [ "${home}/.codex" ];
+assert map (entry: entry.path) guest.localStateDirs == [ "${home}/.codex" "${home}/.freehand" ];
 pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.git ]; } ''
   ${pkgs.lib.concatMapStringsSep "\n" (name: ''
     ${wrapper name}/bin/${name} --${name}-help > /dev/null
@@ -149,7 +150,7 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   ] if '${name}' == 'ds' else []
   assert call['argv'] == forward + ['--', '${pkgs.coreutils}/bin/env', '--chdir=' + cwd,
       '${wrapper "${name}-native"}/bin/${name}-native', '--', 'two words', "", 'a\nline', '; touch /tmp/never-run'], call
-  expected_herdr = {'cc': 'claude', 'cx': 'codex', 'ag': 'agy', 'ds': None}['${name}']
+  expected_herdr = {'cc': 'claude', 'cx': 'codex', 'ag': 'agy', 'ds': None, 'fh': 'freehand'}['${name}']
   assert call['herdr_agent'] == expected_herdr, call
   assert not pathlib.Path(os.environ['AGENT_TEST_URL']).exists(), 'native fallback'
   PY
@@ -171,6 +172,9 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
     grep -F 'outside every shared root' refused.err
     test ! -e "$AGENT_TEST_ARGS"
   '') isolatedNames}
+
+  ${wrapper "fh-native"}/bin/fh-native --provider anthropic -p 'two words' ""
+  printf '%s\n' --provider anthropic -p 'two words' "" | cmp - "$AGENT_TEST_ARGS"
 
   ag_home="$PWD/ag-guest"
   mkdir "$ag_home"

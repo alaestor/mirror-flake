@@ -30,11 +30,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798327444,
-        "narHash": "sha256-fj66G0N5fl5+NTnFl02Ti2CualI5kvdN4IT0IXGbMxk=",
+        "lastModified": 1798573104,
+        "narHash": "sha256-rzKwgeSlJFoTnFPBGHXW/Q3x5w39w5mqfMeqcDSdkwU=",
         "ref": "refs/heads/main",
-        "rev": "86822e9ab5e51b74424f2c844ca2f7aa5dd75c9b",
-        "revCount": 87,
+        "rev": "a83fe32e2727936eec9bffd676a33b4e6536d0a9",
+        "revCount": 88,
         "type": "git",
         "url": "https://git.0x04.cc/alaestor/pkgs.git"
       },
