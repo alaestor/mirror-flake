@@ -50,6 +50,8 @@ remote_compaction_v2 = false
 workspace_dependencies = false
 
 [tui]
+recap_2026_seen = true
+auto_recap = false
 status_line = ["model-with-reasoning", "context-used", "five-hour-limit", "weekly-limit"]
 status_line_use_colors = true
 
