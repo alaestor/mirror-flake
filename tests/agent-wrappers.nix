@@ -71,6 +71,10 @@ let
   isolatedNames = [ "cc" "cx" "ag" "ds" "fh" ];
   wrapper = name: pkgs.lib.findFirst (package: package.name == name)
     (throw "Missing installed wrapper: ${name}") cfg.home.packages;
+  codexProfile = pkgs.buildEnv {
+    name = "codex-test-profile";
+    paths = builtins.filter (package: package.name == "codex") cfg.home.packages;
+  };
 in
 assert builtins.all (name:
   let
@@ -286,6 +290,17 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   }
   ${wrapper "cx-native"}/bin/cx-native sol
   check_model sol
+  small_prompt='model_instructions_file="${inputs.self.data.path "programs/codex/codex-instructions-small.md"}"'
+  grep -Fx "$small_prompt" "$AGENT_TEST_ARGS"
+  ${codexProfile}/bin/codex debug prompt-input
+  printf '%s\n' -c "$small_prompt" debug prompt-input | cmp - "$AGENT_TEST_ARGS"
+  ${wrapper "cx-native"}/bin/cx-native full small
+  grep -Fx "$small_prompt" "$AGENT_TEST_ARGS"
+  ${wrapper "cx-native"}/bin/cx-native small full
+  if grep '^model_instructions_file=' "$AGENT_TEST_ARGS"; then
+    echo 'cx full must leave base instructions to the model' >&2
+    exit 1
+  fi
   ${wrapper "cx-native"}/bin/cx-native sol terra hi -- terra
   check_model terra terra
   ${wrapper "cx-native"}/bin/cx-native astra hi -- sol
@@ -312,6 +327,7 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   python3 - <<'PY'
   import json, pathlib, tomllib
   config = tomllib.loads(pathlib.Path('guest-home/.codex/config.toml').read_text())
+  assert 'model_instructions_file' not in config, 'shared default overrides cx full'
   assert any(
       entry['path'] == '/home/agent-fixture/.codex/skills/.system/skill-creator/SKILL.md'
       and entry['enabled'] is False

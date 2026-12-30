@@ -19,6 +19,16 @@
         small = self.data.path "programs/codex/codex-instructions-small.md";
       };
 
+      # Codex cannot unset a config.toml path with -c. Keep the default on
+      # each command line so cx full can invoke the package without it.
+      directCodex =
+        let
+          setting = "model_instructions_file=${builtins.toJSON (toString cfg.modelInstructionsFile)}";
+        in
+        lib.hiPrio (pkgs.writeShellScriptBin "codex" ''
+          exec ${lib.getExe codexPackage} -c ${lib.escapeShellArg setting} "$@"
+        '');
+
       cliBase = with pkgs; [
         rtk
         tlrc
@@ -259,7 +269,7 @@
             cxWrappers.native
             cxWrappers.wrapped
             (agents.directives pkgs)
-          ];
+          ] ++ lib.optional (config.programs.codex.enable && cfg.modelInstructionsFile != null) directCodex;
         agents.promptPreview.codex = resolvedPrompts;
 
         programs.codex = {
@@ -287,9 +297,6 @@
                 config_file = lib.mkDefault (toString roleFiles.${name});
               }) subagents.roles;
             }
-            (lib.optionalAttrs (cfg.modelInstructionsFile != null) {
-              model_instructions_file = lib.mkDefault cfg.modelInstructionsFile;
-            })
           ];
         };
       };

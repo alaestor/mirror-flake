@@ -76,6 +76,12 @@ not rewrite API requests or tool output to compress context. RTK is available
 for selected noisy commands; exact source, diffs, and machine-readable output
 must remain unfiltered.
 
+Set `codex.modelInstructionsFile` to choose the default base instructions for
+`codex` and `cx`, or set it to `null` for the model's own instructions.
+`cx small` selects the bundled prompt and `cx full` selects the model's own
+instructions. Keep `model_instructions_file` out of the shared TOML settings:
+the CLI can override a file path but cannot unset it for `full`.
+
 Claude starts with an explicit MCP configuration rather than inheriting stale
 registrations from its auth-bearing state. Its native tool-search and extended
 context settings belong to the Claude wrapper, not to a proxy. Its status line
