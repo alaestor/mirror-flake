@@ -195,16 +195,24 @@
         description = "Whether to install the agent-VM-backed `ag` wrapper alongside `ag-native`.";
       };
 
-      config.home.packages = [ wrappers.native ]
-        ++ lib.optional config.antigravity-cli.enableSandbox wrappers.wrapped;
-      config.agents.promptPreview.antigravity.plain = resolvedPrompt;
-      config.home.file = {
-        ".gemini/config/hooks.json".source = hooks;
-        ".gemini/config/agents/${defaultAgentName}/agent.md".source = defaultAgentFile;
-      }
-      // lib.mapAttrs' (
-        skillName: skillPath:
-        lib.nameValuePair ".gemini/config/skills/${skillName}" { source = skillPath; }
-      ) agents.skills;
+      options.ai-coding.harnesses.antigravity.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the Antigravity harness and its wrappers.";
+      };
+
+      config = lib.mkIf config.ai-coding.harnesses.antigravity.enable {
+        home.packages = [ wrappers.native ]
+          ++ lib.optional config.antigravity-cli.enableSandbox wrappers.wrapped;
+        agents.promptPreview.antigravity.plain = resolvedPrompt;
+        home.file = {
+          ".gemini/config/hooks.json".source = hooks;
+          ".gemini/config/agents/${defaultAgentName}/agent.md".source = defaultAgentFile;
+        }
+        // lib.mapAttrs' (
+          skillName: skillPath:
+          lib.nameValuePair ".gemini/config/skills/${skillName}" { source = skillPath; }
+        ) agents.skills;
+      };
     };
 }

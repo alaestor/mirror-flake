@@ -476,7 +476,13 @@
         };
       };
 
-      config = {
+      options.ai-coding.harnesses.deepseek.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the DeepSeek harness and its wrappers.";
+      };
+
+      config = lib.mkIf config.ai-coding.harnesses.deepseek.enable {
         assertions = [
           {
             assertion = !cfg.subagent.modelSelection.enable || cfg.subagent.modelSelection.allowedModels != [ ];

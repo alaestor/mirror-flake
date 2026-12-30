@@ -41,6 +41,14 @@
         };
       };
 
-      config.home.packages = [ wrappers.native ] ++ lib.optional cfg.enableSandbox wrappers.wrapped;
+      options.ai-coding.harnesses.freehand.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the Freehand harness and its wrappers.";
+      };
+
+      config.home.packages = lib.mkIf config.ai-coding.harnesses.freehand.enable (
+        [ wrappers.native ] ++ lib.optional cfg.enableSandbox wrappers.wrapped
+      );
     };
 }

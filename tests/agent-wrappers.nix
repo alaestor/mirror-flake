@@ -46,6 +46,17 @@ let
     ];
   };
   cfg = configuration.config;
+  disabled = name: (configuration.extendModules {
+    modules = [ { ai-coding.harnesses.${name}.enable = false; } ];
+  }).config;
+  harnessCommands = {
+    claude = "cc";
+    codex = "cx";
+    antigravity = "ag";
+    deepseek = "ds";
+    freehand = "fh";
+  };
+  packageNames = config: map (package: package.name) config.home.packages;
   home = cfg.home.homeDirectory;
   guest = agents.codingVmContributionsFor home;
   resolve = agents.resolveContributions (agents.harnesses // {
@@ -61,6 +72,21 @@ let
   wrapper = name: pkgs.lib.findFirst (package: package.name == name)
     (throw "Missing installed wrapper: ${name}") cfg.home.packages;
 in
+assert builtins.all (name:
+  let
+    command = harnessCommands.${name};
+    names = packageNames (disabled name);
+  in
+  builtins.elem command (packageNames cfg)
+  && builtins.elem "${command}-native" (packageNames cfg)
+  && !(builtins.elem command names)
+  && !(builtins.elem "${command}-native" names)
+  && builtins.all (other:
+    other == name || builtins.elem harnessCommands.${other} names
+  ) (builtins.attrNames harnessCommands)
+) (builtins.attrNames harnessCommands);
+assert !(disabled "claude").programs.claude-code.enable;
+assert !(disabled "codex").programs.codex.enable;
 assert builtins.attrNames cfg.programs.claude-code.settings.hooks == [ "UserPromptSubmit" ];
 assert !(cfg.programs.codex.settings ? hooks && cfg.programs.codex.settings.hooks ? state);
 assert cfg.programs.codex.skills == agents.skills;

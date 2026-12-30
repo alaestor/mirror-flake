@@ -331,55 +331,63 @@
         inputs.self.modules.homeManager.agents-prompt-preview
       ];
 
-      assertions = [
-        {
-          assertion = claudeVersionOk;
-          message = ''
-            claude-code ${claudePackage.version} predates the version where
-            CLAUDE_CONFIG_DIR relocates ~/.claude.json (v${minimumClaudeVersion}-74). The
-            agent VM shares a single config directory and would silently lose
-            that file. See https://github.com/anthropics/claude-code/issues/3833
-          '';
-        }
-      ];
+      options.ai-coding.harnesses.claude.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the Claude harness and its wrappers.";
+      };
 
-      home.sessionVariables = claudeEnvironment;
+      config = lib.mkIf config.ai-coding.harnesses.claude.enable {
+        assertions = [
+          {
+            assertion = claudeVersionOk;
+            message = ''
+              claude-code ${claudePackage.version} predates the version where
+              CLAUDE_CONFIG_DIR relocates ~/.claude.json (v${minimumClaudeVersion}-74). The
+              agent VM shares a single config directory and would silently lose
+              that file. See https://github.com/anthropics/claude-code/issues/3833
+            '';
+          }
+        ];
 
-      home.packages = [
-        ccWrappers.native
-        ccWrappers.wrapped
-        (agents.directives pkgs)
-      ];
+        home.sessionVariables = claudeEnvironment;
 
-      agents.promptPreview.claude.plain = resolvedPrompt;
+        home.packages = [
+          ccWrappers.native
+          ccWrappers.wrapped
+          (agents.directives pkgs)
+        ];
 
-      programs.claude-code = {
-        enable = lib.mkDefault true;
-        context = resolvedPrompt.context;
-        skills = agents.skills;
-        settings = {
-          autoMemoryEnabled = false;
-          includeCoAuthoredBy = lib.mkDefault false;
-          skipDangerousModePermissionPrompt = lib.mkDefault true;
-          permissions.defaultMode = lib.mkDefault "bypassPermissions";
-          # The away recap spends a background model call to restate a session
-          # we were present for. Equivalent to `CLAUDE_CODE_ENABLE_AWAY_SUMMARY`.
-          awaySummaryEnabled = lib.mkDefault false;
-          statusLine = {
-            type = "command";
-            command = lib.getExe statusLine;
-          };
-          hooks = {
-            UserPromptSubmit = [
-              {
-                hooks = [
-                  {
-                    type = "command";
-                    command = "${lib.getExe (agents.directives pkgs)} hook claude";
-                  }
-                ];
-              }
-            ];
+        agents.promptPreview.claude.plain = resolvedPrompt;
+
+        programs.claude-code = {
+          enable = lib.mkDefault true;
+          context = resolvedPrompt.context;
+          skills = agents.skills;
+          settings = {
+            autoMemoryEnabled = false;
+            includeCoAuthoredBy = lib.mkDefault false;
+            skipDangerousModePermissionPrompt = lib.mkDefault true;
+            permissions.defaultMode = lib.mkDefault "bypassPermissions";
+            # The away recap spends a background model call to restate a session
+            # we were present for. Equivalent to `CLAUDE_CODE_ENABLE_AWAY_SUMMARY`.
+            awaySummaryEnabled = lib.mkDefault false;
+            statusLine = {
+              type = "command";
+              command = lib.getExe statusLine;
+            };
+            hooks = {
+              UserPromptSubmit = [
+                {
+                  hooks = [
+                    {
+                      type = "command";
+                      command = "${lib.getExe (agents.directives pkgs)} hook claude";
+                    }
+                  ];
+                }
+              ];
+            };
           };
         };
       };

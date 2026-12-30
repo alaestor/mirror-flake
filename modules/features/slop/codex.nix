@@ -244,7 +244,13 @@
         description = "Show live context tokens against the configured compaction budget and hide routine footer hints. Disable to restore the upstream Codex package.";
       };
 
-      config = {
+      options.ai-coding.harnesses.codex.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the Codex harness and its wrappers.";
+      };
+
+      config = lib.mkIf config.ai-coding.harnesses.codex.enable {
         home.packages =
           let
             cxWrappers = mkCodexWrapper "cx";
