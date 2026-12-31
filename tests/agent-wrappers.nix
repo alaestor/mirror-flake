@@ -33,6 +33,10 @@ let
           homeDirectory = "/home/agent-fixture";
           stateVersion = "24.11";
         };
+        # Exercise every wrapper regardless of which harnesses currently default on.
+        ai-coding.harnesses = builtins.mapAttrs (_: _: {
+          enable = pkgs.lib.mkDefault true;
+        }) harnessCommands;
         programs.claude-code.package = mockClient "claude";
         programs.codex.package = mockClient "codex";
         freehand.package = mockClient "freehand";
@@ -68,7 +72,7 @@ let
     roles = (import (inputs.self.data.path "programs/codex/agents.nix") { inherit profiles; }).roles;
     shell = agents.fragments.shell pkgs;
   });
-  isolatedNames = [ "cc" "cx" "ag" "ds" "fh" ];
+  isolatedNames = builtins.attrValues harnessCommands;
   wrapper = name: pkgs.lib.findFirst (package: package.name == name)
     (throw "Missing installed wrapper: ${name}") cfg.home.packages;
   codexProfile = pkgs.buildEnv {

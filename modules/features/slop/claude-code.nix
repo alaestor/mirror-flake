@@ -333,7 +333,7 @@
 
       options.ai-coding.harnesses.claude.enable = lib.mkOption {
         type = lib.types.bool;
-        default = true;
+        default = false;
         description = "Enable the Claude harness and its wrappers.";
       };
 

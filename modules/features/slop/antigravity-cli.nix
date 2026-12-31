@@ -197,7 +197,7 @@
 
       options.ai-coding.harnesses.antigravity.enable = lib.mkOption {
         type = lib.types.bool;
-        default = true;
+        default = false;
         description = "Enable the Antigravity harness and its wrappers.";
       };
 

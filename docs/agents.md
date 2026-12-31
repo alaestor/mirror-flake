@@ -2,13 +2,15 @@
 
 A coding-agent harness is a wrapper around a vendor CLI that decides which
 prompt, tools, and state the agent gets, and where the session runs. The
-`ai-coding` bundle enables its harnesses by default, regardless of subscriptions.
-A Home Manager host-user attachment can set
-`ai-coding.harnesses.<name>.enable = false` to remove that harness's feature
-configuration and both wrappers. The names are `claude`, `codex`,
-`antigravity`, `deepseek`, and `freehand`. The shared `herdr` package and
-other harnesses remain enabled. Importing a harness feature independently also
-enables it by default.
+`ai-coding` bundle selects harnesses independently of subscriptions. Each
+harness feature in `modules/features/slop/` owns the default for
+`ai-coding.harnesses.<name>.enable`, whether imported alone or in the bundle.
+Change that default to switch a harness on or off across hosts, or override
+it in a Home Manager host-user attachment. The switch controls the harness's
+configuration and both wrappers without affecting other harnesses or the
+shared `herdr` package. The wrapper tests enable every harness they exercise
+independently of these defaults.
+
 Hosts opt into one shared guest for the bundle. It reduces the damage a bad
 instruction can do to the host; it does **not** isolate sessions from one
 another. Every guest session can use the same writable trees and open sockets.
