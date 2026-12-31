@@ -99,7 +99,7 @@ in
     | File | Runtime consumer |
     |---|---|
     | `vpn_P2PUSCA560.conf.age` | Lanser torrent VPN namespace |
-    | `vpn_P2PCH1196.conf.age` | Lanser i2pd VPN namespace |
+    | `vpn_P2PCH1196.conf.age` | Retained I2P VPN configuration (not deployed) |
     | `headplane_cookie-secret.age` | Headplane session cookies |
     | `stream-keys.json.age` | Stream room creation keys (JSON) |
     | `dufs-auth.env.age` | Dufs media-download account hashes |
