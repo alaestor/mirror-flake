@@ -1,0 +1,13 @@
+{
+  "name": "dsh-agent-directives",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./index.js", "./package.json": "./package.json" },
+  "engines": { "dsh": "0.4.0-rc.2" },
+  "peerDependencies": { "@deepseek-ai/dsh-llm": "0.4.0-rc.2" },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}

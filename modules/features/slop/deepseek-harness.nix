@@ -76,6 +76,10 @@
             packageRoot="$out/lib/node_modules/${pkgName}"
             mkdir -p "$packageRoot" "$out/nix-support"
             cp -r ${src}/. "$packageRoot/"
+            ${lib.concatMapStrings (peer: ''
+              mkdir -p "$packageRoot/node_modules/${builtins.dirOf peer}"
+              ln -s ${cfg.package.runtime or inputs.deepseek-harness.packages.${system}.dsh.runtime}/node_modules/${peer} "$packageRoot/node_modules/${peer}"
+            '') (builtins.attrNames (manifest.peerDependencies or { }))}
             jq --arg root "$packageRoot" '
               if .dsh.bundle.patch == null then
                 error("\(.name) declares no dsh.bundle.patch")
@@ -185,6 +189,7 @@
         ];
         nativeText = ''
           export BASH_ENV=${agents.findGuardBashEnv pkgs}
+          export AGENT_DIRECTIVES_BIN=${lib.getExe (agents.directives pkgs)}
 
           # Without this the guest has no git identity at all and `git
           # commit` fails; see `gitEnvironmentText` (`libagents.nix`).
@@ -499,6 +504,9 @@
             localBundles.lean-preset
             localBundles.lean-subagents-preset
             localBundles.user-code-blocks
+            localBundles.before-submit
+            localBundles.notifications
+            localBundles.directives
             "dsh-archived-chat-cleanup@^1.0.0"
             "dsh-editable-send@^1.0.0"
             localBundles.edit-suite

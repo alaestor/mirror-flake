@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-before-submit
+      name: dsh-before-submit
+      config: {}

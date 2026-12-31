@@ -123,7 +123,7 @@ def resolve(items, entries, cwd, source, catalogue_path):
             if log_error:
                 unknown.append(log_error)
     if unknown:
-        return "", "\n".join(unknown), False
+        return "", "\n".join(unknown), False, False
 
     sections = []
     receipts = []
@@ -197,8 +197,8 @@ def resolve(items, entries, cwd, source, catalogue_path):
             break
     else:
         context = "\n\n".join([CONTEXT_START, CONTEXT_NOTE, *sections, CONTEXT_END]) if sections else ""
-        return context, "\n\n".join(receipts), True
-    return "", "\n\n".join(receipts), False
+        return context, "\n\n".join(receipts), True, False
+    return "", "\n\n".join(receipts), False, not log_error and outcome == "displayed"
 
 
 def antigravity_hook(payload, event, entries, catalogue_path):
@@ -243,7 +243,7 @@ def antigravity_hook(payload, event, entries, catalogue_path):
         if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             context, receipt, ok = "", "Antigravity did not supply a usable agent cwd.", False
         else:
-            context, receipt, ok = resolve(lex(prompt), entries, cwd, "antigravity", catalogue_path)
+            context, receipt, ok, _ = resolve(lex(prompt), entries, cwd, "antigravity", catalogue_path)
     steps = []
     if context:
         steps.append({"systemMessage": {"systemMessage": context}})
@@ -258,7 +258,7 @@ def main():
     parser.add_argument("--catalogue", type=Path, required=True)
     sub = parser.add_subparsers(dest="mode")
     hook_parser = sub.add_parser("hook")
-    hook_parser.add_argument("harness", choices=("claude", "codex", "antigravity"))
+    hook_parser.add_argument("harness", choices=("claude", "codex", "antigravity", "dsh"))
     hook_parser.add_argument("event", nargs="?", choices=("pre", "stop"))
     sub.add_parser("expand").add_argument("--json", action="store_true", required=True)
     sub.add_parser("list").add_argument("--json", action="store_true", required=True)
@@ -271,7 +271,7 @@ def main():
         print(json.dumps([{"name": name, **item} for name, item in entries.items()]))
     elif args.mode == "expand":
         items = json.load(sys.stdin)
-        context, receipt, ok = resolve([(item["name"], item.get("args", "")) for item in items], entries, os.getcwd(), "expand", args.catalogue)
+        context, receipt, ok, _ = resolve([(item["name"], item.get("args", "")) for item in items], entries, os.getcwd(), "expand", args.catalogue)
         print(json.dumps({"context": context, "receipt": receipt, "ok": ok}))
         if not ok:
             raise SystemExit(2)
@@ -322,7 +322,10 @@ def main():
             return
         if payload.get("hook_event_name") != "UserPromptSubmit":
             return
-        context, receipt, ok = resolve(lex(payload.get("prompt", "")), entries, payload.get("cwd") or os.getcwd(), args.harness, args.catalogue)
+        context, receipt, ok, displayed = resolve(lex(payload.get("prompt", "")), entries, payload.get("cwd") or os.getcwd(), args.harness, args.catalogue)
+        if args.harness == "dsh":
+            print(json.dumps({"context": context, "receipt": receipt, "ok": ok, "displayed": displayed}))
+            return
         if not ok:
             print(receipt, file=sys.stderr)
             raise SystemExit(2)

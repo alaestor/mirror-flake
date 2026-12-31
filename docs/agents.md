@@ -313,6 +313,51 @@ default models in the host-user fragment—`patch` lists merge across modules.
 Use `mode = "mutable"` only when a profile should be seeded once and edited
 imperatively afterward.
 
+### Prompt submission
+
+The web profile's `before-submit` bundle adapts DSH's `agent/pre-step`
+waterfall to `session/before-submit`. It runs when the agent claims input,
+not when the browser queues it. Listeners receive the step plus `prompts`:
+newly claimed owner RPC messages that survived downstream admission. Do not
+scan session history or the full step for commands; those include generated
+content. Call `await next()`, preserve rejection, and return an updated
+`enter` decision or `{ kind: 'reject' }` to block the step.
+
+The `directives` bundle sends that batch's text to `agent-directives hook dsh`
+in the session's working directory. It runs alongside DSH (inside the guest
+for `ds`, on the host for `ds-native`) and refuses remote execution hosts.
+Directive stdout enters the model context separately. Receipts, errors and
+`^^list` output go to the browser through session notifications. Display-only
+directives and failures block the step before inference but after queue
+admission. Resubmitting a prompt can repeat side effects.
+
+### Session notifications
+
+Host plugins can inject `sessionNotifications` and publish plain text to
+the owner's browser without adding messages to the conversation or model
+context. Use the session ID from the event, not the active browser tab:
+
+```js
+ctx.sessionNotifications.publish(agent.session.id, {
+  level: 'info',
+  title: 'Report ready',
+  text: reportPath,
+  copy: { label: 'Copy path', text: reportPath },
+})
+```
+
+`level` is `info` (default), `success` or `error`. Omit `copy` to copy the
+whole notice. Set `transient: true` for live-only receipts that disappear
+after six seconds. Other notices can be minimized or dismissed. The host
+keeps up to 64 for five minutes across sessions so the authenticated,
+owner-only event stream can replay them on reconnect. Dismissal is local to
+the page. Keep messages short and free of secrets; text is capped at 16,384
+UTF-16 code units. This channel is not a durable log.
+
+Build the `dsh-directives` check to exercise both waterfalls with the pinned
+Cordis runtime and the shared resolver. The profile smoke test separately
+checks plugin loading.
+
 ### Agent presets and delegation
 
 An agent preset is one `@deepseek-ai/dsh-agent-preset` declaration carried by a
