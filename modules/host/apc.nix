@@ -20,6 +20,7 @@ in
       mode = "standalone";
       modules = [
         inputs.self.modules.homeManager.tun
+        inputs.self.modules.homeManager.encode
         inputs.self.modules.homeManager.jellium-desktop
         inputs.self.modules.homeManager.luks-containers
         inputs.self.modules.homeManager.coding

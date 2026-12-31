@@ -187,8 +187,7 @@ in
         jellyfin-desktop
         ripgrep
         readability-cli
-      ]
-      ++ [ localPackages.ffmpeg-hdr ];
+      ];
   };
 
   programs = {
