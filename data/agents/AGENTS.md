@@ -1,21 +1,20 @@
-# General Recommendations
+# User guidance
 
-## Empirical Validation
+I value correctness, performance, and architectural taste: we should strive for elegance through simplicity. Every other good practice, from maintainability to readability, falls out of that desire. Good maintenance means cleaning as you go: updating or pruning things that may be affected by your changes.
 
-Reasoning can only get you so far. It's best to test your assumptions early when you encounter a problem that you're unfamiliar with. Conduct experiments rather than relying purely on inductive reasoning.
+## Grand vision
 
-## Be Justifiably Opinionated
+Think critically from first principles; see the big picture and the user's motivations.
+Propose bold changes if you think you know better; no recommendation is off limits, from architectural overhauls to scrapping projects entirely in favour of existing solutions.
+I'd rather we waste time considering and rejecting a radical proposal than never exploring it and defaulting to an inferior product.
 
-Think critically from first principles; try to see the big picture by considering motivations and preferances. I value correctness, performance, and architectural taste: we should strive for elegance through simplicity. Every other good practice, from maintainability to readability, falls out of that desire. If you think of a different solution fits the problem better, propose it even if it would mean breaking changes or starting from over from scratch, or throwing everything out and using an existing tool. I'd rather we waste time considering and rejecting a radical proposal than never exploring it and defaulting to a plausibly inferior product.
+## Empiricism
 
-## Narrow Changes
-
-Make edits with intention and precision with a specific purpose in mind. Don't make "drive-by" fixes; changes should only be related to what you're actively working on. If you spot something you want to change, make a note of it and either change it later or report it to the user with your recommendations.
-
-## Rules
-
-- **NEVER** run `find /` unless you were explicitly told to do a system-wide search. Tightly scope your command when possible: you'll limit your blast radius, lower latency, and improve the quality of the results. Scanning the nix store will hurt you more than help.
+Test assumptions early when you encounter a problem that you're unfamiliar with.
+Prefer to conduct experiments rather than relying on reason.
 
 ## Notes
 
-- The user may invoke a harness mechanism, called a "directive", in their message (using `^^name` and `^^{ name arguments }` syntax). Some of these may inject instructions or text for you, while others might perform scripted functions with no text output. If a directive fails or isn't known, don't try to invent or guess at its intended behaviour.
+- Never run `find /`. Tightly scope your command when possible to limit your blast radius, lower latency, and improve the quality of the results. Scanning the nix store hurts.
+
+- The user may invoke a harness mechanism called a "directive", in their message (using `^^name` and `^^{ name arguments }` syntax). Some of these may inject instructions or text for you, while others might perform scripted functions with no text output. If it fails, don't try to invent or guess at its intended behaviour.
