@@ -107,11 +107,17 @@ set `passthru.updateScript` and `passthru.useUpdateScript = true;`. Keep the
 script relative to the flake root. The updater reports matching attribute names
 in pinned nixpkgs for review; a name alone cannot establish equivalence.
 
-For a cached local checkout, `nup --packages` refreshes the lock and repairs
-the Caddy source hash before running the package updater. Add `--build` to
-build the fleet only if all preceding steps succeed. Plain `nup` leaves recipes
-alone. Run the `update-packages` and `nup` checks to exercise both workflows
-without contacting upstream or editing real recipes.
+For a cached local checkout, `nup` refreshes the lock, verifies or repairs the
+Caddy source hash when applicable, runs the package updater, then builds the
+fleet without activating it. A failure stops the next step.
+
+- `--no-packages` skips recipe updates but still builds the fleet.
+- `--no-build` skips the fleet build. The updater still builds each candidate.
+- `--lite` skips both steps, just like `--no-packages --no-build`. Use this mode
+  for remote targets, which support only the lock update.
+
+Run the `update-packages` and `nup` checks to exercise both workflows without
+contacting upstream or editing real recipes.
 
 ## Repository composition and state
 

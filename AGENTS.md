@@ -177,7 +177,7 @@ or `self.packages.${pkgs.stdenv.hostPlatform.system}` so tests and hosts share
 the build. Keep upstream tests in the derivation, separate behavior checks in
 the same module, and deployment tests in `tests/`. Opt in to bulk updates with
 `passthru.updatePackage = true;`. See [local packages](docs/modules.md#local-packages)
-before running `nup --packages` or changing update policy.
+before running `nup` or changing update policy.
 
 ### Port assignments
 

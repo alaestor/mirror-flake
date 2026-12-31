@@ -220,13 +220,14 @@ let
     name = "nup";
     runtimeInputs = [ backend refreshCaddy ];
     text = ''
-      build=0
-      packages=0
+      build=1
+      packages=1
       for arg; do
         case "$arg" in
-          --build) build=1 ;;
-          --packages) packages=1 ;;
-          *) printf 'Usage: nup [--packages] [--build]\n' >&2; exit 2 ;;
+          --lite) packages=0; build=0 ;;
+          --no-packages) packages=0 ;;
+          --no-build) build=0 ;;
+          *) printf 'Usage: nup [--lite] [--no-packages] [--no-build]\n' >&2; exit 2 ;;
         esac
       done
       target=$(nflake-target show)
@@ -235,7 +236,7 @@ let
         path:* | /* | .*) ;;
         *:*)
           if (( build || packages )); then
-            printf 'nup --build and --packages require a cached local checkout\n' >&2
+            printf 'nup: package updates and fleet builds require a local checkout; use nup --lite for a remote target\n' >&2
             exit 2
           fi
           exec nix flake update --flake "$base" ;;

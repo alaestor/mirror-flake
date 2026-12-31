@@ -23,6 +23,15 @@ FLEET = [
     ".#nixOnDroidConfigurations.noblesse.activationPackage",
 ]
 
+# Arguments, update and validate packages, build the fleet.
+MODES = [
+    ([], True, True),
+    (["--lite"], False, False),
+    (["--no-packages"], False, True),
+    (["--no-build"], True, False),
+    (["--no-packages", "--no-build"], False, False),
+]
+
 STUB = r'''
 import json
 import os
@@ -84,15 +93,9 @@ class NupTests(unittest.TestCase):
             ("unchanged-hash", False, OLD, 1),
             ("verify-failure", False, OLD, 2),
         ]
-        commands = [
-            ("nup", []),
-            ("nup", ["--build"]),
-            ("nup", ["--packages"]),
-            ("nup", ["--build", "--packages"]),
-            ("nup-refresh-caddy", []),
-        ]
-        for (scenario, success, expected_hash, builds), (command, flags) in product(cases, commands):
-            if scenario == "package-failure" and "--packages" not in flags:
+        commands = [("nup", *mode) for mode in MODES] + [("nup-refresh-caddy", [], False, False)]
+        for (scenario, success, expected_hash, builds), (command, flags, packages, fleet) in product(cases, commands):
+            if scenario == "package-failure" and not packages:
                 continue
             if command == "nup-refresh-caddy" and scenario == "update-failure":
                 continue
@@ -131,9 +134,9 @@ class NupTests(unittest.TestCase):
                 else:
                     self.assertFalse(any(call[0] == "flake" for call in calls))
                 expected = [["build", "--no-link", TARGET]] * builds
-                if "--packages" in flags and (success or scenario == "package-failure"):
+                if packages and (success or scenario == "package-failure"):
                     expected.append(PACKAGES)
-                if "--build" in flags and success:
+                if fleet and success:
                     expected.append(FLEET)
                 self.assertEqual([call for call in calls if call[0] in ("build", "run")], expected)
                 self.assertEqual((root / "flake.lock").read_text(),
@@ -141,8 +144,7 @@ class NupTests(unittest.TestCase):
 
     def test_target_selection(self):
         targets = ["missing", "remote", "local-without-caddy", "missing-directory"]
-        options = [[], ["--build"], ["--packages"], ["--packages", "--build"]]
-        for kind, flags in product(targets, options):
+        for kind, (flags, packages, fleet) in product(targets, MODES):
             with self.subTest(kind=kind, flags=flags), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 state = root / "state"
@@ -165,27 +167,29 @@ class NupTests(unittest.TestCase):
                          "XDG_STATE_HOME": str(state), "SCENARIO": "fleet-failure"},
                     capture_output=True, text=True, timeout=15,
                 )
-                success = (kind == "remote" and not flags) or (
-                    kind == "local-without-caddy" and "--build" not in flags
+                success = (kind == "remote" and not (packages or fleet)) or (
+                    kind == "local-without-caddy" and not fleet
                 )
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 log = root / "calls.jsonl"
                 calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
                 expected = {"remote": [["flake", "update", "--flake", "github:example/dotfiles"]],
                             "local-without-caddy": [["flake", "update"]]}.get(kind, [])
-                if flags and kind == "remote":
+                if (packages or fleet) and kind == "remote":
+                    self.assertIn("--lite", result.stderr)
                     expected = []
                 if kind == "local-without-caddy":
-                    if "--packages" in flags:
+                    if packages:
                         expected.append(PACKAGES)
-                    if "--build" in flags:
+                    if fleet:
                         expected.append(FLEET)
                 self.assertEqual(calls, expected)
 
     def test_reject_arguments(self):
-        for command in ["nup", "nup-refresh-caddy"]:
-            with self.subTest(command=command):
-                result = subprocess.run([str(SHORTCUTS / command), "unexpected"], capture_output=True, text=True)
+        for command, arg in [("nup", "unexpected"), ("nup", "--packages"), ("nup", "--build"),
+                             ("nup-refresh-caddy", "unexpected")]:
+            with self.subTest(command=command, arg=arg):
+                result = subprocess.run([str(SHORTCUTS / command), arg], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("Usage:", result.stderr)
 

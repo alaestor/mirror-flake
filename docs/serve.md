@@ -138,16 +138,15 @@ domain graphs and makes ownership of the public listener explicit.
 Caddy's plugin source hash depends on both the pinned Caddy version and the
 plugin set. The shell-independent `nup` command updates the cached flake
 target's lockfile. For local checkouts containing `data/serve/caddy/source.json`,
-it then builds the configured proxy's source bundle. Remote references are
-passed to `nix flake update --flake` without a local hash refresh. Seed the
+it then builds the configured proxy's source bundle. For remote references, `nup --lite` passes
+the target to `nix flake update --flake` without a local hash refresh. Seed the
 shared target cache with a successful rebuild shortcut using `--flake`;
 `nwhere` prints the current reference. If the source derivation reports a hash
 mismatch, the helper updates `data/serve/caddy/source.json` and rebuilds the
-source to verify it. By default, it does not compile Caddy or rebuild the host.
-For a local checkout, [`nup --packages`](modules.md#updating-recipes) updates
-and builds opted-in recipes after hash verification. `nup --build` builds the
-system and activation outputs only after all requested updates succeed.
-Neither flag activates a configuration.
+source to verify it. For a local checkout, [`nup`](modules.md#updating-recipes)
+then updates and builds opted-in recipes before building the fleet. Use
+`nup --lite` to stop after source verification without compiling Caddy or
+building the fleet. Neither mode activates a configuration.
 
 Other failures leave the hash unchanged. A failed verification restores the
 previous hash but retains the updated lockfile for diagnosis. Review the hash
