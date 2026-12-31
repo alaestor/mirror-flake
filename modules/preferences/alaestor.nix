@@ -77,7 +77,7 @@
       configFile = {
         "kcminputrc"."Mouse"."cursorTheme" = "Breeze_Light";
         "kdeglobals"."KDE" = { "AnimationDurationFactor" = 0; "DoubleClickInterval" = 200; };
-        "kdeglobals"."Shortcuts" = { "Close" = "Ctrl+Esc"; "Help" = ""; "ShowHideHiddenFiles" = "Ctrl+H"; "ShowMenubar" = ""; };
+        "kdeglobals"."Shortcuts" = { "Close" = "Ctrl+Esc"; "Help" = ""; "WhatsThis" = "none"; "ShowHideHiddenFiles" = "Ctrl+H"; "ShowMenubar" = ""; };
         "kded6rc"."Module-baloosearchmodule"."autoload" = true;
         "baloofilerc"."General" = { "only basic indexing" = true; "exclude filters version" = 9; };
         "krunnerrc"."Plugins" = { "baloosearchEnabled" = true; "krunner_webshortcutsEnabled" = false; };

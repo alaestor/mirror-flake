@@ -144,6 +144,9 @@
   stable-nixpkgs = {
     url = "https://channels.nixos.org/nixos-26.05/nixexprs.tar.zst";
   };
+  tinyasribe = {
+    url = "git+https://git.0x04.cc/alaestor/tinyasribe";
+  };
   unstable-home-manager = {
     inputs = {
       nixpkgs = {

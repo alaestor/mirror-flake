@@ -92,6 +92,16 @@ let
   );
 in
 {
+  imports = [ inputs.tinyasribe.homeManagerModules.default ];
+
+  services.tinyasribe = {
+    enable = true;
+    autoStart = true;
+    startMinimized = true;
+    # keybind = "Shift+F1";
+    keybind = "Shift+Space";
+  };
+
   # A browser reaching `ds` by this host's tailnet name sends that name as
   # `Host`, and the web UI's `/api` fence rejects every authority it was not
   # told about — the page renders and then nothing works. The bind address

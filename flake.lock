@@ -338,6 +338,22 @@
         "type": "github"
       }
     },
+    "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1798585937,
+        "narHash": "sha256-cFFBlN1oB3vUYCTO5xXnLITRXejvLt/Nu7qx63hJFRs=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
+        "type": "github"
+      }
+    },
     "nmd": {
       "inputs": {
         "nixpkgs": [
@@ -418,6 +434,7 @@
         "plasma-manager": "plasma-manager",
         "stable-home-manager": "stable-home-manager",
         "stable-nixpkgs": "stable-nixpkgs",
+        "tinyasribe": "tinyasribe",
         "unstable-home-manager": "unstable-home-manager",
         "unstable-nixpkgs": [
           "nixpkgs"
@@ -505,6 +522,24 @@
         "owner": "nix-systems",
         "repo": "triplet",
         "type": "github"
+      }
+    },
+    "tinyasribe": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1798744050,
+        "narHash": "sha256-j/QqFzWIvRNEzgLZHq2wVQcB8VP92JaDj1uvcsRaMh8=",
+        "ref": "refs/heads/main",
+        "rev": "526afd5fa11c8d54b8cba72d19476f7867545022",
+        "revCount": 16,
+        "type": "git",
+        "url": "https://git.0x04.cc/alaestor/tinyasribe"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://git.0x04.cc/alaestor/tinyasribe"
       }
     },
     "unstable-home-manager": {

@@ -7,6 +7,10 @@ let
   hostFragments = config.flake.lib.importHostFragments "apc";
 in
 {
+  nucleus.inputs.tinyasribe.url = "git+https://git.0x04.cc/alaestor/tinyasribe";
+  # The upstream package is built against its own tested nixpkgs revision.
+  nucleus.autoFollow.ignore = [ "tinyasribe" ];
+
   host.apc = rec {
     description = "APC desktop workstation.";
     primaryUser = "user";
