@@ -181,7 +181,7 @@ returns its exit status. Pass optional raw arguments as one quoted shell
 argument, for example
 `agent-directives run example 'two words'`.
 
-Procedural directives such as `handoff` and `what` inject instructions
+Procedural directives such as `handoff`, `testing`, and `what` inject instructions
 rather than performing the work themselves. The agent must still write the
 handoff file or compose the revised answer.
 `pickup` differs: it reads the latest handoff and injects its contents. These
@@ -195,8 +195,7 @@ These composed directives do not call a vendor Skill tool. The two
 Deprecated Nix skills have no directive replacement. The unused `speaking`
 skill is absent because these harnesses do not provide a Speak tool.
 
-The harnesses register six model-invocable skills: `docs`,
-`general-testing`,
+The harnesses register five model-invocable skills: `docs`,
 `git-conventional-commits`, `git-howto-change-commit-message-history`,
 `nix-flake-component-flake-parts`, and `memory`. Their source files remain under
 `data/agents/skills/`; `flake.lib.agents.skills` selects them. They are not

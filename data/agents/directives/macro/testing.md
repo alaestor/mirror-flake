@@ -1,8 +1,3 @@
----
-name: general-testing
-description: Use when writing or reviewing tests to check behavior, negative cases, and integration failures.
----
-
 # Comprehensive Testing Requirements -- How to Write Good Tests
 
 Think in terms of API specification and the guarentees it's making. Ambiguity should be considered a defect.
