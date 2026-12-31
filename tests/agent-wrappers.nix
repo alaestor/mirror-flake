@@ -95,6 +95,7 @@ assert builtins.all (name:
 ) (builtins.attrNames harnessCommands);
 assert !(disabled "claude").programs.claude-code.enable;
 assert !(disabled "codex").programs.codex.enable;
+assert !((disabled "freehand").home.file ? ".freehand/AGENTS.md");
 assert builtins.attrNames cfg.programs.claude-code.settings.hooks == [ "UserPromptSubmit" ];
 assert !(cfg.programs.codex.settings ? hooks && cfg.programs.codex.settings.hooks ? state);
 assert cfg.programs.codex.skills == agents.skills;
@@ -209,6 +210,24 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
 
   ${wrapper "fh-native"}/bin/fh-native --provider anthropic -p 'two words' ""
   printf '%s\n' --provider anthropic -p 'two words' "" | cmp - "$AGENT_TEST_ARGS"
+
+  # Both runtimes must see the same instructions without sharing session state.
+  fh_home="$PWD/freehand guest"
+  instructions=${cfg.home.file.".freehand/AGENTS.md".source}
+  cmp "$instructions" ${inputs.self.data.path "agents/AGENTS.md"}
+  HOME="$fh_home" AGENT_VM_GUEST=1 ${wrapper "fh-native"}/bin/fh-native
+  file="$fh_home/.freehand/AGENTS.md"
+  test "$(readlink "$file")" = "$instructions"
+  ln -sfn /nix/store/old-freehand-AGENTS.md "$file"
+  HOME="$fh_home" AGENT_VM_GUEST=1 ${wrapper "fh-native"}/bin/fh-native
+  test "$(readlink "$file")" = "$instructions"
+
+  rm "$file"
+  echo stale > "$file"
+  HOME="$fh_home" AGENT_VM_GUEST=1 ${wrapper "fh-native"}/bin/fh-native
+  test "$(readlink "$file")" = "$instructions"
+  HOME="$fh_home" FREEHAND_HOME="$PWD/other" AGENT_VM_GUEST=1 ${wrapper "fh-native"}/bin/fh-native
+  test ! -e "$PWD/other/AGENTS.md"
 
   ag_home="$PWD/ag-guest"
   mkdir "$ag_home"

@@ -470,6 +470,13 @@ Run `fh login` from a shared project and sign in separately for `fh-native` if
 needed. Both commands pass arguments through to Freehand. The native client
 runs shell commands on the host without asking for approval.
 
+Freehand reads the shared [user guidance](../data/agents/AGENTS.md) from
+`~/.freehand/AGENTS.md` as part of the first message in a new session. Home
+Manager owns the host file. The guest wrapper reinstalls the same store link
+on launch, replacing any local edits. Change the source file and activate Home
+Manager to update both. A custom `FREEHAND_HOME` uses its own instructions.
+Project instructions still depend on Freehand's trust decision.
+
 Codex's `~/.codex` is a local-state volume. The sandbox wrapper recreates its
 declarative Home Manager links on entry, while sessions, credentials, and
 SQLite databases remain together on that volume. Host-native Codex keeps using
