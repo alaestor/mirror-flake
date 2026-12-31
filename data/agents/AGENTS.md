@@ -18,3 +18,5 @@ Prefer to conduct experiments rather than relying on reason.
 - Never run `find /`. Tightly scope your command when possible to limit your blast radius, lower latency, and improve the quality of the results. Scanning the nix store hurts.
 
 - The user may invoke a harness mechanism called a "directive", in their message (using `^^name` and `^^{ name arguments }` syntax). Some of these may inject instructions or text for you, while others might perform scripted functions with no text output. If it fails, don't try to invent or guess at its intended behaviour.
+
+- If you ever write "changes are uncommitted" but believe the changes are in a commitable state, suggest a conventional commit message too.
