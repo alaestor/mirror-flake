@@ -183,6 +183,10 @@ let
           )
         ) definitions
       ));
+      budgetGuard = pkgs.writers.writePython3Bin "codex-budget-guard" {
+        flakeIgnore = [ "E501" ];
+      } (self.data.read "programs/codex/budget_guard.py");
+      handoff = pkgs.writeText "handoff.md" definitions.handoff.instructions;
       resolver = pkgs.writers.writePython3Bin "agent-directives-resolver" {
         flakeIgnore = [ "E501" ];
       } (self.data.read "agents/directives.py");
@@ -190,6 +194,9 @@ let
     pkgs.writeShellApplication {
       name = "agent-directives";
       text = ''
+        if [[ "$*" == "hook codex budget" ]]; then
+          exec ${lib.getExe budgetGuard} ${handoff}
+        fi
         exec ${lib.getExe resolver} --catalogue ${catalogue} "$@"
       '';
     };
@@ -222,7 +229,7 @@ let
           printf 'Codex directive hook: package must resolve inside the Nix store\n' >&2
           exit 2
         fi
-        exec "$resolved" hook codex
+        exec "$resolved" hook codex "$@"
       '';
     };
 
@@ -235,6 +242,14 @@ let
       type = "command"
       command = "${lib.getExe (codexDirectiveHook pkgs)}"
       additionalContextLimit = 200000
+
+      ${lib.concatMapStringsSep "\n" (event: ''
+        [[hooks.${event}]]
+        [[hooks.${event}.hooks]]
+        type = "command"
+        command = "${lib.getExe (codexDirectiveHook pkgs)} budget"
+        timeout = 3
+      '') [ "UserPromptSubmit" "PostToolUse" ]}
     '';
 
   # Verified against the live system (`ls ~`). Paths are

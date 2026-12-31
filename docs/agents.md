@@ -244,6 +244,24 @@ shared VM. An explicitly native session does not gain that isolation, so only
 trusted Nix-packaged programs belong in the catalogue. Vendor skills do not
 provide directive dispatch.
 
+### Codex quota guard
+
+The same managed shim runs a separate advisory hook at `UserPromptSubmit`
+and `PostToolUse`. Below 5% remaining on the five-hour allowance it warns
+the user and model once per root turn. If the first warning comes more than
+30 minutes before reset, it also supplies the [handoff instructions](../data/agents/directives/macro/handoff.md)
+for unfinished work. The model writes the handoff, not the hook. A per-session
+cache under `$XDG_CACHE_HOME/codex-budget` suppresses repeat requests until
+reset. The hook never blocks a prompt or starts a continuation.
+
+This is best effort. Codex doesn't supply quota in the hook payload. The
+guard reads the latest Codex token-count snapshot in the last MiB of the
+local rollout, whose format is not a stable API. Missing or expired readings
+produce no warning; a new session may not have a reading until after a tool
+call. When upgrading Codex, compare a live rollout against the fixtures in
+`agent-wrappers`. Deploy hook registrations through NixOS and restart any
+running agent VM; guard and handoff edits follow Home Manager.
+
 ## Agent memory
 
 Both harnesses expose the shared `memory` CLI and inject its complete scoped

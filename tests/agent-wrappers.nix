@@ -389,9 +389,52 @@ pkgs.runCommand "agent-wrappers-test" { nativeBuildInputs = [ pkgs.python3 pkgs.
   response = json.loads(pathlib.Path('hook-output.json').read_text())
   assert 'Write a local handoff' in response['hookSpecificOutput']['additionalContext']
   config = tomllib.loads(pathlib.Path('${agents.codexHookConfig pkgs}').read_text())
-  assert list(config['hooks'].keys()) == ['UserPromptSubmit'], config['hooks']
+  assert set(config['hooks']) == {'UserPromptSubmit', 'PostToolUse'}
   command = config['hooks']['UserPromptSubmit'][0]['hooks'][0]['command']
   assert command == '${pkgs.lib.getExe directiveHook}'
+  import os, shlex, subprocess, time
+  budget = config['hooks']['PostToolUse'][0]['hooks'][0]['command']
+  assert config['hooks']['UserPromptSubmit'][1]['hooks'][0]['command'] == budget
+  rollout = pathlib.Path('rollout.jsonl')
+  now = int(time.time())
+
+  def snapshot(used, seconds=31 * 60, minutes=300, limit='codex'):
+      limits = {'limit_id': limit, 'primary': {
+          'window_minutes': minutes, 'used_percent': used, 'resets_at': now + seconds,
+      }}
+      payload = {'type': 'token_count', 'rate_limits': limits}
+      return json.dumps({'type': 'event_msg', 'payload': payload}) + '\n'
+
+  def guard(event='PostToolUse', **fields):
+      payload = dict(hook_event_name=event, transcript_path=str(rollout),
+                     turn_id='first', session_id='root')
+      payload.update(fields)
+      result = subprocess.run(shlex.split(budget), check=True, text=True,
+          input=json.dumps(payload), stdout=subprocess.PIPE,
+          env=dict(os.environ, XDG_CACHE_HOME=os.getcwd(),
+                   AGENT_DIRECTIVES_BIN='${pkgs.lib.getExe directivePackage}'))
+      if result.stdout:
+          response = json.loads(result.stdout)
+          assert 'decision' not in response
+          output = response['hookSpecificOutput']
+          assert output['hookEventName'] == event
+          return output['additionalContext']
+
+  assert guard() is None
+  for sample in [snapshot(95), snapshot(99, -1), snapshot(99, minutes=10080),
+                 snapshot(99, limit='other'), snapshot('99'), snapshot(98) + snapshot(12)]:
+      rollout.write_text(sample)
+      assert guard() is None
+  rollout.write_text(snapshot(96, 30 * 60))
+  warning = guard('UserPromptSubmit', session_id='near')
+  assert '4% remaining' in warning and 'handoff' not in warning
+  rollout.write_text(snapshot(96.5) + 'bad json\n' + '{"partial":')
+  assert guard(agent_id='worker') is None
+  context = guard()
+  assert '3.5% remaining' in context and 'Write a local handoff' in context
+  assert guard() is None
+  assert 'handoff' not in guard('UserPromptSubmit', turn_id='second')
+  assert guard(turn_id='second') is None
   PY
   mkdir -p "$PWD/profile-home/.nix-profile/bin"
   ln -s ${pkgs.lib.getExe directivePackage} "$PWD/profile-home/.nix-profile/bin/agent-directives"
