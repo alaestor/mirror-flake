@@ -156,7 +156,7 @@
 
       dsh =
         if profileArtifacts != null then
-          cfg.package.override {
+          (cfg.package.override {
             profiles = { };
             agentPresets = { };
             defaultProfile = null;
@@ -165,7 +165,10 @@
             profileSeeder = profileArtifacts.seedProfiles;
             profileDefaultProfile = profileArtifacts.validatedDefaultProfile;
             profileBundleCheckProfiles = profileArtifacts.bundleCheckProfiles;
-          }
+          }).overrideAttrs (old: {
+            # NOTE(workaround): Upstream disables external installs for profile checks but not the preceding --version probe.
+            preInstallCheck = (old.preInstallCheck or "") + "\nexport DSH_NIX_EXTERNAL_INSTALL=0";
+          })
         else
           cfg.package;
 
