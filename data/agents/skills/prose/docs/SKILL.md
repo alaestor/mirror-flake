@@ -1,6 +1,6 @@
 ---
 name: docs
-description: Use when writing documentation files (generalized docs only, not ADR or spec)
+description: Use when writing durable documentation under docs/
 ---
 
 Documentation should be durable onboarding material written in github-flavored markdown; it shouldn't catalogue implementation details or broadly index source files without very good reason (in such rare cases, the files should crosslink back to documentation via comments to inform authors to keep them in-sync).

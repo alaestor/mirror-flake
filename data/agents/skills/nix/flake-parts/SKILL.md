@@ -1,7 +1,6 @@
 ---
 name: nix-flake-component-flake-parts
-description: Define packages, apps, checks, dev shells, modules, and other flake outputs using flake-parts modules
-license: MIT
+description: Read when you aren't confident in your understanding of flake parts
 ---
 
 # flake-parts
@@ -166,3 +165,5 @@ self.lib.example
 ```
 
 Prefer `perSystem` for conventional system-specific outputs. Use `flake` for top-level outputs or when constructing an output layout manually.
+
+Note if you're working in a repo with a `nucleus/` folder: Nucleus generates flake.nix and its inputs by recursively importing *.nix flake module files under `modules/`
