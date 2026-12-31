@@ -19,7 +19,7 @@
   }) {
     fact-finder = "gpt-6-luna";
     mechanical-implementer = "gpt-6-luna";
-    complex-implementer = "gpt-6.1-sol";
-    reviewer = "gpt-6.1-sol";
+    complex-implementer = "gpt-6.2-sol";
+    reviewer = "gpt-6.3-astra";
   };
 }
