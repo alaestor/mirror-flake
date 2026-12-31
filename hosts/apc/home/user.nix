@@ -5,20 +5,31 @@ let
   localPackages = inputs.self.packages.${pkgs.stdenv.hostPlatform.system};
   localInferencePort = inputs.self.fleet.ports.apc.inference;
 
-  # The profile's OpenAI-compatible gateways: one per inference host. Keeping
-  # them as one attribute set lets the subagent route list be derived from the
-  # models the providers actually advertise instead of restating every id.
-  #
-  # These entries own each route's capacity and reservation, which is what the
-  # compaction trigger arithmetic reads. Under the dials the vendored lean
-  # presets ship (headroom 16384, thresholdRatio 0.7) the trigger is the lesser
-  # of 0.7 x contextWindow and contextWindow - reservedCompletion - 16384. No
-  # entry declares maxTokens on purpose: mirroring a local server's advertised
-  # max_tokens (llama.cpp reports n_ctx - 8) reserves the whole window, leaves
-  # no pressure budget, and silently disables condensation for that route under
-  # every preset. With no reservation either route triggers at 0.7 x 180224 =
-  # 126156, and the summary call keeps the preset's 8192-token output cap with
-  # the window remainder far above it.
+  # Mirror APC's inferenix.toml: [shared].ctx unless a runner overrides it.
+  # Omit maxTokens: reserving the server's near-window output limit disables
+  # compaction. The lean presets scale their trigger with contextWindow.
+  apcModel = model: model // {
+    contextWindow = model.contextWindow or 163840;
+    name = "APC: ${model.name}";
+    input = [
+      "text"
+      "image"
+    ];
+  };
+  qwenEfforts = {
+    "off" = null;
+    low = "low";
+    high = "high";
+    xhigh = "xhigh";
+  };
+  qwen4 = apcModel {
+    id = "qwen4-35b-iq3s-uncensored";
+    name = "Qwen 4 35B";
+    contextWindow = 180224;
+    reasoningEfforts = qwenEfforts;
+  };
+
+  # Derive delegation routes from the models each gateway advertises.
   strataProviders = {
     local-strata = {
       displayName = "Strata (local)";
@@ -26,24 +37,22 @@ let
       baseURL = "http://127.0.0.1:${toString localInferencePort}/v1";
       apiKeyEnv = "LOCAL_STRATA_API_KEY";
       models = [
-        {
-          # What APC's inferenix qwen4 unit serves; verified against the
-          # endpoint's `GET /v1/models` (n_ctx 180224, advertised output limit
-          # 180216, which deliberately stays undeclared).
-          id = "ista-qwen4-35b-a3b-gsq-rco-iq3s";
-          name = "APC: Qwen4 ISTA 35B IQ3S";
+        (apcModel {
+          id = "qwen3.8-fn-iq3s-swift";
+          name = "Qwen 3.8 FN";
+          reasoningEfforts = qwenEfforts;
+        })
+        qwen4
+        (apcModel {
+          # Inferenix's muse15glimmer runner supplies the default model_name.
+          id = "muse-glimmer-1.5-30b";
+          name = "Glimmer 1.5 30B";
           contextWindow = 180224;
-          input = [
-            "text"
-            "image"
-          ];
-          reasoningEfforts = {
-            "off" = null;
-            low = "low";
-            high = "high";
-            xhigh = "xhigh";
-          };
-        }
+        })
+        (apcModel {
+          id = "nemochonknano-q4";
+          name = "NemoChonk Nano 95B";
+        })
       ];
     };
     strata-armatus = {
@@ -64,12 +73,7 @@ let
             "text"
             "image"
           ];
-          reasoningEfforts = {
-            "off" = null;
-            low = "low";
-            high = "high";
-            xhigh = "xhigh";
-          };
+          reasoningEfforts = qwenEfforts;
         }
       ];
     };
@@ -118,7 +122,7 @@ in
         name = "@deepseek-ai/dsh-agent-default-model";
         config = {
           provider = "local-strata";
-          model = "ista-qwen4-35b-a3b-gsq-rco-iq3s";
+          model = qwen4.id;
           reasoningEffort = "low";
         };
       }
