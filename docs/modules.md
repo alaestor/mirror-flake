@@ -72,6 +72,47 @@ Exported modules remain in the flat target-specific registries such as
 `modules/aspects/` path and module docstrings, not an `aspect-` name suffix or
 an additional registry namespace.
 
+## Local packages
+
+Prefer the pinned nixpkgs package when it meets the need. For a missing
+package or an intentional variant, define `perSystem.packages.<name>` in
+`modules/packages/<name>.nix` using the flake’s `pkgs`. Use a directory named
+after the output for adjacent patches or fixtures. Keep feature-specific
+tools with their feature. Neither a registry nor an overlay is necessary.
+
+Build with `nix build --no-link .#<name>`. Other per-system outputs consume
+`self'.packages.<name>`; host and Home Manager modules use
+`self.packages.${pkgs.stdenv.hostPlatform.system}.<name>`. Re-evaluating the
+recipe with host overlays can produce a different derivation even with the
+same lock. If a second platform needs its own runtime, export a constructor
+that accepts its package set and use that constructor for the normal output too.
+
+Run upstream tests during the package build. Put independent smoke tests in
+the same module as `perSystem.checks.pkg-<name>-<behavior>`, exercising the
+published output. A check that only returns that derivation adds no coverage.
+Keep tests of installed policy or host integration in `tests/`.
+
+### Updating recipes
+
+Run `nix run .#update-packages -- --help` from the checkout to list candidates.
+Pass one or more output names after `--` to limit the run. With no names the
+app updates all candidates. It uses the existing lock and builds every successful
+candidate, even if unchanged. Review the diff: failed edits remain available
+for repair, other candidates still run, and any failure makes the command fail.
+
+Opt a recipe in with `passthru.updatePackage = true;` only when `nix-update`
+can refresh it. Use `passthru.updateCustomDeps` for extra source hashes and
+`passthru.updateVersionRegex` for unusual release tags. For a custom script,
+set `passthru.updateScript` and `passthru.useUpdateScript = true;`. Keep the
+script relative to the flake root. The updater reports matching attribute names
+in pinned nixpkgs for review; a name alone cannot establish equivalence.
+
+For a cached local checkout, `nup --packages` refreshes the lock and repairs
+the Caddy source hash before running the package updater. Add `--build` to
+build the fleet only if all preceding steps succeed. Plain `nup` leaves recipes
+alone. Run the `update-packages` and `nup` checks to exercise both workflows
+without contacting upstream or editing real recipes.
+
 ## Repository composition and state
 
 These concepts are not generic reusable configuration modules.

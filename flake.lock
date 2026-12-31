@@ -20,29 +20,6 @@
         "type": "github"
       }
     },
-    "alpkgs": {
-      "inputs": {
-        "flake-parts": [
-          "flake-parts"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1798573104,
-        "narHash": "sha256-rzKwgeSlJFoTnFPBGHXW/Q3x5w39w5mqfMeqcDSdkwU=",
-        "ref": "refs/heads/main",
-        "rev": "a83fe32e2727936eec9bffd676a33b4e6536d0a9",
-        "revCount": 88,
-        "type": "git",
-        "url": "https://git.0x04.cc/alaestor/pkgs.git"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://git.0x04.cc/alaestor/pkgs.git"
-      }
-    },
     "android-home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -425,7 +402,6 @@
     "root": {
       "inputs": {
         "agenix": "agenix",
-        "alpkgs": "alpkgs",
         "android-home-manager": "android-home-manager",
         "android-nixpkgs": "android-nixpkgs",
         "cryptid-nixpkgs": "cryptid-nixpkgs",

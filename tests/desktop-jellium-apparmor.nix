@@ -1,6 +1,6 @@
 { inputs, pkgs, ... }:
 let
-  jellium = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}.jellium-desktop;
+  jellium = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.jellium-desktop;
   probe = pkgs.runCommandCC "desktop-jellium-apparmor-probe" { buildInputs = [ pkgs.libapparmor ]; } ''
     mkdir -p "$out/bin"
     $CC -Wall -Wextra -Werror ${./desktop-jellium/apparmor_probe.c} -lapparmor -o "$out/bin/probe"

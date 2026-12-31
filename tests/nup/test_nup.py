@@ -13,6 +13,7 @@ OLD = "sha256-" + "A" * 43 + "="
 NEW = "sha256-" + "B" * 43 + "="
 TARGET = ".#nixosConfigurations.lanser.config.services.caddy.package.src"
 
+PACKAGES = ["run", ".#update-packages"]
 FLEET = [
     "build", "--no-link", "--keep-going",
     ".#nixosConfigurations.apc.config.system.build.toplevel",
@@ -36,6 +37,9 @@ if args[:2] == ["flake", "update"]:
     if scenario == "update-failure":
         sys.exit(1)
     Path("flake.lock").write_text("updated")
+elif args[0] == "run":
+    assert args == ["run", ".#update-packages"]
+    sys.exit(1 if scenario == "package-failure" else 0)
 elif args[0] == "eval":
     if scenario == "eval-failure":
         sys.exit(1)
@@ -70,6 +74,7 @@ class NupTests(unittest.TestCase):
             ("cached", True, OLD, 1),
             ("mismatch", True, NEW, 2),
             ("update-failure", False, OLD, 0),
+            ("package-failure", False, NEW, 2),
             ("eval-failure", False, OLD, 0),
             ("build-failure", False, OLD, 1),
             ("wrong-drv", False, OLD, 1),
@@ -79,8 +84,16 @@ class NupTests(unittest.TestCase):
             ("unchanged-hash", False, OLD, 1),
             ("verify-failure", False, OLD, 2),
         ]
-        commands = [("nup", []), ("nup", ["--build"]), ("nup-refresh-caddy", [])]
+        commands = [
+            ("nup", []),
+            ("nup", ["--build"]),
+            ("nup", ["--packages"]),
+            ("nup", ["--build", "--packages"]),
+            ("nup-refresh-caddy", []),
+        ]
         for (scenario, success, expected_hash, builds), (command, flags) in product(cases, commands):
+            if scenario == "package-failure" and "--packages" not in flags:
+                continue
             if command == "nup-refresh-caddy" and scenario == "update-failure":
                 continue
             with self.subTest(scenario=scenario, command=command, flags=flags), tempfile.TemporaryDirectory() as temporary:
@@ -118,14 +131,18 @@ class NupTests(unittest.TestCase):
                 else:
                     self.assertFalse(any(call[0] == "flake" for call in calls))
                 expected = [["build", "--no-link", TARGET]] * builds
-                if flags and success:
+                if "--packages" in flags and (success or scenario == "package-failure"):
+                    expected.append(PACKAGES)
+                if "--build" in flags and success:
                     expected.append(FLEET)
-                self.assertEqual([call for call in calls if call[0] == "build"], expected)
+                self.assertEqual([call for call in calls if call[0] in ("build", "run")], expected)
                 self.assertEqual((root / "flake.lock").read_text(),
                                  "original" if scenario == "update-failure" or command != "nup" else "updated")
 
     def test_target_selection(self):
-        for kind, flags in product(["missing", "remote", "local-without-caddy", "missing-directory"], [[], ["--build"]]):
+        targets = ["missing", "remote", "local-without-caddy", "missing-directory"]
+        options = [[], ["--build"], ["--packages"], ["--packages", "--build"]]
+        for kind, flags in product(targets, options):
             with self.subTest(kind=kind, flags=flags), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 state = root / "state"
@@ -148,13 +165,21 @@ class NupTests(unittest.TestCase):
                          "XDG_STATE_HOME": str(state), "SCENARIO": "fleet-failure"},
                     capture_output=True, text=True, timeout=15,
                 )
-                self.assertEqual(result.returncode == 0, not flags and kind in ["remote", "local-without-caddy"], result.stderr)
+                success = (kind == "remote" and not flags) or (
+                    kind == "local-without-caddy" and "--build" not in flags
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
                 log = root / "calls.jsonl"
                 calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
                 expected = {"remote": [["flake", "update", "--flake", "github:example/dotfiles"]],
                             "local-without-caddy": [["flake", "update"]]}.get(kind, [])
-                if flags:
-                    expected = [["flake", "update"], FLEET] if kind == "local-without-caddy" else []
+                if flags and kind == "remote":
+                    expected = []
+                if kind == "local-without-caddy":
+                    if "--packages" in flags:
+                        expected.append(PACKAGES)
+                    if "--build" in flags:
+                        expected.append(FLEET)
                 self.assertEqual(calls, expected)
 
     def test_reject_arguments(self):

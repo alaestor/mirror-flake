@@ -2,7 +2,7 @@
 { pkgs, ... }:
 let
   inherit (pkgs.lib) attrNames concatLists;
-  alpkgs = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system};
+  localPackages = inputs.self.packages.${pkgs.stdenv.hostPlatform.system};
   localInferencePort = inputs.self.fleet.ports.apc.inference;
 
   # The profile's OpenAI-compatible gateways: one per inference host. Keeping
@@ -149,7 +149,7 @@ in
             p:
             with p;
             [
-              alpkgs.ffmpeg-hdr
+              localPackages.ffmpeg-hdr
               openh264
               faad2
               fdk_aac
@@ -174,7 +174,7 @@ in
         ripgrep
         readability-cli
       ]
-      ++ [ alpkgs.ffmpeg-hdr ];
+      ++ [ localPackages.ffmpeg-hdr ];
   };
 
   programs = {

@@ -2,7 +2,7 @@
   Freehand runs in the shared guest as `fh` or directly on the host as
   `fh-native`. Both pass arguments through to the upstream CLI.
 */
-{ inputs, self, ... }:
+{ self, ... }:
 {
   flake.modules.homeManager.freehand =
     { config, lib, pkgs, ... }:
@@ -31,7 +31,7 @@
       options.freehand = {
         package = lib.mkOption {
           type = lib.types.package;
-          default = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}.freehand;
+          default = self.packages.${pkgs.stdenv.hostPlatform.system}.freehand;
           description = "Freehand CLI used by both wrappers.";
         };
         enableSandbox = lib.mkOption {

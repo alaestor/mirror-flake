@@ -30,6 +30,7 @@ remain relative. This keeps moving a component from changing its dependencies.
 | `modules/serve/domains/` | Disabled-by-default public ingress compositions exported as `domain-*`. |
 | `modules/features/de/` | Desktop features; `kde.nix` is the dual NixOS/Home Manager reference. |
 | `modules/features/slop/` | Coding-agent harness features (Claude Code, Codex); named as a wink at what they are, not a value judgment. |
+| `modules/packages/` | Standalone local recipes and their package-specific checks. |
 | `modules/programs/` | Opinionated, reusable Home Manager program modules. |
 | `modules/app-config/` | Experimental package-coupled application configuration exported as wrapper modules. |
 | `modules/preferences/` | Settings and identities that follow a person across hosts. |
@@ -167,6 +168,16 @@ Use `lib.mkDefault` for policy intended to be refined. Preferences and host-spec
 Keep the [units library](modules/utils/lib.nix) even with few consumers.
 Prefer explicit units such as `self.lib.units.IEC.bytes.MiB 32` for numeric
 byte counts. Match the receiving option's units; see [module ownership](docs/modules.md).
+
+### Local packages
+
+Use one flake-parts module per recipe in `modules/packages/<name>.nix`.
+Export `perSystem.packages.<name>`; consume that output through `self'.packages`
+or `self.packages.${pkgs.stdenv.hostPlatform.system}` so tests and hosts share
+the build. Keep upstream tests in the derivation, separate behavior checks in
+the same module, and deployment tests in `tests/`. Opt in to bulk updates with
+`passthru.updatePackage = true;`. See [local packages](docs/modules.md#local-packages)
+before running `nup --packages` or changing update policy.
 
 ### Port assignments
 

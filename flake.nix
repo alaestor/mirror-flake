@@ -18,17 +18,6 @@
     };
     url = "github:ryantm/agenix";
   };
-  alpkgs = {
-    inputs = {
-      flake-parts = {
-        follows = "flake-parts";
-      };
-      nixpkgs = {
-        follows = "nixpkgs";
-      };
-    };
-    url = "git+https://git.0x04.cc/alaestor/pkgs.git";
-  };
   android-home-manager = {
     inputs = {
       nixpkgs = {

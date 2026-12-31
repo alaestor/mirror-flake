@@ -1,13 +1,13 @@
 /** Jellium Desktop, an unofficial Jellyfin client with optional AppArmor confinement. */
-{ inputs, ... }:
+{ self, ... }:
 let
-  package = pkgs: inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}.jellium-desktop;
+  package = pkgs: self.packages.${pkgs.stdenv.hostPlatform.system}.jellium-desktop;
 in
 {
   flake.modules.nixos.jellium-desktop =
     { config, lib, pkgs, ... }:
     let
-      escapePath = inputs.self.lib.escapeAppArmorPath;
+      escapePath = self.lib.escapeAppArmorPath;
       home = escapePath config.users.users.${config.hostIdentity.primaryUser}.home;
     in
     {

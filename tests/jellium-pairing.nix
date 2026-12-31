@@ -1,7 +1,7 @@
 { inputs, pkgs, system }:
 let
   inherit (inputs) self;
-  jellium = inputs.alpkgs.packages.${system}.jellium-desktop;
+  jellium = self.packages.${system}.jellium-desktop;
   check = name: home:
     let
       host = self.nixosConfigurations.${name}.config;

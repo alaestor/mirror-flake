@@ -4,7 +4,7 @@
   ones. Desktop theming lives separately in `alaestor-plasma`, which requires
   KDE Plasma 6.
 */
-{ self, inputs, ... }:
+{ self, ... }:
 {
   flake.modules.homeManager.alaestor = {
     pgp.primaryFingerprint = self.data.vars.identities.administrative.pgp.fingerprint;
@@ -23,10 +23,7 @@
   flake.modules.homeManager.alaestor-plasma =
     { pkgs, ... }:
     let
-      # Leaf artifact from this author's personal package overlay; kept a
-      # separate package boundary from the consumer's `pkgs`, same as
-      # `app-config/mpv.nix`.
-      mousetiler = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system}.mousetiler;
+      mousetiler = self.packages.${pkgs.stdenv.hostPlatform.system}.mousetiler;
     in
     {
     programs.plasma = {

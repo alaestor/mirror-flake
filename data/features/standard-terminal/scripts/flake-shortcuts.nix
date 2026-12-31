@@ -220,17 +220,22 @@ let
     name = "nup";
     runtimeInputs = [ backend refreshCaddy ];
     text = ''
-      if [[ $# -gt 1 || ( $# -eq 1 && $1 != --build ) ]]; then
-        printf 'Usage: nup [--build]\n' >&2
-        exit 2
-      fi
+      build=0
+      packages=0
+      for arg; do
+        case "$arg" in
+          --build) build=1 ;;
+          --packages) packages=1 ;;
+          *) printf 'Usage: nup [--packages] [--build]\n' >&2; exit 2 ;;
+        esac
+      done
       target=$(nflake-target show)
       base="''${target%%#*}"
       case "$base" in
         path:* | /* | .*) ;;
         *:*)
-          if (( $# )); then
-            printf 'nup --build requires a cached local checkout\n' >&2
+          if (( build || packages )); then
+            printf 'nup --build and --packages require a cached local checkout\n' >&2
             exit 2
           fi
           exec nix flake update --flake "$base" ;;
@@ -241,7 +246,10 @@ let
       if [ -f data/serve/caddy/source.json ]; then
         nup-refresh-caddy
       fi
-      if (( $# )); then
+      if (( packages )); then
+        nix run .#update-packages
+      fi
+      if (( build )); then
         exec nix build --no-link --keep-going \
           .#nixosConfigurations.apc.config.system.build.toplevel \
           '.#homeConfigurations."user@apc".activationPackage' \

@@ -47,7 +47,10 @@ let
   desktopConfig = desktop.config;
   androidTailnetConfig = androidTailnet.config;
   desktopTailnetConfig = desktopTailnet.config;
-  shortcut = name: (import (inputs.self.data.path "features/standard-terminal/scripts/${name}.nix") { inherit inputs pkgs; }).package;
+  shortcut = name: (import (inputs.self.data.path "features/standard-terminal/scripts/${name}.nix") {
+    inherit inputs pkgs;
+    isNixOnDroid = false;
+  }).package;
   initrd = (import (inputs.self.data.path "features/standard-terminal/scripts/ssh-initrd.nix") {
     inputs.self = {
       data.vars.identities.ssh-initrd.fixture = "ssh-ed25519 fixture-key";

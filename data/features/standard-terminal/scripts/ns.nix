@@ -21,15 +21,13 @@ are per-package, so one shell can mix sets.
 
   s.<package>   stable nixpkgs
   u.<package>   unstable nixpkgs
-  a.<package>   alpkgs
   <package>     this flake
 
-Every set is pinned by this flake's lock, so a package is the revision the
-lock names, not whatever upstream is at right now.
+The nixpkgs prefixes use the revisions pinned by this flake.
 
 Examples:
   ns u.ripgrep s.python3
-  ns a.minilua u.hello
+  ns gitsummary u.hello
 EOF
       }
 
@@ -46,7 +44,6 @@ EOF
         case "$1" in
           s.*) printf '%s#%s' '${inputs.stable-nixpkgs}' "''${1#s.}" ;;
           u.*) printf '%s#%s' '${inputs.unstable-nixpkgs}' "''${1#u.}" ;;
-          a.*) printf '%s#%s' '${inputs.alpkgs}' "''${1#a.}" ;;
           *) printf '%s#%s' '${inputs.self}' "$1" ;;
         esac
       }

@@ -1,17 +1,17 @@
 /**
   OBS Studio with HDR-capable FFmpeg, PipeWire audio capture and WebRTC sender tuning.
 */
-{ inputs, lib, self, ... }:
+{ lib, self, ... }:
 {
   flake.modules.homeManager.obs-studio =
     { pkgs, ... }:
     let
-      alpkgs = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system};
+      localPackages = self.packages.${pkgs.stdenv.hostPlatform.system};
     in
     {
       programs.obs-studio = {
         enable = lib.mkDefault true;
-        package = lib.mkDefault (pkgs.obs-studio.override { ffmpeg = alpkgs.ffmpeg-hdr; });
+        package = lib.mkDefault (pkgs.obs-studio.override { ffmpeg = localPackages.ffmpeg-hdr; });
         plugins = [ pkgs.obs-studio-plugins.obs-pipewire-audio-capture ];
       };
     };

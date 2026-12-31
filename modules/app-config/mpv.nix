@@ -1,16 +1,13 @@
 /**
-  MPV configured with alpkgs shaders/scripts and font-rendering fixes for
+  MPV configured with local shaders/scripts and font-rendering fixes for
   clean subtitle rendering, layered on top of the standalone `mpv` program.
 */
-{ config, inputs, ... }:
+{ config, inputs, self, ... }:
 let
   mpvModule =
     { config, pkgs, ... }:
     let
-      # Keep the package-set boundary explicit. These alpkgs outputs are leaf
-      # scripts/shaders; MPV and its compiled dependencies come from the
-      # consumer's pkgs.
-      alpkgs = inputs.alpkgs.packages.${pkgs.stdenv.hostPlatform.system};
+      localPackages = self.packages.${pkgs.stdenv.hostPlatform.system};
       copyPasteTime = inputs.mpv-copyPasteTime.packages.${pkgs.stdenv.hostPlatform.system};
       modernx = pkgs.mpvScripts.modernx-zydezu;
       fontsConf = pkgs.makeFontsConf {
@@ -28,8 +25,8 @@ let
       };
       shaders = {
         default = "${pkgs.mpv-shim-default-shaders}/share/mpv-shim-default-shaders/shaders";
-        art = "${alpkgs.ArtCNN}/share/ArtCNN/GLSL";
-        super = "${alpkgs.SSimSuperRes}/share/shaders/SSimSuperRes.glsl";
+        art = "${localPackages.ArtCNN}/share/ArtCNN/GLSL";
+        super = "${localPackages.SSimSuperRes}/share/shaders/SSimSuperRes.glsl";
       };
       scriptPath = package: "${package}/share/mpv/scripts/${package.scriptName}";
 
@@ -74,7 +71,7 @@ let
           "FONTCONFIG_FILE"
           (toString fontsConf)
         ];
-        mpv-unwrapped = pkgs.mpv-unwrapped.override { ffmpeg = alpkgs.ffmpeg-hdr; };
+        mpv-unwrapped = pkgs.mpv-unwrapped.override { ffmpeg = localPackages.ffmpeg-hdr; };
       };
 
       # Upstream uses bare executable names, which the wrapper library's
@@ -346,7 +343,7 @@ let
         pkgs.mpvScripts.sponsorblock
         pkgs.mpvScripts.quality-menu
         pkgs.mpvScripts.quack
-        alpkgs.mpv-cycleCommands
+        localPackages.mpv-cycleCommands
         copyPasteTime.mpv-clipboard
         copyPasteTime.mpv-copyPasteTime
       ]);
