@@ -25,7 +25,8 @@
           self'.packages.ffmpeg-hdr
         ];
       } ''
-        ffmpeg -v error -f lavfi -i testsrc2=size=160x90:rate=10:duration=2 "local video.mkv"
+        ffmpeg -v error -f lavfi -i testsrc2=size=160x90:rate=10:duration=2 \
+          -c:v libsvtav1 -preset 12 "local video.mkv"
         clipsnip "local video.mkv" 0:01-1.5 "my clip"
         test "$(ffprobe -v error -count_frames -select_streams v:0 \
           -show_entries stream=nb_read_frames -of csv=p=0 "my clip.mp4")" = 5

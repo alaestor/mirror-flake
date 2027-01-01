@@ -14,7 +14,7 @@
         withQrencode = false;
         withQuirc = false;
         withAom = false;
-        withDav1d = false;
+        withDav1d = true;
         withRav1e = false;
         withJxl = true;
         withSvtav1 = true;
